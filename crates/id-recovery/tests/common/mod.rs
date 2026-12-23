@@ -6,6 +6,8 @@
 //! against.
 #![allow(dead_code)]
 
+pub mod log;
+
 use id_core::Digest;
 use id_recovery::{word_list, RecoveryKit, PHRASE_WORDS};
 use ring::digest::{digest, SHA256};

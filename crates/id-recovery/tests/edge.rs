@@ -290,7 +290,11 @@ fn only_the_letters_a_to_z_are_letters() {
         ('w', '\u{ff37}'), // full-width capital w
     ];
     let right: Vec<&str> = PUBLIC.split(' ').collect();
+    // Every swap is checked at least once, so a swap that never reaches
+    // the parser is noticed.
+    let mut checked = 0;
     for (letter, other) in swaps {
+        let before = checked;
         let position = right
             .iter()
             .position(|word| word.contains(letter))
@@ -309,8 +313,12 @@ fn only_the_letters_a_to_z_are_letters() {
                 Err(PhraseError::NotAWord { position }),
                 "{other:?}"
             );
+            checked += 1;
         }
+        assert!(checked > before, "{other:?} was never checked");
     }
+    // Upper case turns only the long s and the dotless i into plain letters.
+    assert_eq!(checked, 2 * swaps.len() - 2);
     // No character outside a to z is ever read as a list word's letter.
     let all = (0x80..=0x10_ffffu32).filter_map(char::from_u32);
     for c in all.filter(|c| c.to_lowercase().all(|l| l.is_ascii_lowercase())) {
