@@ -501,6 +501,8 @@ fn the_status_line_under_the_switch_for_every_answer() {
                     let want = match (network, on) {
                         (Network::NotLive, _) => Some(ChainStatus::NotOnChainYet),
                         (Network::Live, false) => plain,
+                        // A fork found stays shown while checking is paused.
+                        (Network::Live, true) if plain == Some(ChainStatus::ForkFound) => plain,
                         (Network::Live, true) => Some(ChainStatus::CheckingPaused),
                     };
                     assert_eq!(line, want, "{network:?} {anchor:?} switch {on}");

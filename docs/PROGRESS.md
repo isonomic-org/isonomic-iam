@@ -1,5 +1,15 @@
 # Progress
 
+## 23 Dec 2026, signing out near a log's end, and a found fork stays shown
+
+- In the entries kept for the recovery kit, `sign_out_entry` takes the kit's
+  key: no other key can sign there. Before them it still refuses it.
+- A device key store that fails to sign reads `log_signing_failed`, not
+  `not_a_device`. The proof that the computer holds its device key is a check
+  on the computer, not a rule of the log, and the docs say so.
+- With "Only this device" on, a fork already found still reads "Fork
+  found" instead of "Checking paused".
+
 ## 23 Dec 2026, a security review of the account crate
 
 - `sign_out_entry` takes the computer's device key as a signer and checks

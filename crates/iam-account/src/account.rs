@@ -287,7 +287,8 @@ impl Account {
     }
 
     /// As [`Account::chain_status`], showing "Checking paused" while "Only
-    /// this device" is on and the network is live.
+    /// this device" is on and the network is live. A fork found before stays
+    /// shown.
     #[must_use]
     pub fn chain_status_with(
         &self,
