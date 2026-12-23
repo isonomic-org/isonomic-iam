@@ -30,11 +30,12 @@ pub type Timestamp = u64;
 pub enum Error {
     /// The signature does not match the key and message.
     BadSignature,
-    /// The public key has the wrong length or is not on its curve.
+    /// The public key has the wrong length for its scheme.
     BadKey,
     /// The bytes are not a valid encoding of the expected value.
     Malformed(&'static str),
-    /// The encoded value is larger than [`MAX_ENCODED_BYTES`].
+    /// The encoded value is larger than [`MAX_ENCODED_BYTES`], or the
+    /// envelope around a payload would be.
     TooLarge,
     /// The key store refused or failed to sign.
     Signer(String),
@@ -48,6 +49,21 @@ impl fmt::Display for Error {
             Error::Malformed(what) => write!(f, "malformed {what}"),
             Error::TooLarge => write!(f, "encoded value is too large"),
             Error::Signer(why) => write!(f, "signing failed: {why}"),
+        }
+    }
+}
+
+impl Error {
+    /// A short name for the kind of error that never changes, for callers
+    /// that tell errors apart or send them over the wire. The words of
+    /// [`fmt::Display`] are for people and may be improved; this is not.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Error::BadSignature => "bad_signature",
+            Error::BadKey => "bad_key",
+            Error::Malformed(_) => "malformed",
+            Error::TooLarge => "too_large",
+            Error::Signer(_) => "signing_failed",
         }
     }
 }
