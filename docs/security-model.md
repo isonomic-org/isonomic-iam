@@ -122,9 +122,11 @@ to leave in the account only what is known to belong there:
   after the computer that bound it is gone, and one bound to add computers
   could let it back in.
 
-`Account::remove_computer` gives the first and the last of these for one
-computer. The rotation keys are the caller's to choose, since the log does
-not say which one is whose.
+`Account::remove_computer` drops one computer's device key and ends a wallet
+that is not the account's and may add computers. A foreign wallet that is
+only linked cannot add one; it needs its own change (`Op::Unbind`). The
+rotation keys are the caller's to choose, since the log does not say which
+one is whose.
 
 **After it is removed**, nothing it signs is accepted as the person's, and
 the permissions it signed before stop working too: a signing key must be in
