@@ -104,7 +104,7 @@ pub enum AccountError {
     NotLocal,
     /// The change needs an account, and this computer is local.
     NotSignedIn,
-    /// The change is not open to this kind of account.
+    /// The change is not available for this kind of account.
     WrongKind(AccountKind),
     /// The text is not an email address.
     BadEmail,
