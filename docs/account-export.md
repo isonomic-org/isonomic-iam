@@ -107,7 +107,14 @@ anywhere else and accepts it only as a continuation of its own.
 
 ## Pinned bytes
 
-`vectors/account/vectors.txt` holds one export of each kind as hexadecimal,
+`crates/iam-account/tests/vectors/exports.txt` holds one export of each kind as hexadecimal,
 `export.local`, `export.email` and `export.wallet`. Each must import, say
 what it said, and be written again byte for byte
 (`crates/iam-account/tests/export.rs`).
+
+## Refusal codes
+
+`ExportError::code()` gives each refusal a fixed name: `export_too_large`,
+`malformed_export`, `not_an_export`, `unsupported_export_version`,
+`other_identity`, `export_inconsistent` and `not_managed_key`. A refusal
+by the key log or by an account step keeps that one's own code.

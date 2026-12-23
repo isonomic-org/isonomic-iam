@@ -74,6 +74,26 @@ pub enum ExportError {
     ManagedKey,
 }
 
+impl ExportError {
+    /// A short name for the kind of refusal that never changes, for callers
+    /// that tell refusals apart or send them over the wire. A refusal by the
+    /// key log or by an account step has that one's own code. The words of
+    /// [`fmt::Display`] are for people and may be improved; this is not.
+    pub fn code(&self) -> &'static str {
+        match self {
+            ExportError::TooLarge => "export_too_large",
+            ExportError::Malformed => "malformed_export",
+            ExportError::NotAnExport => "not_an_export",
+            ExportError::UnsupportedVersion(_) => "unsupported_export_version",
+            ExportError::Log(e) => e.code(),
+            ExportError::OtherIdentity => "other_identity",
+            ExportError::Settings(e) => e.code(),
+            ExportError::Inconsistent => "export_inconsistent",
+            ExportError::ManagedKey => "not_managed_key",
+        }
+    }
+}
+
 impl fmt::Display for ExportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

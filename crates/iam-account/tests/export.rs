@@ -3,7 +3,7 @@
 
 //! Account state written to a file and read back: every kind of account
 //! comes back as it was, the file holds no secret, and the format is
-//! held to `vectors/account/vectors.txt`.
+//! held to `crates/iam-account/tests/vectors/exports.txt`.
 //!
 //! To write the vectors again after a deliberate change of the format,
 //! run this test with `ISONOMIC_WRITE_ACCOUNT_VECTORS=1`.
@@ -207,8 +207,7 @@ fn export_refuses_settings_that_do_not_fit_the_log() {
 /// says what it said, and is written again byte for byte.
 #[test]
 fn exports_match_the_vectors_file() {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/account/vectors.txt");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/exports.txt");
     if std::env::var_os("ISONOMIC_WRITE_ACCOUNT_VECTORS").is_some() {
         let mut text = String::new();
         let states = [local_state(), email_state().1, wallet_state().1];
@@ -218,7 +217,8 @@ fn exports_match_the_vectors_file() {
         }
         std::fs::write(&path, &text).expect("write vectors");
     }
-    let frozen = std::fs::read_to_string(&path).expect("vectors/account/vectors.txt");
+    let frozen =
+        std::fs::read_to_string(&path).expect("crates/iam-account/tests/vectors/exports.txt");
     let mut kinds = Vec::new();
     for line in frozen.lines() {
         let (name, encoded) = line.split_once(' ').expect("name and bytes");

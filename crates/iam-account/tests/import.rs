@@ -260,3 +260,27 @@ fn settings_the_log_does_not_bear_out_are_refused() {
     let unlinked = import(&with(&good, "wallet", None)).expect("no wallet linked");
     assert_eq!(unlinked.account.methods().wallet, None);
 }
+
+#[test]
+fn every_export_refusal_has_its_fixed_code() {
+    let cases = [
+        (ExportError::TooLarge, "export_too_large"),
+        (ExportError::Malformed, "malformed_export"),
+        (ExportError::NotAnExport, "not_an_export"),
+        (
+            ExportError::UnsupportedVersion(9),
+            "unsupported_export_version",
+        ),
+        (ExportError::OtherIdentity, "other_identity"),
+        (ExportError::Inconsistent, "export_inconsistent"),
+        (ExportError::ManagedKey, "not_managed_key"),
+    ];
+    for (e, code) in cases {
+        assert_eq!(e.code(), code, "{e:?}");
+    }
+    // A refusal by an account step or the key log keeps that one's code.
+    let step = AccountError::NoEmail;
+    assert_eq!(ExportError::Settings(step.clone()).code(), step.code());
+    let inner = LogError::Empty;
+    assert_eq!(ExportError::Log(inner.clone()).code(), inner.code());
+}
