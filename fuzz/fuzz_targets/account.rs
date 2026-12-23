@@ -225,9 +225,12 @@ fn step(log: &mut Log, r: &mut Reader<'_>) {
             } else {
                 commitments(r)
             };
-            sign_out_entry(log, &subject, next, at, signer, &checks)
+            sign_out_entry(log, key(pick), next, at, signer, &checks)
                 .cloned()
                 .inspect(|after| {
+                    let kept: BTreeSet<_> = without(&[signed_by]).into_iter().collect();
+                    assert_eq!(after.next.iter().copied().collect::<BTreeSet<_>>(), kept);
+                    assert!(of_role(&before, Role::Device).contains(&signed_by));
                     assert!(before.keys.contains_key(&subject));
                     assert!(!after.keys.contains_key(&subject));
                     assert_eq!(after.keys.len() + 1, before.keys.len());

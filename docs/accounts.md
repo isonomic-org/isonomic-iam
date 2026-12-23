@@ -139,7 +139,7 @@ computer keeps working.
 
 | While it is on | What happens (`Reach::gate`) |
 | --- | --- |
-| Background checks of the account on the chain | Paused quietly. The account page reads "Checking paused" and the last answer stays as it was. |
+| Background checks of the account on the chain | Paused quietly. The account page reads "Checking paused" and the last answer stays as it was; a fork found before stays shown. |
 | Signing in with email or connecting a wallet | The person is asked to turn the switch off first. |
 | Signing out | The same. |
 | Linking or unlinking a wallet | The same. |
@@ -155,9 +155,10 @@ email login and the account's other computers.
 ## Signing out
 
 Signing out removes this computer from the account, and the computer goes
-back to a local identity of its own (`sign_out_entry`). Before the button
-is shown, the account works out whether the person could get back in
-(`Account::sign_out_guard`):
+back to a local identity of its own (`sign_out_entry`). Every other
+computer's place, the email login's and the kit's stay as they were. Before
+the button is shown, the account works out whether the person could get back
+in (`Account::sign_out_guard`):
 
 | Situation | What the person sees |
 | --- | --- |
@@ -166,6 +167,15 @@ is shown, the account works out whether the person could get back in
 | Last computer, no kit, email account with Strict sign-in off | A warning: signing in by email brings the account back. |
 | Last computer, no kit, email account with Strict sign-in on | The kit is to be saved first. Nothing else would bring the account back. |
 | Last computer, no kit, a log with no room left for another computer's entry | The same, for every account (`Account::sign_out_guard_checked`). |
+
+The computer checks that it holds the device key it takes out, so its own
+sign-out takes out no other. That check is made on the computer and is not in
+the log. Near the end of a very long log only the recovery kit can sign, and
+there the kit signs the computer out. A device key taken out of an account stays out
+(`managed::admit_entry`): a computer that signs in by email again later does
+so with new keys, and the account's other computers show it as a new
+computer. They also show every computer that is taken out (`review`), since
+the log does not say which computer signed the removal.
 
 ## The chain line
 
@@ -177,7 +187,7 @@ identity has none.
 | Not on the chain yet | The account works on its computers and goes on the chain at its first online operation. Every account reads this until the network is live. It is an ordinary state, shown in grey. |
 | On the chain | The chain holds the account's keys as this computer does. |
 | Checking | The chain is being read, or newer changes are being fetched from another computer. |
-| Checking paused | "Only this device" is on. |
+| Checking paused | "Only this device" is on. A fork found before stays shown. |
 | Fork found | The chain names a history of the account's keys that this computer's does not lead to. The only state that needs a banner; nothing switches on its own. |
 
 ## Not built yet

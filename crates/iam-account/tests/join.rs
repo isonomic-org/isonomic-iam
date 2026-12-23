@@ -43,6 +43,8 @@ fn fp(k: &StoredKey) -> id_core::Digest {
 struct Email1 {
     store: Arc<dyn KeyStore>,
     log: Log,
+    /// The device key of the computer that signed in with email.
+    dev1: StoredKey,
     rot: StoredKey,
     kit: StoredKey,
     m1: StoredKey,
@@ -63,6 +65,7 @@ fn email_account() -> Email1 {
     Email1 {
         store,
         log,
+        dev1: d1,
         rot: r2,
         kit,
         m1,
@@ -237,7 +240,7 @@ fn the_managed_key_adds_a_computer_once_and_commits_the_next() {
     // itself out later, leaving everyone else's commitments as they were.
     let mut after = a.log.state().next.clone();
     after.retain(|c| *c != dev(&r2));
-    let state = sign_out_entry(&mut a.log, &d2_key, after, 140, &r2, &[]).expect("out");
+    let state = sign_out_entry(&mut a.log, &d2, after, 140, &r2, &[]).expect("out");
     assert!(!state.keys.contains_key(&d2_key));
     assert!(has_managed(state, &fp(&m2)));
 }
@@ -500,10 +503,9 @@ fn signing_out_waits_for_the_switch_though_the_entry_needs_no_network() {
     let off = Reach::default();
     assert_eq!(off.allow(Step::SignOut), Ok(()));
     let mut a = email_account();
-    let own = a.log.state().keys.keys().next().cloned().expect("key");
     let rec = Commitment::recovery(&a.kit.public_key());
     let next = vec![commitment(fp(&a.m1)), rec];
-    let state = sign_out_entry(&mut a.log, &own, next, 120, &a.rot, &[]).expect("out");
+    let state = sign_out_entry(&mut a.log, &a.dev1, next, 120, &a.rot, &[]).expect("out");
     assert!(state.keys.is_empty());
 }
 

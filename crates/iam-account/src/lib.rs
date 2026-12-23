@@ -35,6 +35,11 @@
 //! the log. It is checked against the log, and each join is shown once
 //! ([`notice`]).
 //!
+//! The log lets the email login's key, or a computer's, sign entries
+//! larger than any step here writes. A computer reading entries written
+//! elsewhere checks them against those steps and shows the person what
+//! goes further ([`review`]), so the recovery kit can undo it.
+//!
 //! It opens no connection: the engine reads the chain and talks to the
 //! email login, and hands the answers in.
 //!
@@ -100,6 +105,7 @@ pub mod managed;
 pub mod notice;
 mod owner;
 mod reach;
+mod review;
 mod status;
 mod wallet_join;
 
@@ -109,6 +115,7 @@ pub use export::{AccountState, ExportError, EXPORT_FORMAT, EXPORT_VERSION, MAX_E
 pub use join::{Admission, JoinRule, JoinWay, KeyHolder};
 pub use owner::WRONG_OWNER_NOTICE;
 pub use reach::{Gate, Reach, Step};
+pub use review::{review, Concern, CLOCK_SLACK, ROOM_WARNING};
 pub use status::{anchor_status, confirmed_len, Anchor, AnchorStatus, ChainStatus, Network};
 pub use wallet_join::{WalletJoin, WalletRefusal, WALLET_JOIN_HEADER};
 

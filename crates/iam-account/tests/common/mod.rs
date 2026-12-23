@@ -19,8 +19,8 @@ pub const CHECKS: &[&dyn BindingCheck] = &[&EthBinding];
 pub struct Person {
     pub log: Log,
     pub store: Arc<dyn KeyStore>,
-    rotation: StoredKey,
-    kit: StoredKey,
+    pub rotation: StoredKey,
+    pub kit: StoredKey,
     managed: Option<Digest>,
 }
 
