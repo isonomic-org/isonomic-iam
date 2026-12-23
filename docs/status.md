@@ -64,8 +64,12 @@ no pull request or issue is open in this repository.
   or approve another later), and only a recovery key removes the managed
   key. "Only this device" pauses chain checks and every call to the email
   login, and signing out waits for it to be off, since sign-out also tells
-  the email login and the other computers. The log does not yet name which
-  commitment is the managed one (proposed for version 2, above); the
+  the email login and the other computers; approving a new computer waits
+  the same way. Every step is listed (`Step::ALL`) and its gate tested;
+  the account methods do not check the switch themselves, so the code
+  that calls them asks the gate first, and a test caller that does so is
+  run on every account path with the switch on, off, and turned off
+  again. The log does not yet name which commitment is the managed one (proposed for version 2, above); the
   computer keeps its fingerprint.
 - **The signed notice of a new computer, built.** A computer can be told
   of a join before it next reads the log: a small signed record naming the
@@ -100,7 +104,11 @@ no pull request or issue is open in this repository.
   without `--ignored`, on any system; it is run by hand. Builds use
   `--locked`, so a manifest change needs its lockfile change, and every new
   package needs a reviewed line in `docs/deps-allow.txt`. Source and doc
-  files stay under 20 KB.
+  files stay under 20 KB. Next to the shared checks, `cargo deny` checks
+  advisories, licences, sources and the same allow-list (`deny.toml`); the
+  workspace builds on its `rust-version`; and the docs build with warnings
+  as errors. RUSTSEC-2026-0387 (crypto-bigint 0.5) is ignored until k256
+  and p256 move to 0.14.
 - **Mac key store.** Its keychain test is ignored by default; run it by hand
   on a Mac with `cargo test -p id-keys --test macos -- --ignored
   --nocapture`. The secure chip is used only by a signed app with a keychain

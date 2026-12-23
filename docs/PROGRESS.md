@@ -31,6 +31,21 @@
 - No frozen format changes: the notice is a new format of its own, at
   version 1.
 
+## 14 Dec 2026, stricter CI
+
+- `cargo deny` checks advisories, licences, sources and bans. The bans
+  allow-list is `docs/deps-allow.txt`, appended to `deny.toml` in CI, so
+  there is still one list.
+- The workspace is built on its `rust-version` (1.86), and the docs are
+  built with warnings as errors. Both use the build cache.
+- No semver check: no crate is published.
+- RUSTSEC-2026-0387, timing leaks in crypto-bigint 0.5 through k256 and
+  p256 0.13, is ignored with its reason in `deny.toml`. The fix needs the
+  0.14 line of both, a change of its own.
+- serde, serde_core and serde_derive move from the yanked 1.0.229 to
+  1.0.230. CI stops if `[bans]` is not the last table of `deny.toml`, and
+  trims spaces around each name of the allow-list, as the test does.
+
 ## 14 Dec 2026, the managed key proposed for version 2
 
 - The branch `iam12-managed-key-spec` adds the managed key of an email
