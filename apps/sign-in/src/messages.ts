@@ -16,6 +16,24 @@ export const TEXT = {
   testConfig: "Test setup: this page is not connected to a live sign-in service.",
   useEmail: "Sign in with email",
   useWallet: "Connect a wallet",
+  usePasskey: "Sign in with a passkey",
+  passkeyCancelled: "No passkey was used. Try again, or sign in another way.",
+  passkeyRefused: "That passkey was not accepted. Sign in another way.",
+  passkeyNeedsWallet:
+    "A wallet is linked to this passkey's sign-in, and a passkey cannot sign for a wallet. Go back and connect the wallet, or use email for an email account.",
+  passkeyTitle: "Add a passkey?",
+  passkeyBody:
+    "The computer is signed in. A passkey lets you sign in on this page next time with your fingerprint, face or passcode instead of an email code. You can skip this.",
+  passkeyAdd: "Add a passkey",
+  passkeySkip: "Skip",
+  passkeyUnknown: "The passkey may have been added, but the answer was lost. Try again to check, or skip.",
+  passkeyNotAdded: "No passkey was added. Try again, or skip.",
+  passkeyUnusable:
+    "The passkey was not accepted. If your device still shows one for this page, you can delete it. Try again, or skip.",
+  passkeyOver:
+    "Your sign-in on this page has ended, so no passkey was added. If your device shows a new one for this page, you can delete it.",
+  passkeyOverUnknown:
+    "Your sign-in on this page has ended. The passkey may have been added: try it the next time you sign in here.",
   emailLabel: "Email address",
   sendCode: "Send code",
   codeLabel: (email: string) => `The code sent to ${email}`,

@@ -5,5 +5,6 @@
   "relayUrl": "http://localhost:8788",
   "chainId": 31337,
   "returnUrl": "isonomic://sign-in/done",
-  "admissionSeconds": 600
+  "admissionSeconds": 600,
+  "passkeyDomain": "localhost"
 }

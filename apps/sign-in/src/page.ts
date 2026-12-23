@@ -4,11 +4,13 @@
 // The sign-in page: one request from one computer, one person signing in,
 // one explicit Approve or Deny, then back to the app.
 
+import { AddPasskey } from "./add-passkey.ts";
 import { type Address, checksumAddress } from "./address.ts";
 import { type Admission, recoverSigner, type SignedAdmission } from "./admission.ts";
 import { type Config, isTestConfig } from "./config.ts";
 import { h } from "./dom.ts";
 import { TEXT } from "./messages.ts";
+import { PasskeyError, type Passkeys } from "./passkey.ts";
 import { type PrivyAuth, PrivyError, type PrivySession, type VerifyAction } from "./privy.ts";
 import { type AccountChoice, type Relay, RelayError } from "./relay.ts";
 import { fingerprint, RequestError, readRequest, type SignInRequest, shortFingerprint } from "./request.ts";
@@ -21,6 +23,7 @@ export interface PageDeps {
   privy: PrivyAuth;
   wallet: Wallet;
   relay: Relay;
+  passkeys: Passkeys;
   /** Unix seconds. */
   now: () => number;
   /** Opens the app's link. */
@@ -54,10 +57,12 @@ export class SignInPage {
   private handed: { signed: SignedAdmission; taken: boolean } | null = null;
   /** An approval was sent to Privy and its answer was lost. */
   private approveUnknown = false;
+  private readonly adding: AddPasskey;
 
   private readonly d: PageDeps;
   constructor(deps: PageDeps) {
     this.d = deps;
+    this.adding = new AddPasskey(deps.privy, deps.passkeys);
   }
 
   async start(): Promise<void> {
@@ -108,11 +113,12 @@ export class SignInPage {
     );
   }
 
-  private chooseMethod(): void {
+  private chooseMethod(error?: string): void {
     this.show(
       "choose",
       h("h1", {}, TEXT.title),
       this.asking(),
+      error && h("p", { role: "alert" }, error),
       isTestConfig(this.d.config) && h("p", { class: "warn" }, TEXT.testConfig),
       h(
         "button",
@@ -124,6 +130,17 @@ export class SignInPage {
         { type: "button", "data-action": "wallet", onclick: () => void this.walletStart() },
         TEXT.useWallet,
       ),
+      this.d.passkeys.available &&
+        h(
+          "button",
+          {
+            type: "button",
+            class: "quiet",
+            "data-action": "passkey",
+            onclick: () => void this.passkeyLogin(),
+          },
+          TEXT.usePasskey,
+        ),
     );
   }
 
@@ -254,14 +271,37 @@ export class SignInPage {
     );
   }
 
-  private async finished(): Promise<void> {
-    this.show("done", h("h1", {}, TEXT.doneTitle), h("p", {}, TEXT.doneBody));
+  /** Offered once the computer is signed in, so nothing here can undo that.
+   * Only to someone who has none yet and could sign in here with one. */
+  private offerPasskey(session: PrivySession, error?: string): void {
+    const button = (action: string, text: string, f: () => Promise<void>, cls = "") =>
+      h(
+        "button",
+        { type: "button", class: cls, "data-action": action, onclick: () => void this.once(f) },
+        text,
+      );
+    this.show(
+      "passkey",
+      h("h1", {}, TEXT.passkeyTitle),
+      h("p", {}, TEXT.passkeyBody),
+      error && h("p", { role: "alert" }, error),
+      button("add-passkey", TEXT.passkeyAdd, () => this.addPasskey(session)),
+      button("skip-passkey", TEXT.passkeySkip, () => this.finished(), "quiet"),
+    );
+  }
+
+  /** The computer is signed in: back to the app. `note` says what else the
+   * person should know. */
+  private async finished(note?: string): Promise<void> {
+    const said = () => note && h("p", { role: "alert" }, note);
+    this.show("done", h("h1", {}, TEXT.doneTitle), said(), h("p", {}, TEXT.doneBody));
     this.d.openLink(this.d.config.returnUrl);
     await this.d.wait(LINK_WAIT_MS);
     if (!this.d.pageVisible()) return;
     this.show(
       "go-back",
       h("h1", {}, TEXT.doneTitle),
+      said(),
       h("p", {}, TEXT.goBack),
       h("a", { href: this.d.config.returnUrl, "data-action": "open-app" }, TEXT.openApp),
     );
@@ -306,6 +346,30 @@ export class SignInPage {
         this.emailCode(email, wrong ? TEXT.emailCodeWrong : TEXT.unavailable);
       }
     });
+  }
+
+  private passkeyLogin(): Promise<void> {
+    return this.once(async () => {
+      try {
+        const options = await this.d.privy.passkeyLoginOptions();
+        const answer = await this.d.passkeys.get(options);
+        const session = await this.d.privy.loginWithPasskey(options.challenge, answer);
+        if (!session.email || !passkeyWorks(session)) return this.walletProblem(TEXT.passkeyNeedsWallet);
+        this.confirm({ method: "email", session, email: session.email });
+      } catch (e) {
+        if (e instanceof PasskeyError && e.problem === "cancelled") {
+          return this.chooseMethod(TEXT.passkeyCancelled);
+        }
+        const refused = e instanceof PrivyError && e.problem === "passkey_refused";
+        this.chooseMethod(refused ? TEXT.passkeyRefused : TEXT.unavailable);
+      }
+    });
+  }
+
+  private async addPasskey(session: PrivySession): Promise<void> {
+    const r = await this.adding.add(session);
+    if (r.end === "again") return this.offerPasskey(session, r.text);
+    await this.finished(r.end === "over" ? r.text : undefined);
   }
 
   private walletStart(): Promise<void> {
@@ -452,8 +516,18 @@ export class SignInPage {
         this.keyWarning(),
       );
     }
+    if (this.d.passkeys.available && passkeyWorks(who.session) && !who.session.hasPasskey) {
+      return this.offerPasskey(who.session);
+    }
     await this.finished();
   }
+}
+
+/** Whether a passkey can let a computer in for this person. It signs nothing
+ * for a wallet, and with one linked it does not say which account is meant:
+ * so only with an email and no wallet of the person's own. */
+function passkeyWorks(s: PrivySession): boolean {
+  return s.email !== undefined && !s.ownWallet;
 }
 
 function walletText(e: unknown): string {
