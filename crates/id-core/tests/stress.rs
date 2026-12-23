@@ -4,8 +4,11 @@
 //! The key log under load: the longest log, random histories checked against
 //! a model of the rules, and logs with random bytes changed.
 
-use id_core::log::{replay, Commitment, Directory, Kind, Log, LogError, Op, Role, MAX_ENTRIES};
-use id_core::{Error, KeyAlg, PublicKey, Signed, Signer};
+use id_core::log::{
+    replay, Commitment, Directory, Entry, Kind, Log, LogError, Op, Role, DOMAIN, MAX_ENTRIES,
+    RECOVERY_ENTRIES, VERSION,
+};
+use id_core::{to_cbor, Error, KeyAlg, PublicKey, Signed, Signer};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
 /// An Ed25519 key made from a number, so every run is the same.
@@ -53,10 +56,11 @@ fn kit(key: &Ed) -> Commitment {
 }
 
 /// A log of `len` entries, each signed by the device rotation key the entry
-/// before committed to. Returns the log and the key the head commits to.
-fn long_log(len: usize) -> (Log, Ed) {
+/// before committed to, and by a recovery key where only one may sign.
+/// Returns the log and the two keys the head commits to, device's first.
+fn long_log(len: usize) -> (Log, Ed, Ed) {
     let signing = Ed::new(1);
-    let recovery = Ed::new(2);
+    let mut recovery = Ed::new(2);
     let mut rotation = Ed::new(1_000);
     let next = vec![dev(&rotation), kit(&recovery)];
     let mut log = Log::create(
@@ -70,17 +74,27 @@ fn long_log(len: usize) -> (Log, Ed) {
     .expect("create");
     for i in 1..len as u64 {
         let following = Ed::new(1_000 + i);
-        let next = vec![dev(&following), kit(&recovery)];
-        log.append(Vec::new(), next, i, &rotation, &[])
-            .expect("append");
-        rotation = following;
+        if i < DEVICE_ENTRIES as u64 {
+            let next = vec![dev(&following), kit(&recovery)];
+            log.append(Vec::new(), next, i, &rotation, &[])
+                .expect("append");
+            rotation = following;
+        } else {
+            let next = vec![dev(&rotation), kit(&following)];
+            log.append(Vec::new(), next, i, &recovery, &[])
+                .expect("append");
+            recovery = following;
+        }
     }
-    (log, rotation)
+    (log, rotation, recovery)
 }
+
+/// The longest log device keys alone can write.
+const DEVICE_ENTRIES: usize = MAX_ENTRIES - RECOVERY_ENTRIES;
 
 #[test]
 fn the_longest_log_replays_and_is_accepted_twice() {
-    let (log, _) = long_log(MAX_ENTRIES);
+    let (log, _, _) = long_log(MAX_ENTRIES);
     let state = replay(log.entries(), &[]).expect("replays");
     assert_eq!(state.seq, MAX_ENTRIES as u64 - 1);
     let mut directory = Directory::default();
@@ -95,13 +109,70 @@ fn the_longest_log_replays_and_is_accepted_twice() {
 /// `Log::append` should refuse to grow a log past what `replay` accepts.
 #[test]
 fn append_stops_at_the_longest_log() {
-    let (mut log, rotation) = long_log(MAX_ENTRIES);
-    let next = vec![dev(&Ed::new(99_999)), kit(&Ed::new(2))];
-    let appended = log.append(Vec::new(), next, u64::MAX, &rotation, &[]);
-    assert_eq!(appended.err(), Some(LogError::TooLong));
+    let (mut log, rotation, recovery) = long_log(MAX_ENTRIES);
+    for signer in [&rotation, &recovery] {
+        let next = vec![dev(&Ed::new(99_999)), kit(&Ed::new(99_998))];
+        let appended = log.append(Vec::new(), next, u64::MAX, signer, &[]);
+        assert_eq!(appended.err(), Some(LogError::TooLong));
+    }
     assert_eq!(log.entries().len(), MAX_ENTRIES, "nothing was added");
     assert_eq!(log.state().seq, MAX_ENTRIES as u64 - 1);
     Log::open(log.entries().to_vec(), &[]).expect("still opens");
+}
+
+/// The end of the log is kept for the recovery keys: a device key is refused
+/// there by `append`, `replay` and a directory that knew the log before, and
+/// the kit can still change who is in the account.
+#[test]
+fn the_last_entries_are_kept_for_the_recovery_keys() {
+    let (mut log, rotation, recovery) = long_log(DEVICE_ENTRIES);
+    let mut directory = Directory::default();
+    directory.accept(log.entries(), &[]).expect("accepted");
+    let refusal = LogError::KeptForRecovery(DEVICE_ENTRIES as u64);
+
+    let following = Ed::new(99_999);
+    let next = vec![dev(&following), kit(&recovery)];
+    let tried = log.append(Vec::new(), next.clone(), u64::MAX, &rotation, &[]);
+    assert_eq!(tried.err(), Some(refusal.clone()));
+    assert_eq!(log.entries().len(), DEVICE_ENTRIES, "nothing was added");
+
+    // The same entry made without `append` is refused by a reader too.
+    let entry = Entry {
+        version: VERSION,
+        seq: DEVICE_ENTRIES as u64,
+        prev: Some(log.state().head),
+        genesis: None,
+        ops: Vec::new(),
+        next,
+        at: u64::MAX,
+    };
+    let payload = to_cbor(&entry).expect("encode");
+    let mut longer = log.entries().to_vec();
+    longer.push(Signed::seal(DOMAIN, payload, &rotation).expect("seal"));
+    assert_eq!(replay(&longer, &[]), Err(refusal.clone()));
+    assert_eq!(directory.accept(&longer, &[]).err(), Some(refusal));
+
+    let out = vec![Op::RemoveKey(Ed::new(1).public_key())];
+    let in_ = Op::add(Ed::new(3).public_key());
+    let ops = [out, vec![in_]].concat();
+    let mut signer = recovery;
+    for n in 0..RECOVERY_ENTRIES as u64 {
+        let then = Ed::new(50_000 + n);
+        let ops = if n == 0 { ops.clone() } else { Vec::new() };
+        log.append(
+            ops,
+            vec![dev(&following), kit(&then)],
+            u64::MAX,
+            &signer,
+            &[],
+        )
+        .expect("the kit has room");
+        signer = then;
+    }
+    assert_eq!(log.entries().len(), MAX_ENTRIES);
+    let keys: Vec<_> = log.state().keys.keys().cloned().collect();
+    assert_eq!(keys, [Ed::new(3).public_key()]);
+    directory.accept(log.entries(), &[]).expect("accepted");
 }
 
 /// What the model expects of one attempted entry.
@@ -240,7 +311,7 @@ fn random_histories_follow_the_rules_and_replay_to_the_same_state() {
 
 #[test]
 fn a_log_with_any_byte_changed_never_verifies_as_something_else() {
-    let (log, _) = long_log(12);
+    let (log, _, _) = long_log(12);
     let bytes: Vec<Vec<u8>> = log
         .entries()
         .iter()
@@ -271,7 +342,7 @@ fn a_log_with_any_byte_changed_never_verifies_as_something_else() {
 
 #[test]
 fn a_directory_keeps_the_first_branch_it_saw() {
-    let (log, rotation) = long_log(6);
+    let (log, rotation, _) = long_log(6);
     let mut real = log.clone();
     let mut forged = log.clone();
     let kit_key = Ed::new(2);
@@ -341,7 +412,7 @@ fn a_log_refuses_a_key_of_the_wrong_length() {
 
             // The same key added in a later entry is refused there, and the
             // log stays as it was.
-            let (mut log, rotation) = long_log(3);
+            let (mut log, rotation, _) = long_log(3);
             let before = log.state().clone();
             let next = vec![dev(&Ed::new(99_999)), kit(&Ed::new(2))];
             let added = log.append(vec![Op::add(bad)], next, u64::MAX, &rotation, &[]);

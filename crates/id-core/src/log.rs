@@ -39,6 +39,11 @@ pub const DOMAIN: &str = "log";
 pub const VERSION: u8 = 1;
 /// The longest log [`replay`] accepts.
 pub const MAX_ENTRIES: usize = 4096;
+/// How many entries at the end of the longest log only a recovery key may
+/// sign, so that the recovery kit always has room to act.
+pub const RECOVERY_ENTRIES: usize = 64;
+/// The first position only a recovery key may sign at.
+const FIRST_RECOVERY_ENTRY: u64 = (MAX_ENTRIES - RECOVERY_ENTRIES) as u64;
 
 /// What kind of principal a log belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +267,9 @@ impl State {
         }
         if role == Role::Device && recovery_keys(&entry.next) != recovery_keys(&self.next) {
             return Err(LogError::RecoveryChanged(n));
+        }
+        if role == Role::Device && n >= FIRST_RECOVERY_ENTRY {
+            return Err(LogError::KeptForRecovery(n));
         }
         self.head = signed.id(DOMAIN);
         self.seq = n;

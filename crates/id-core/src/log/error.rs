@@ -26,6 +26,9 @@ pub enum LogError {
     Reused(u64),
     /// A device rotation key tried to change the recovery commitments.
     RecoveryChanged(u64),
+    /// A device rotation key signed one of the log's last entries, which are
+    /// kept for recovery keys.
+    KeptForRecovery(u64),
     /// A binding has no checker, its proof does not verify, or it is in the
     /// first entry.
     Binding(u64),
@@ -56,6 +59,7 @@ impl LogError {
             LogError::NotCommitted(_) => "log_not_committed",
             LogError::Reused(_) => "log_key_reused",
             LogError::RecoveryChanged(_) => "log_recovery_changed",
+            LogError::KeptForRecovery(_) => "log_kept_for_recovery",
             LogError::Binding(_) => "log_bad_binding",
             LogError::Signing => "log_signing_failed",
             LogError::Fork { .. } => "log_fork",
@@ -91,6 +95,10 @@ impl fmt::Display for LogError {
             LogError::RecoveryChanged(n) => write!(
                 f,
                 "entry {n} changes the recovery keys but is signed by a device key"
+            ),
+            LogError::KeptForRecovery(n) => write!(
+                f,
+                "entry {n} is kept for the recovery keys but is signed by a device key"
             ),
             LogError::Binding(n) => write!(
                 f,

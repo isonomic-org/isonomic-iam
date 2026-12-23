@@ -1,5 +1,13 @@
 # Progress
 
+## 23 Dec 2026, the end of a key log is kept for the recovery kit
+
+- Key log rule 6: the last 64 of the 4096 entries a log can hold are signed
+  by a recovery key (`RECOVERY_ENTRIES`, `log_kept_for_recovery`). A log
+  shorter than 4033 entries is read as before; no vector changes.
+- A change to a version 1 rule with no new version number, approved by the
+  owner, since nothing has shipped on version 1.
+
 ## 23 Dec 2026, every stored record pinned
 
 - `iam-account/tests/records.rs` pins the stored form of every kind of key
