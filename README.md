@@ -21,7 +21,7 @@ test keeps it that way (`docs/deps-allow.txt`).
 | `id-check` | The check function. |
 | `id-eth` | The Ethereum key, its address and the two-way binding. No chain calls. |
 | `id-recovery` | The recovery kit: 24 words, the recovery keys and the Ethereum key they bring back. |
-| `iam-account` | The account on a computer: local, email account or wallet account, its two sign-in methods, the computers in it, how a new computer joins, the managed email key, "Only this device", signing out, and the chain status line ("Not on the chain yet" until the network is live). |
+| `iam-account` | The account on a computer: local, email account or wallet account, its two sign-in methods, the computers in it, how a new computer joins and the signed notice the others get, the managed email key, "Only this device", signing out, and the chain status line ("Not on the chain yet" until the network is live). |
 | `id-testkit` | Fake principals, a fake world and a manual clock. |
 | `spikes/root` | The two ways of rooting an identity that were tested before the key log was chosen. Evidence; not shipped. |
 
@@ -32,6 +32,9 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
 ```
+
+CI also runs `cargo deny` (`deny.toml`), a build on the workspace's
+`rust-version`, and `cargo doc` with warnings as errors.
 
 - One task per branch and pull request. Merge when every check is green.
 - The ID format, the grant format and the check function are shared
@@ -51,5 +54,6 @@ cargo test --workspace
   written against: one line of 40 lower-case hexadecimal characters, checked
   by the same test.
 
-Read `docs/spec.md` for the contracts, `docs/status.md` for where things
-stand, and `docs/PROGRESS.md` for the log.
+Read `docs/spec.md` for the contracts, `docs/accounts.md` for accounts in
+product terms, `docs/status.md` for where things stand, and
+`docs/PROGRESS.md` for the log.
