@@ -160,8 +160,7 @@ pub struct SignInMethods {
     /// own wallet.
     pub wallet: Option<Address>,
     /// Whether the email login holds a key committed in the account's log.
-    /// Only an email account has one, until the person manages the account
-    /// themselves ([`Account::leave_managed`]).
+    /// Only an email account has one.
     pub managed_key: bool,
 }
 
@@ -209,9 +208,9 @@ pub enum SignOutGuard {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Account {
     id: PrincipalId,
-    pub(crate) kind: AccountKind,
-    pub(crate) methods: SignInMethods,
-    pub(crate) strict: bool,
+    kind: AccountKind,
+    methods: SignInMethods,
+    strict: bool,
 }
 
 impl Account {
@@ -288,7 +287,8 @@ impl Account {
     }
 
     /// As [`Account::chain_status`], showing "Checking paused" while "Only
-    /// this device" is on and the network is live.
+    /// this device" is on and the network is live. A fork found before stays
+    /// shown.
     #[must_use]
     pub fn chain_status_with(
         &self,
@@ -475,20 +475,14 @@ impl Account {
     /// While it is on, a
     /// new computer needs the recovery kit or an approval from a computer
     /// already in the account ([`crate::JoinRule::KitOrApproval`]). A wallet
-    /// account has no such switch, because it always asks for that. The
-    /// email login keeps and enforces it, so an account it holds no key for
-    /// has none.
+    /// account has no such switch, because it always asks for that.
     ///
     /// # Errors
     ///
-    /// [`AccountError::NotSignedIn`] for a local identity,
-    /// [`AccountError::WrongKind`] for a wallet account and
-    /// [`AccountError::NotManaged`] for an account without a managed key.
+    /// [`AccountError::NotSignedIn`] for a local identity and
+    /// [`AccountError::WrongKind`] for a wallet account.
     pub fn with_strict_sign_in(&self, on: bool) -> Result<Self, AccountError> {
         self.need(AccountKind::Email)?;
-        if !self.methods.managed_key {
-            return Err(AccountError::NotManaged);
-        }
         let mut next = self.clone();
         next.strict = on;
         Ok(next)
@@ -528,14 +522,12 @@ impl Account {
         }
         Ok(match self.kind {
             AccountKind::Wallet => SignOutGuard::WarnWalletBringsBack,
-            AccountKind::Email if self.methods.managed_key && !self.strict => {
-                SignOutGuard::WarnEmailBringsBack
-            }
+            AccountKind::Email if !self.strict => SignOutGuard::WarnEmailBringsBack,
             _ => SignOutGuard::SaveKitFirst,
         })
     }
 
-    pub(crate) fn need(&self, kind: AccountKind) -> Result<(), AccountError> {
+    fn need(&self, kind: AccountKind) -> Result<(), AccountError> {
         match self.kind {
             k if k == kind => Ok(()),
             AccountKind::Local => Err(AccountError::NotSignedIn),
@@ -543,7 +535,7 @@ impl Account {
         }
     }
 
-    pub(crate) fn same_identity(&self, log: &State) -> Result<(), AccountError> {
+    fn same_identity(&self, log: &State) -> Result<(), AccountError> {
         if log.id == self.id {
             Ok(())
         } else {

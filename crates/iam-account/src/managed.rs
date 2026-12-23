@@ -18,9 +18,9 @@
 //! log can tell, and elsewhere changes that one commitment and nothing
 //! else.
 
-use crate::{Account, AccountError, AccountKind};
-use id_core::log::{BindingCheck, Commitment, Entry, Log, Op, Role, State};
-use id_core::{from_cbor, Digest, PublicKey, Signer, Timestamp};
+use crate::AccountError;
+use id_core::log::{BindingCheck, Commitment, Log, Op, Role, State};
+use id_core::{Digest, PublicKey, Signer, Timestamp};
 
 /// The managed key's commitment, by the fingerprint of its rotation key:
 /// a commitment under the role `device`, like a computer's.
@@ -38,7 +38,7 @@ pub fn managed(key: Digest) -> Commitment {
     commitment(key)
 }
 
-fn role_of(state: &State, key: &Digest) -> Option<Role> {
+pub(crate) fn role_of(state: &State, key: &Digest) -> Option<Role> {
     let mut roles = state.next.iter().filter(|c| c.key == *key).map(|c| c.role);
     let first = roles.next()?;
     Some(if roles.any(|r| r == Role::Recovery) {
@@ -62,7 +62,7 @@ fn of_role(next: &[Commitment], role: Role) -> Vec<Commitment> {
     out
 }
 
-fn sorted(next: &[Commitment]) -> Vec<Commitment> {
+pub(crate) fn sorted(next: &[Commitment]) -> Vec<Commitment> {
     let mut out = next.to_vec();
     out.sort();
     out
@@ -285,109 +285,4 @@ pub fn remove_managed_entry<'a>(
     }
     log.append(Vec::new(), next, at, recovery_key, checks)
         .map_err(AccountError::Log)
-}
-
-/// True when the recovery kit took the managed key `key` out of the log
-/// and nothing has committed it again: the last entry that dropped `key`
-/// from the commitments was signed by a committed recovery key, `key` was
-/// committed under the role `device` before it, and the log commits it no
-/// more. Any entry of the kit counts, not only [`remove_managed_entry`]'s: a
-/// recovery that replaces every device commitment also took the email
-/// login out. A digest the log never committed, or one that a computer's own
-/// entry or a managed handover moved on from, gives false.
-pub fn removed_by_kit(log: &Log, key: &Digest) -> bool {
-    if committed(log.state(), key) {
-        return false;
-    }
-    let mut removed = false;
-    for_each_dropped(log, |c, by_kit| {
-        if *c == commitment(*key) {
-            removed = by_kit;
-        }
-    });
-    removed
-}
-
-/// True when the recovery kit ever took a key committed under the role
-/// `device` out of the log. An account the person took over from the email
-/// login has such an entry; the log cannot say whose key it was.
-pub(crate) fn kit_removed_a_key(log: &Log) -> bool {
-    let mut found = false;
-    for_each_dropped(log, |c, by_kit| {
-        found |= by_kit && c.role == Role::Device;
-    });
-    found
-}
-
-/// Calls `f` for each commitment an entry of the log dropped, in order,
-/// with whether a committed recovery key signed that entry.
-fn for_each_dropped(log: &Log, mut f: impl FnMut(&Commitment, bool)) {
-    let mut before: Vec<Commitment> = Vec::new();
-    for signed in log.entries() {
-        // The log was verified when it was opened, so every entry decodes.
-        let Ok(entry) = from_cbor::<Entry>(signed.payload()) else {
-            debug_assert!(false, "a verified log decodes");
-            return;
-        };
-        let signer = signed.signer().fingerprint();
-        let by_kit = before
-            .iter()
-            .any(|c| c.key == signer && c.role == Role::Recovery);
-        for c in &before {
-            if !entry.next.iter().any(|n| n.key == c.key) {
-                f(c, by_kit);
-            }
-        }
-        before = entry.next;
-    }
-}
-
-impl Account {
-    /// "Manage it myself": an email account takes the email login out of
-    /// the account. `log` is the account's verified key log, and `key` the
-    /// fingerprint of the managed key that the recovery kit's entry
-    /// ([`remove_managed_entry`]) took out of it. The change
-    /// is refused unless `log` shows that removal
-    /// ([`removed_by_kit`]), so a digest the log never
-    /// committed, or a managed key handed over to a newer one, leaves the
-    /// account as it was. The email login then deletes its key and the
-    /// email address, so the account keeps its address, its computers and
-    /// the kit, and has no email, no managed key and no strict sign-in. The
-    /// email code no longer lets a computer in.
-    ///
-    /// # Errors
-    ///
-    /// [`AccountError::NotSignedIn`] for a local identity,
-    /// [`AccountError::WrongKind`] for a wallet account,
-    /// [`AccountError::NotManaged`] when the account has no managed key,
-    /// [`AccountError::OtherIdentity`] when `log` is another identity's,
-    /// [`AccountError::StillManaged`] while `log` still commits `key`, and
-    /// [`AccountError::NotRemoved`] when `log` shows no entry of the
-    /// recovery kit that removed `key`.
-    pub fn leave_managed(&self, log: &Log, key: &Digest) -> Result<Self, AccountError> {
-        self.need(AccountKind::Email)?;
-        if !self.methods.managed_key {
-            return Err(AccountError::NotManaged);
-        }
-        self.same_identity(log.state())?;
-        if committed(log.state(), key) {
-            return Err(AccountError::StillManaged);
-        }
-        if !removed_by_kit(log, key) {
-            return Err(AccountError::NotRemoved);
-        }
-        let mut next = self.clone();
-        next.methods.managed_key = false;
-        next.methods.email = None;
-        next.strict = false;
-        Ok(next)
-    }
-
-    /// An email account the person manages themselves, as it is after
-    /// [`Account::leave_managed`]: what an export of one is read back to.
-    pub(crate) fn self_managed(&self) -> Self {
-        let mut next = self.clone();
-        next.kind = AccountKind::Email;
-        next
-    }
 }

@@ -3,10 +3,15 @@
 
 //! The computers in an account, read from its key log, and signing out.
 
-use crate::{Account, AccountError};
-use id_core::log::{BindingCheck, Commitment, Entry, Log, Op, Role, State};
+use crate::managed::{role_of, sorted};
+use crate::AccountError;
+use id_core::log::{BindingCheck, Commitment, Entry, Log, LogError, Op, Role, State};
 use id_core::{frame, from_cbor, Digest, PublicKey, Signer, Timestamp};
 use std::collections::BTreeMap;
+
+/// The domain of the short proof that the caller holds the device key it
+/// signs out.
+const SIGN_OUT_PROOF: &str = "iam-account/sign-out-device";
 
 /// A device key of the account: one computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,24 +82,6 @@ pub fn sign_out_next(state: &State, rotation: &Digest) -> Vec<Commitment> {
         .collect()
 }
 
-/// The keys a computer signs itself out with.
-#[derive(Clone, Copy)]
-pub struct SignOutKeys<'a> {
-    /// The computer's device key, which the entry removes.
-    pub device: &'a dyn Signer,
-    /// The computer's own committed rotation key, which signs the entry.
-    pub rotation: &'a dyn Signer,
-    /// The fingerprint of the email login's current managed key, as the
-    /// email login reported it, or `None` when the account has none. It is
-    /// committed like a computer's rotation key, so the log alone cannot
-    /// tell them apart.
-    pub managed: Option<Digest>,
-}
-
-/// The domain of the short proof that the caller holds the device key it
-/// signs out.
-const SIGN_OUT_PROOF: &str = "iam-account/sign-out-device";
-
 /// Signs this computer out of the account: one entry that removes its own
 /// device key, signed by its committed rotation key. It needs no network;
 /// the change reaches the chain when the computer is next online. The
@@ -102,87 +89,54 @@ const SIGN_OUT_PROOF: &str = "iam-account/sign-out-device";
 /// ([`crate::Step::SignOut`]), since it also tells the email login and the
 /// account's other computers.
 ///
-/// `keys` are this computer's own. Its device key, the one the entry
-/// removes, signs a short proof here, so the call is made by the computer
-/// that holds that key together with the rotation key, and one computer
-/// cannot remove another's device key. The proof is not stored.
-///
-/// `keys.managed` is the email login's current managed key. `account` says
-/// whether there is one: it cannot be left out while the account has a
-/// managed key, nor given when it has none.
-/// The managed key is refused as the signer.
-///
 /// `next` is the account's commitments after the entry: exactly the current
-/// ones without the signing rotation key's, which [`sign_out_next`] gives. Every other computer's
-/// commitment, the email login's managed key and the recovery commitments
-/// stay as they were, so signing out cannot lock anyone else out. A
-/// recovery key is not this computer's and is refused here. The computer
-/// then goes back to a local identity of its own. Nothing changes if the
-/// entry is refused.
+/// ones without the signing key's, in any order ([`sign_out_next`] gives
+/// them). Every other computer's, the email login's and the recovery
+/// commitments stay as they were.
+///
+/// `device_key` signs a proof that the caller holds it, so a computer
+/// takes out only itself: neither another computer nor the email login
+/// holds its device key. `rotation_key` must be committed under the role
+/// `device`; a recovery key does not sign a computer out. The log does not
+/// say which computer a rotation key belongs to, so the caller passes its
+/// own: another device-role key it holds would sign as well, and that
+/// key's commitment would go instead.
+///
+/// The computer then goes back to a local identity of its own.
+/// Nothing changes if the entry is refused.
 ///
 /// # Errors
 ///
-/// [`AccountError::NotADevice`] when `keys.device` is not a current device
-/// key of the account or does not sign the proof.
-/// [`AccountError::OtherIdentity`] when `log` is another identity's.
-/// [`AccountError::NotManaged`] when `keys.managed` is missing for an account
-/// that has a managed key, is given for one that has none, or is not
-/// committed by the log under the role `device`. [`AccountError::BadEntry`] when
-/// `keys.rotation` is the managed key or a recovery key, or `next` is not
-/// the current commitments without the signing key's.
+/// [`AccountError::NotADevice`] when `device_key` is not a current device key
+/// of the account, or cannot sign; [`AccountError::BadEntry`] when `rotation_key` is a
+/// recovery key or `next` drops or adds any other commitment; and
 /// [`AccountError::Log`] when the key log refuses the entry, for instance
-/// because `keys.rotation` is not committed.
+/// because `rotation_key` is not committed.
 pub fn sign_out_entry<'a>(
     log: &'a mut Log,
-    account: &Account,
-    keys: SignOutKeys<'_>,
+    device_key: &dyn Signer,
     next: Vec<Commitment>,
     at: Timestamp,
+    rotation_key: &dyn Signer,
     checks: &[&dyn BindingCheck],
 ) -> Result<&'a State, AccountError> {
-    let SignOutKeys {
-        device: device_key,
-        rotation: rotation_key,
-        managed,
-    } = keys;
     let state = log.state();
-    account.same_identity(state)?;
     let own_key = device_key.public_key();
     if !state.keys.contains_key(&own_key) {
         return Err(AccountError::NotADevice);
     }
     let signer = rotation_key.public_key().fingerprint();
     holds(device_key, &state.head, &signer)?;
-    if managed.is_some() != account.methods().managed_key {
-        return Err(AccountError::NotManaged);
-    }
-    if let Some(managed) = managed {
-        if !crate::managed::has_managed(state, &managed) {
-            return Err(AccountError::NotManaged);
-        }
-        if signer == managed {
-            return Err(AccountError::BadEntry);
+    match role_of(state, &signer) {
+        Some(Role::Device) => {}
+        Some(Role::Recovery) => return Err(AccountError::BadEntry),
+        None => {
+            let n = state.seq + 1;
+            return Err(AccountError::Log(LogError::NotCommitted(n)));
         }
     }
-    // A rotation key the log does not commit is the log's to refuse, and
-    // nothing changes then.
-    let mut signer_roles = state.next.iter().filter(|c| c.key == signer);
-    if let Some(first) = signer_roles.next() {
-        if first.role != Role::Device || signer_roles.any(|c| c.role != Role::Device) {
-            return Err(AccountError::BadEntry);
-        }
-        let mut expected: Vec<Commitment> = state
-            .next
-            .iter()
-            .filter(|c| c.key != signer)
-            .copied()
-            .collect();
-        expected.sort();
-        let mut given = next.clone();
-        given.sort();
-        if given != expected {
-            return Err(AccountError::BadEntry);
-        }
+    if sorted(&next) != sorted(&sign_out_next(state, &signer)) {
+        return Err(AccountError::BadEntry);
     }
     let ops = vec![Op::RemoveKey(own_key)];
     log.append(ops, next, at, rotation_key, checks)

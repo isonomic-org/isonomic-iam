@@ -196,12 +196,7 @@ impl Engine {
                 let mut log = self.log.clone();
                 let next = self.next_with(&[]);
                 let at = self.at();
-                let keys = iam_account::SignOutKeys {
-                    device: &self.device,
-                    rotation: &self.rotation,
-                    managed: self.managed.as_ref().map(fp),
-                };
-                sign_out_entry(&mut log, &self.account, keys, next, at, CHECKS)?;
+                sign_out_entry(&mut log, &self.device, next, at, &self.rotation, CHECKS)?;
                 if self.account.methods().email.is_some() {
                     self.login.calls.push("sign out");
                 }

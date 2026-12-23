@@ -10,7 +10,7 @@ use iam_account::managed::{
     admission_next, admit_entry, commit_managed_entry, commitment as managed, Handover, Joining,
 };
 use iam_account::notice::{self, Notice, SignedNotice};
-use iam_account::{sign_out_entry, Account, JoinWay, SignOutKeys};
+use iam_account::{sign_out_entry, JoinWay};
 use id_core::log::{self, Commitment, Kind, Log, Op};
 use id_core::{to_cbor, Digest, KeyAlg, PrincipalId, PublicKey, Signed, Signer};
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
@@ -133,13 +133,7 @@ impl World {
     pub fn sign_out(&mut self, device: &StoredKey, rotation: &StoredKey, at: u64) {
         let mut next = self.log.state().next.clone();
         next.retain(|c| c.key != fp(rotation));
-        let account = Account::local(self.log.id().clone());
-        let keys = SignOutKeys {
-            device,
-            rotation,
-            managed: None,
-        };
-        sign_out_entry(&mut self.log, &account, keys, next, at, &[]).expect("sign out");
+        sign_out_entry(&mut self.log, device, next, at, rotation, &[]).expect("sign out");
     }
 
     /// The digest of the entry at `seq`.

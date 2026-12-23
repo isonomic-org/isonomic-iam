@@ -21,8 +21,7 @@
 //! account, it needs the recovery kit or an approval from a computer
 //! already in the account. The email login's key is one of the account's
 //! device keys, held in a secure enclave, so the recovery kit outranks it
-//! ([`KeyHolder`], [`managed`]) and can take it out
-//! ([`Account::leave_managed`]). "Only this device" pauses the chain checks
+//! ([`KeyHolder`], [`managed`]). "Only this device" pauses the chain checks
 //! and every call to the email login ([`Reach`]).
 //!
 //! What a computer keeps about its account, the key log and the settings
@@ -99,9 +98,7 @@ mod reach;
 mod status;
 
 pub use account::{Account, AccountKind, Email, Method, SignInMethods, SignOutGuard};
-pub use devices::{
-    devices, sign_out_entry, sign_out_next, Device, SignOutKeys, NEW_COMPUTER_NOTICE,
-};
+pub use devices::{devices, sign_out_entry, sign_out_next, Device, NEW_COMPUTER_NOTICE};
 pub use export::{AccountState, ExportError, EXPORT_FORMAT, EXPORT_VERSION, MAX_EXPORT_BYTES};
 pub use join::{Admission, JoinRule, JoinWay, KeyHolder};
 pub use reach::{Gate, Reach, Step};
@@ -138,13 +135,8 @@ pub enum AccountError {
     /// The account asks for the recovery kit or an approval from one of its
     /// computers, not only the email code.
     NeedsKitOrApproval,
-    /// The key is not the email login's managed key, or the account has none.
+    /// The key is not the email login's managed key.
     NotManaged,
-    /// The key log still commits the email login's managed key.
-    StillManaged,
-    /// The key log shows no entry of the recovery kit that removed the
-    /// managed key.
-    NotRemoved,
     /// The change needs a recovery key.
     NotRecovery,
     /// The entry does not do what the step says, and only that.
@@ -174,8 +166,6 @@ impl AccountError {
             AccountError::NotADevice => "not_a_device",
             AccountError::NeedsKitOrApproval => "needs_kit_or_approval",
             AccountError::NotManaged => "not_managed_key",
-            AccountError::StillManaged => "still_managed",
-            AccountError::NotRemoved => "managed_key_not_removed",
             AccountError::NotRecovery => "needs_recovery_key",
             AccountError::BadEntry => "bad_entry",
             AccountError::OnlyThisDevice => "only_this_device",
@@ -211,12 +201,6 @@ impl fmt::Display for AccountError {
                 "the recovery kit or an approval from another computer is needed"
             ),
             AccountError::NotManaged => write!(f, "not the email login's key"),
-            AccountError::StillManaged => {
-                write!(f, "the key log still commits the email login's key")
-            }
-            AccountError::NotRemoved => {
-                write!(f, "the recovery kit has not removed the email login's key")
-            }
             AccountError::NotRecovery => write!(f, "a recovery key is needed"),
             AccountError::BadEntry => {
                 write!(f, "the entry does not do exactly what the step asks")

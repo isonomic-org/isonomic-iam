@@ -127,7 +127,7 @@ computer keeps working.
 
 | While it is on | What happens (`Reach::gate`) |
 | --- | --- |
-| Background checks of the account on the chain | Paused quietly. The account page reads "Checking paused" and the last answer stays as it was. |
+| Background checks of the account on the chain | Paused quietly. The account page reads "Checking paused" and the last answer stays as it was; a fork found before stays shown. |
 | Signing in with email or connecting a wallet | The person is asked to turn the switch off first. |
 | Signing out | The same. |
 | Linking or unlinking a wallet | The same. |
@@ -143,12 +143,10 @@ email login and the account's other computers.
 ## Signing out
 
 Signing out removes this computer from the account, and the computer goes
-back to a local identity of its own (`sign_out_entry`). The entry is signed
-with the computer's own rotation key, and the computer also shows that it
-holds the device key being removed, so it can remove only itself. It leaves
-every other commitment as it was, the email login's key included, and the
-email login's key cannot sign it: an account that has one must name it here.
-Before the button is shown, the account works out whether the person could get back in
+back to a local identity of its own (`sign_out_entry`). The computer proves
+that it holds the device key it takes out, so it can take out only itself,
+and every other computer's place, the email login's and the kit's stay as
+they were. Before the button is shown, the account works out whether the person could get back in
 (`Account::sign_out_guard`):
 
 | Situation | What the person sees |
@@ -156,7 +154,7 @@ Before the button is shown, the account works out whether the person could get b
 | Another computer stays in the account, or the kit is saved | Signing out goes ahead. |
 | Last computer, no kit, wallet account | A warning: the wallet brings the account back. |
 | Last computer, no kit, email account with Strict sign-in off | A warning: signing in by email brings the account back. |
-| Last computer, no kit, email account with Strict sign-in on, or managed by the person (`Account::leave_managed`) | The kit is to be saved first. Nothing else would bring the account back. |
+| Last computer, no kit, email account with Strict sign-in on | The kit is to be saved first. Nothing else would bring the account back. |
 
 ## The chain line
 
@@ -168,10 +166,11 @@ identity has none.
 | Not on the chain yet | The account works on its computers and goes on the chain at its first online operation. Every account reads this until the network is live. It is an ordinary state, shown in grey. |
 | On the chain | The chain holds the account's keys as this computer does. |
 | Checking | The chain is being read, or newer changes are being fetched from another computer. |
-| Checking paused | "Only this device" is on. |
+| Checking paused | "Only this device" is on. A fork found before stays shown. |
 | Fork found | The chain names a history of the account's keys that this computer's does not lead to. The only state that needs a banner; nothing switches on its own. |
 
 ## Not built yet
 
 - The account's address on the chain and the operations that create it.
+- Taking an email account out of the managed email login.
 - The export file.

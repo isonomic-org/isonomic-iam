@@ -13,9 +13,9 @@ use iam_account::managed::{
 };
 use iam_account::{
     devices, sign_out_entry, sign_out_next, Account, AccountError, AccountKind, ChainStatus, Email,
-    Gate, Reach, SignOutKeys, Step,
+    Gate, Reach, Step,
 };
-use id_core::log::{BindingCheck, Commitment, Kind, Log, LogError, Op, Role, State};
+use id_core::log::{BindingCheck, Commitment, Kind, Log, LogError, Op, Role};
 use id_core::{Digest, KeyAlg, Signer};
 use id_eth::{EthBinding, EthKey};
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
@@ -123,23 +123,6 @@ fn local_log() -> (Log, StoredKey) {
     )
     .expect("new");
     (log, r)
-}
-
-/// Signs `device` out of a log whose account has no managed key.
-fn sign_out<'a>(
-    log: &'a mut Log,
-    device: &StoredKey,
-    next: Vec<Commitment>,
-    at: u64,
-    rotation: &StoredKey,
-) -> Result<&'a State, AccountError> {
-    let account = Account::local(log.id().clone());
-    let keys = SignOutKeys {
-        device,
-        rotation,
-        managed: None,
-    };
-    sign_out_entry(log, &account, keys, next, at, &[])
 }
 
 #[test]
@@ -483,7 +466,7 @@ fn the_worked_out_commitments_sign_a_computer_out() {
     let mut w = world();
     let own = w.d2.public_key();
     let next = sign_out_next(w.log.state(), &fp(&w.r2));
-    let state = sign_out(&mut w.log, &w.d2, next.clone(), 130, &w.r2).expect("out");
+    let state = sign_out_entry(&mut w.log, &w.d2, next.clone(), 130, &w.r2, &[]).expect("out");
     assert!(!state.keys.contains_key(&own));
     assert!(state.keys.contains_key(&w.d1b.public_key()));
     assert_eq!(state.next, next);

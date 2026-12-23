@@ -81,11 +81,6 @@ log does not prove or the account's own steps would not allow.
 4. `mk`, when present, is a commitment with the role `device` in the log's
    last entry, and the account is an email account.
 
-An email account with no `email` and no managed key is one the person took
-over (`Account::leave_managed`), so its log must hold an entry in which the
-recovery kit removed a key. It has the least standing: the email code
-lets nobody in.
-
 So a file cannot claim a wallet the log does not bind, put strict sign-in
 or a managed key on an account that has none, or attach settings to
 another identity's log:
@@ -94,7 +89,6 @@ another identity's log:
 | --- | --- | --- | --- | --- | --- |
 | `local` | absent | absent | false | false | absent |
 | `email` | present | absent, or the wallet the log binds | true | either | optional |
-| `email`, managed by the person | absent | absent, or the wallet the log binds | false | false | absent |
 | `wallet` | optional | the wallet the log binds | false | false | absent |
 
 One thing the file cannot prove is that the email address is the one the

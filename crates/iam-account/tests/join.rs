@@ -4,22 +4,94 @@
 //! New computers, the email login's managed key, who outranks whom, and
 //! "Only this device".
 
-mod email_support;
-
-use email_support::*;
 use iam_account::managed::{
     admission_next, admit_entry, commit_managed_entry, commitment, has_managed,
-    remove_managed_entry, Joining,
+    remove_managed_entry, Handover, Joining,
 };
 use iam_account::notice::Shown;
 use iam_account::{
     devices, sign_out_entry, Account, AccountError, AccountKind, Admission, AnchorStatus,
-    ChainStatus, Gate, JoinRule, JoinWay, KeyHolder, Network, Reach, Step, NEW_COMPUTER_NOTICE,
+    ChainStatus, Email, Gate, JoinRule, JoinWay, KeyHolder, Network, Reach, Step,
+    NEW_COMPUTER_NOTICE,
 };
 use id_core::log::{Commitment, Kind, Log, LogError, Op, Role};
-use id_core::Signer;
-use id_keys::{KeyStore, MemoryKeyStore};
+use id_core::{KeyAlg, Signer};
+use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
 use std::sync::Arc;
+
+fn key(store: &Arc<dyn KeyStore>, label: &str) -> StoredKey {
+    StoredKey::generate(store.clone(), KeyAlg::P256, label).expect("key")
+}
+
+fn keys(now: &StoredKey, then: &StoredKey) -> Handover {
+    Handover {
+        now: fp(now),
+        then: fp(then),
+    }
+}
+
+fn dev(k: &StoredKey) -> Commitment {
+    Commitment::device(&k.public_key())
+}
+
+fn fp(k: &StoredKey) -> id_core::Digest {
+    k.public_key().fingerprint()
+}
+
+/// One computer that signed in with email: the genesis entry, then the
+/// entry that commits the email login's first managed key `m1`.
+struct Email1 {
+    store: Arc<dyn KeyStore>,
+    log: Log,
+    /// The device key of the computer that signed in with email.
+    dev1: StoredKey,
+    rot: StoredKey,
+    kit: StoredKey,
+    m1: StoredKey,
+}
+
+fn email_account() -> Email1 {
+    let store: Arc<dyn KeyStore> = Arc::new(MemoryKeyStore::new());
+    let (d1, r1, kit) = (key(&store, "d1"), key(&store, "r1"), key(&store, "kit"));
+    let rec = Commitment::recovery(&kit.public_key());
+    let add = Op::add(d1.public_key());
+    let mut log =
+        Log::create(Kind::Person, None, vec![add], vec![dev(&r1), rec], 100, &d1).expect("new");
+    let (r2, m1) = (key(&store, "r2"), key(&store, "m1"));
+    let next = vec![dev(&r2), commitment(fp(&m1)), rec];
+    let state = commit_managed_entry(&mut log, fp(&m1), next, 110, &r1, &[]).expect("commit");
+    assert!(has_managed(state, &fp(&m1)));
+    assert_eq!(state.keys.len(), 1, "no key added or removed");
+    Email1 {
+        store,
+        log,
+        dev1: d1,
+        rot: r2,
+        kit,
+        m1,
+    }
+}
+
+fn email(text: &str) -> Email {
+    Email::parse(text).expect("email")
+}
+
+fn signed_in(strict: bool) -> Account {
+    let store: Arc<dyn KeyStore> = Arc::new(MemoryKeyStore::new());
+    let (d, r) = (key(&store, "d"), key(&store, "r"));
+    let log = Log::create(
+        Kind::Person,
+        None,
+        vec![Op::add(d.public_key())],
+        vec![dev(&r)],
+        1,
+        &d,
+    )
+    .expect("new");
+    let a = Account::local(log.id().clone());
+    let a = a.sign_in_with_email(email("ana@example.com")).expect("in");
+    a.with_strict_sign_in(strict).expect("strict")
+}
 
 #[test]
 fn the_email_code_alone_signs_a_new_computer_into_an_email_account() {
@@ -97,6 +169,17 @@ fn the_recovery_kit_outranks_the_email_login_and_the_computers() {
     assert!(!EmailLogin.can_replace_recovery());
 }
 
+/// The joining computer's device key and first rotation key.
+fn joining(a: &Email1, name: &str) -> (StoredKey, StoredKey, Joining) {
+    let d = key(&a.store, &format!("{name}-device"));
+    let r = key(&a.store, &format!("{name}-rotation"));
+    let j = Joining {
+        key: d.public_key(),
+        rotation: fp(&r),
+    };
+    (d, r, j)
+}
+
 #[test]
 fn the_managed_key_adds_a_computer_once_and_commits_the_next() {
     let mut a = email_account();
@@ -145,15 +228,7 @@ fn the_managed_key_adds_a_computer_once_and_commits_the_next() {
     // itself out later, leaving everyone else's commitments as they were.
     let mut after = a.log.state().next.clone();
     after.retain(|c| *c != dev(&r2));
-    let state = sign_out_entry(
-        &mut a.log,
-        &a.account,
-        leaving(&d2, &r2, Some(fp(&m2))),
-        after,
-        140,
-        &[],
-    )
-    .expect("out");
+    let state = sign_out_entry(&mut a.log, &d2, after, 140, &r2, &[]).expect("out");
     assert!(!state.keys.contains_key(&d2_key));
     assert!(has_managed(state, &fp(&m2)));
 }
@@ -418,16 +493,7 @@ fn signing_out_waits_for_the_switch_though_the_entry_needs_no_network() {
     let mut a = email_account();
     let rec = Commitment::recovery(&a.kit.public_key());
     let next = vec![commitment(fp(&a.m1)), rec];
-    let m1 = Some(fp(&a.m1));
-    let state = sign_out_entry(
-        &mut a.log,
-        &a.account,
-        leaving(&a.dev1, &a.rot, m1),
-        next,
-        120,
-        &[],
-    )
-    .expect("out");
+    let state = sign_out_entry(&mut a.log, &a.dev1, next, 120, &a.rot, &[]).expect("out");
     assert!(state.keys.is_empty());
 }
 
@@ -452,20 +518,4 @@ fn the_chain_line_reads_checking_paused_once_the_network_is_live() {
     );
     let local = Account::local(account.id().clone());
     assert_eq!(local.chain_status_with(Network::Live, anchored, on), None);
-}
-
-#[test]
-fn a_fork_found_stays_shown_while_checking_is_paused() {
-    let account = signed_in(false);
-    let on = Reach {
-        only_this_device: true,
-    };
-    let fork = Some(AnchorStatus::Fork { at: 2 });
-    let status = account.chain_status_with(Network::Live, fork, on);
-    assert_eq!(status, Some(ChainStatus::ForkFound));
-    assert!(status.is_some_and(ChainStatus::is_alarming));
-    assert_eq!(
-        account.chain_status_with(Network::Live, None, on),
-        Some(ChainStatus::CheckingPaused)
-    );
 }

@@ -118,20 +118,13 @@ pub struct Admission {
 }
 
 impl Account {
-    /// What this account asks of a new computer. An email account the
-    /// person manages themselves has no managed key, so the email code
-    /// cannot let a computer in.
+    /// What this account asks of a new computer.
     ///
     /// # Errors
     ///
     /// [`AccountError::NotSignedIn`] for a local identity.
     pub fn join_rule(&self) -> Result<JoinRule, AccountError> {
-        let rule = JoinRule::of(self.kind(), self.strict_sign_in())?;
-        Ok(if self.methods().managed_key {
-            rule
-        } else {
-            JoinRule::KitOrApproval
-        })
+        JoinRule::of(self.kind(), self.strict_sign_in())
     }
 
     /// Whether `way` lets a new computer into this account, and if so who

@@ -11,7 +11,7 @@
 use iam_account::managed::{self, Handover, Joining};
 use iam_account::{
     anchor_status, confirmed_len, devices, sign_out_entry, Account, AccountError, AccountKind,
-    Anchor, AnchorStatus, Email, JoinWay, SignOutKeys,
+    Anchor, AnchorStatus, Email, JoinWay,
 };
 use id_core::log::{replay, Commitment, Entry, Log, Op, Role, State, DOMAIN};
 use id_core::{from_cbor, Digest, Signer};
@@ -211,24 +211,12 @@ fn step(log: &mut Log, r: &mut Reader<'_>) {
             } else {
                 commitments(r)
             };
-            // With a managed key when the byte says so, named or left out.
-            let login = other.fingerprint();
-            let mut account = Account::local(before.id.clone());
-            if pick & 1 == 1 {
-                let email = Email::parse("someone@example.com").expect("an address");
-                account = account.sign_in_with_email(email).expect("local");
-            }
-            let has = account.methods().managed_key;
-            let keys = SignOutKeys {
-                device: key(pick),
-                rotation: signer,
-                managed: (pick & 2 == 2).then_some(login),
-            };
-            sign_out_entry(log, &account, keys, next, at, &checks)
+            sign_out_entry(log, key(pick), next, at, signer, &checks)
                 .cloned()
                 .inspect(|after| {
-                    assert_eq!(keys.managed.is_some(), has);
-                    assert!(!has || (committed(after, &login) && signed_by != login));
+                    let kept: BTreeSet<_> = without(&[signed_by]).into_iter().collect();
+                    assert_eq!(after.next.iter().copied().collect::<BTreeSet<_>>(), kept);
+                    assert!(of_role(&before, Role::Device).contains(&signed_by));
                     assert!(before.keys.contains_key(&subject));
                     assert!(!after.keys.contains_key(&subject));
                     assert_eq!(after.keys.len() + 1, before.keys.len());

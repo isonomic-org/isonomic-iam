@@ -8,9 +8,9 @@ use iam_account::managed::{
 };
 use iam_account::managed::{Handover, Joining};
 use iam_account::{
-    sign_out_entry, Account, AccountError, AccountKind, Email, JoinWay, Reach, SignOutKeys, Step,
+    sign_out_entry, Account, AccountError, AccountKind, Email, JoinWay, Reach, Step,
 };
-use id_core::log::{BindingCheck, Commitment, Kind, Log, LogError, Op, State};
+use id_core::log::{BindingCheck, Commitment, Kind, Log, LogError, Op};
 use id_core::{KeyAlg, Signer};
 use id_eth::{EthBinding, EthKey};
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
@@ -90,16 +90,6 @@ fn errors() -> Vec<(AccountError, &'static str, &'static str)> {
             "not_managed_key",
         ),
         (
-            AccountError::StillManaged,
-            "the key log still commits the email login's key",
-            "still_managed",
-        ),
-        (
-            AccountError::NotRemoved,
-            "the recovery kit has not removed the email login's key",
-            "managed_key_not_removed",
-        ),
-        (
             AccountError::NotRecovery,
             "a recovery key is needed",
             "needs_recovery_key",
@@ -165,8 +155,6 @@ fn variant(e: &AccountError) -> (&'static str, Option<u64>) {
         AccountError::NotADevice => ("NotADevice", None),
         AccountError::NeedsKitOrApproval => ("NeedsKitOrApproval", None),
         AccountError::NotManaged => ("NotManaged", None),
-        AccountError::StillManaged => ("StillManaged", None),
-        AccountError::NotRemoved => ("NotRemoved", None),
         AccountError::NotRecovery => ("NotRecovery", None),
         AccountError::BadEntry => ("BadEntry", None),
         AccountError::OnlyThisDevice => ("OnlyThisDevice", None),
@@ -174,7 +162,7 @@ fn variant(e: &AccountError) -> (&'static str, Option<u64>) {
     }
 }
 
-const VARIANTS: usize = 18;
+const VARIANTS: usize = 16;
 
 fn position(e: &LogError) -> Option<u64> {
     match e {
@@ -195,23 +183,6 @@ fn is_snake_case(code: &str) -> bool {
     let mut bytes = code.bytes();
     bytes.next().is_some_and(|b| b.is_ascii_lowercase())
         && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-}
-
-/// Signs `device` out of a log whose account has no managed key.
-fn sign_out<'a>(
-    log: &'a mut Log,
-    device: &StoredKey,
-    next: Vec<Commitment>,
-    at: u64,
-    rotation: &StoredKey,
-) -> Result<&'a State, AccountError> {
-    let account = Account::local(log.id().clone());
-    let keys = SignOutKeys {
-        device,
-        rotation,
-        managed: None,
-    };
-    sign_out_entry(log, &account, keys, next, at, &[])
 }
 
 #[test]
@@ -578,13 +549,14 @@ fn signing_out_refusals_have_their_words() {
     let stranger = key(&p.store, "stranger");
     let next = vec![p.rec()];
     assert_refusal(
-        sign_out(&mut p.log, &stranger, next.clone(), 110, &p.r1),
+        sign_out_entry(&mut p.log, &stranger, next.clone(), 110, &p.r1, &[]),
         "not a device key of the account",
         "not_a_device",
     );
 
     // Refusals by the key log keep its words and code.
-    let e = sign_out(&mut p.log, &p.d1, next.clone(), 110, &stranger).expect_err("not committed");
+    let e = sign_out_entry(&mut p.log, &p.d1, next.clone(), 110, &stranger, &[])
+        .expect_err("not committed");
     assert_eq!(e, AccountError::Log(LogError::NotCommitted(1)));
     assert_eq!(
         e.to_string(),
@@ -593,14 +565,14 @@ fn signing_out_refusals_have_their_words() {
     assert_eq!(e.code(), "log_not_committed");
 
     assert_refusal(
-        sign_out(&mut p.log, &p.d1, next.clone(), 99, &p.r1),
+        sign_out_entry(&mut p.log, &p.d1, next.clone(), 99, &p.r1, &[]),
         "entry 1 does not follow the entry before it",
         "log_broken_chain",
     );
     let gone = p.r1.clone();
     gone.clone().destroy().expect("destroy");
     assert_refusal(
-        sign_out(&mut p.log, &p.d1, next, 110, &gone),
+        sign_out_entry(&mut p.log, &p.d1, next, 110, &gone, &[]),
         "the key store refused to sign the entry",
         "log_signing_failed",
     );

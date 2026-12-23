@@ -20,9 +20,9 @@
 //! [`Account::connect_wallet`] and the rest), so a file can only bring
 //! back a state those steps can reach for that log.
 
-use crate::managed::{has_managed, kit_removed_a_key};
+use crate::managed::has_managed;
 use crate::{Account, AccountError, AccountKind, Email, Reach};
-use id_core::log::{BindingCheck, Log, LogError, MAX_ENTRIES};
+use id_core::log::{BindingCheck, Log, LogError, State, MAX_ENTRIES};
 use id_core::{Digest, PrincipalId, Signed};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -175,8 +175,7 @@ impl Wire {
     /// The account these settings describe, made from a local identity by
     /// the account's own steps over the verified log. Refuses settings no
     /// such steps would have left.
-    fn account(&self, log: &Log) -> Result<Account, ExportError> {
-        let state = log.state();
+    fn account(&self, state: &State) -> Result<Account, ExportError> {
         if self.id != state.id {
             return Err(ExportError::OtherIdentity);
         }
@@ -185,7 +184,7 @@ impl Wire {
         let local = Account::local(state.id.clone());
         let made = match self.kind.as_str() {
             "local" => Ok(local),
-            "email" => self.email_account(&local, email.clone(), log),
+            "email" => self.email_account(&local, email.clone(), state),
             "wallet" => local.connect_wallet(state).and_then(|a| match &email {
                 Some(email) => a.add_email(email.clone()),
                 None => Ok(a),
@@ -214,21 +213,11 @@ impl Wire {
         &self,
         local: &Account,
         email: Option<Email>,
-        log: &Log,
+        state: &State,
     ) -> Result<Account, AccountError> {
-        // With no email and no managed key, the person manages it
-        // themselves, which only an entry of the recovery kit leads to.
-        let own = email.is_none() && !self.managed && kit_removed_a_key(log);
-        let mut account = match email {
-            Some(email) => local.sign_in_with_email(email)?,
-            None if own => local.self_managed(),
-            None => return Err(AccountError::NoEmail),
-        };
+        let mut account = local.sign_in_with_email(email.ok_or(AccountError::NoEmail)?)?;
         if self.wallet.is_some() {
-            account = account.link_wallet(log.state())?;
-        }
-        if own {
-            return Ok(account);
+            account = account.link_wallet(state)?;
         }
         account.with_strict_sign_in(self.strict)
     }
@@ -263,7 +252,7 @@ impl AccountState {
             only: self.reach.only_this_device,
             log,
         };
-        if wire.account(&self.log)? != self.account {
+        if wire.account(self.log.state())? != self.account {
             return Err(ExportError::Inconsistent);
         }
         let mut out = Vec::new();
@@ -306,7 +295,7 @@ impl AccountState {
             entries.push(Signed::from_bytes(bytes).map_err(|_| ExportError::Malformed)?);
         }
         let log = Log::open(entries, checks).map_err(ExportError::Log)?;
-        let account = wire.account(&log)?;
+        let account = wire.account(log.state())?;
         Ok(AccountState {
             account,
             log,
