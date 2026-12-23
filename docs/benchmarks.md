@@ -66,7 +66,7 @@ is not this identity's, takes about a tenth of a second, once per recovery.
 | `account/email/admit_new_computer` | The email code lets a new computer in: the rule, then the entry the managed key signs | 82 µs |
 | `account/wallet/connect` | A local identity becomes a wallet account from its verified log | 0.04 µs |
 | `account/wallet/open_log` | Open a 2-entry log that binds a wallet, checking the binding | 390 µs |
-| `account/computers/devices_and_notice` | Read the computers from a 3-entry log and pick the new ones to tell about | 5.8 µs |
+| `account/computers/devices_and_notice` | Read the computers from a 3-entry log and pick the joins to tell about (`Shown::news`) | 17 µs |
 
 Each sign-in step is one log entry, so it costs what an append costs.
 Opening a wallet account's log is dominated by recovering the wallet's

@@ -7,7 +7,8 @@
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use iam_account::managed::{admission_next, admit_entry, commit_managed_entry};
-use iam_account::{devices, new_computers, Account, Email, JoinWay};
+use iam_account::notice::Shown;
+use iam_account::{devices, Account, Email, JoinWay};
 use iam_bench::{
     email_account, joining, managed_key, person, rotation, sign_in_next, wallet_log, ETH, T0,
 };
@@ -80,9 +81,13 @@ fn computers(c: &mut Criterion) {
     let (join, keys) = joining();
     let next = admission_next(log.state(), keys, join.rotation);
     admit_entry(&mut log, join, keys, next, T0 + 2, &managed_key(1), &[]).expect("admitted");
-    let before = devices(&email_account().log);
+    let before = email_account().log;
+    let own = managed_key(1).public_key();
     group.bench_function("devices_and_notice", |b| {
-        b.iter(|| new_computers(&before, &devices(black_box(&log))))
+        b.iter(|| {
+            let mut shown = Shown::caught_up(&before);
+            (devices(black_box(&log)), shown.news(black_box(&log), &own))
+        })
     });
     group.finish();
 }

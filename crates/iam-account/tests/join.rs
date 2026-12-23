@@ -8,9 +8,10 @@ use iam_account::managed::{
     admission_next, admit_entry, commit_managed_entry, has_managed, managed, remove_managed_entry,
     Handover, Joining,
 };
+use iam_account::notice::Shown;
 use iam_account::{
-    devices, new_computers, sign_out_entry, Account, AccountError, AccountKind, Admission,
-    AnchorStatus, ChainStatus, Email, Gate, JoinRule, JoinWay, KeyHolder, Network, Reach, Step,
+    devices, sign_out_entry, Account, AccountError, AccountKind, Admission, AnchorStatus,
+    ChainStatus, Email, Gate, JoinRule, JoinWay, KeyHolder, Network, Reach, Step,
     NEW_COMPUTER_NOTICE,
 };
 use id_core::log::{Commitment, Kind, Log, LogError, Op, Role};
@@ -176,7 +177,9 @@ fn joining(a: &Email1, name: &str) -> (StoredKey, StoredKey, Joining) {
 #[test]
 fn the_managed_key_adds_a_computer_once_and_commits_the_next() {
     let mut a = email_account();
-    let before = devices(&a.log);
+    // The first computer has shown everything up to here.
+    let own = devices(&a.log)[0].key.clone();
+    let mut shown = Shown::caught_up(&a.log);
     let (d2, r2, j2) = joining(&a, "d2");
     let m2 = key(&a.store, "m2");
     let rec = Commitment::recovery(&a.kit.public_key());
@@ -196,11 +199,11 @@ fn the_managed_key_adds_a_computer_once_and_commits_the_next() {
         "the first computer keeps its key"
     );
 
-    let fresh = new_computers(&before, &devices(&a.log));
+    let fresh = shown.news(&a.log, &own);
     assert_eq!(fresh.len(), 1);
-    assert_eq!(fresh[0].key, d2_key);
-    assert_eq!(fresh[0].added_at, 120);
-    assert!(new_computers(&devices(&a.log), &devices(&a.log)).is_empty());
+    assert_eq!(fresh[0].computer, d2_key);
+    assert_eq!(fresh[0].at, 120);
+    assert!(shown.news(&a.log, &own).is_empty());
     assert_eq!(
         NEW_COMPUTER_NOTICE,
         "A new computer signed in to your account"
@@ -459,6 +462,7 @@ fn only_this_device_pauses_chain_checks_and_the_email_login() {
         Step::LinkWallet,
         Step::ChangeEmail,
         Step::SetStrict,
+        Step::Approve,
         Step::Close,
     ] {
         assert_eq!(on.gate(step), Gate::TurnOffFirst);

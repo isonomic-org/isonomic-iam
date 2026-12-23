@@ -38,7 +38,6 @@ id-testkit
 k256
 keccak
 libc
-once_cell
 pkcs8
 proc-macro2
 quote
@@ -105,6 +104,7 @@ itertools
 itoa
 memchr
 num-traits
+once_cell
 oorandom
 regex
 regex-automata
