@@ -10,8 +10,8 @@
   vouched for by an outside account the log binds (`Vouch`,
   `BindingCheck::vouches`). It counts as a device's. A log without one
   reads as before. `vectors/v1` gains the `joined` log, which
-  `crosscheck.py` reads too; the lines before it are unchanged. Approved by the owner with no new
-  version number, as rule 6 below.
+  `crosscheck.py` reads too; the lines before it are unchanged. Approved
+  by the owner with no new version number, as rule 6 below.
 - Only a wallet that agreed to it when it was bound can do this
   (`EthKey::bind_owner`), so a wallet linked to an email account cannot.
   `connect_wallet` asks for it, so the pinned wallet export was made again.

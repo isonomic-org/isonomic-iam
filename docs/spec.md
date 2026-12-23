@@ -183,8 +183,7 @@ It passes the latest log it has accepted, since an older copy gives an older
 answer, and takes consents only from the party it is checking: whoever
 supplies them can make the answer not verified or incomplete, though never
 verified for an owner who did not agree. An owner who has lost a device
-recovers it with the kit and then signs. Nothing stands in for an owner who
-does not sign. A former owner who kept a rotation key of the agent can write
+recovers it with the kit and then signs. A former owner who kept a rotation key of the agent can write
 a competing branch, as for any key log (above); a verifier that has never
 seen the real log may accept it. So the new owner requires the moving entry
 to commit only to rotation keys the new owner holds, and the host keeps the
