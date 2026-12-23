@@ -9,7 +9,7 @@ mod common;
 use common::*;
 use iam_account::managed::{commit_managed_entry, commitment};
 use iam_account::notice::Shown;
-use iam_account::sign_out_entry;
+use iam_account::{sign_out_entry, Account, WalletJoin};
 use iam_email_login::mock::MockService;
 use iam_email_login::{notices, LoginError, Refusal, Verified, Way};
 use id_core::log::{Kind, Log, Op};
@@ -184,6 +184,33 @@ fn once_a_wallet_owns_the_account_the_code_alone_lets_nobody_in() {
     let approval = c1.approve(&log, second.device.public_key(), mock.now());
     let approval = approval.expect("approve");
     join(&mut mock, &second, &first.email, Some(approval)).expect("join");
+
+    // The wallet lets a third one in, and that is what is shown.
+    let now = mock.now();
+    let mut log = c1.fetch(&mut mock, &log, now).expect("fetch").log;
+    let mut seen = Shown::caught_up(&log);
+    let third = computer(&first.store, "third");
+    let account = Account::local(first.local.clone())
+        .connect_wallet(log.state())
+        .expect("wallet account");
+    let asks = WalletJoin {
+        account: wallet.address(),
+        wallet: wallet.address(),
+        identity: first.local.clone(),
+        device_key: third.device.public_key(),
+        rotation_key: fp(&third.rotation),
+        seq: log.state().seq + 1,
+        deadline: now + 600,
+        chain_id: 1,
+    };
+    let signed = wallet.sign_message(&asks.message());
+    account
+        .join_by_wallet(&mut log, &asks, &signed, 1, now, &third.device)
+        .expect("join");
+    let own = first.device.public_key();
+    let shown = notices(&mut seen, &log, &[], &own);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].way, Way::Wallet);
 }
 
 #[test]

@@ -16,6 +16,8 @@ pub enum Way {
     /// The email login let it in on the email code. This is the email
     /// login's word: the key log shows the computer and not who let it in.
     EmailCode,
+    /// The wallet that owns the account let it in, as the key log shows.
+    Wallet,
     /// The recovery kit or another computer of the account let it in.
     KitOrComputer,
 }
@@ -63,6 +65,8 @@ pub fn notices(
         NewComputer {
             way: if by_code {
                 Way::EmailCode
+            } else if join.fits(JoinWay::Wallet) {
+                Way::Wallet
             } else {
                 Way::KitOrComputer
             },
