@@ -104,7 +104,7 @@ fn errors() -> Vec<(AccountError, &'static str, &'static str)> {
         ),
         (
             AccountError::Log(LogError::NotCommitted(4)),
-            "key log entry 4 is signed by a key the entry before it did not commit to",
+            "entry 4 is signed by a key the entry before it did not commit to",
             "log_not_committed",
         ),
     ]
@@ -564,20 +564,20 @@ fn signing_out_refusals_have_their_words() {
     assert_eq!(e, AccountError::Log(LogError::NotCommitted(1)));
     assert_eq!(
         e.to_string(),
-        "key log entry 1 is signed by a key the entry before it did not commit to"
+        "entry 1 is signed by a key the entry before it did not commit to"
     );
     assert_eq!(e.code(), "log_not_committed");
 
     assert_refusal(
         sign_out_entry(&mut p.log, &own, next.clone(), 99, &p.r1, &[]),
-        "key log entry 1 does not follow the entry before it",
+        "entry 1 does not follow the entry before it",
         "log_broken_chain",
     );
     let gone = p.r1.clone();
     gone.clone().destroy().expect("destroy");
     assert_refusal(
         sign_out_entry(&mut p.log, &own, next, 110, &gone, &[]),
-        "the key store refused to sign the key log entry",
+        "the key store refused to sign the entry",
         "log_signing_failed",
     );
     assert_eq!(p.log.state().seq, 0, "nothing was added");

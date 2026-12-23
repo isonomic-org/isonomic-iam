@@ -61,51 +61,51 @@ fn errors() -> Vec<(Error, &'static str, &'static str)> {
 /// chosen so that each shows up in the words.
 fn log_errors() -> Vec<(LogError, &'static str, &'static str)> {
     vec![
-        (LogError::Empty, "the key log is empty", "log_empty"),
-        (LogError::TooLong, "the key log is too long", "log_too_long"),
+        (LogError::Empty, "the log has no entries", "log_empty"),
+        (LogError::TooLong, "the log has more than 4096 entries", "log_too_long"),
         (
             LogError::Malformed(17),
-            "key log entry 17 is malformed",
+            "entry 17 is malformed: it does not decode, has the wrong version or position, adds a key of the wrong length, or is too large",
             "log_malformed",
         ),
         (
             LogError::BadSignature(23),
-            "the signature of key log entry 23 does not verify",
+            "the signature of entry 23 does not verify",
             "log_bad_signature",
         ),
         (
             LogError::BrokenChain(31),
-            "key log entry 31 does not follow the entry before it",
+            "entry 31 does not follow the entry before it",
             "log_broken_chain",
         ),
         (
             LogError::GenesisSigner,
-            "the first key log entry is not signed by a key it adds",
+            "the first entry is not signed by a key it adds",
             "log_genesis_signer",
         ),
         (
             LogError::NotCommitted(43),
-            "key log entry 43 is signed by a key the entry before it did not commit to",
+            "entry 43 is signed by a key the entry before it did not commit to",
             "log_not_committed",
         ),
         (
             LogError::Reused(57),
-            "key log entry 57 commits again to the key that signed it",
+            "entry 57 commits again to the rotation key that signed it",
             "log_key_reused",
         ),
         (
             LogError::RecoveryChanged(61),
-            "key log entry 61 changes the recovery keys without a recovery key",
+            "entry 61 changes the recovery keys but is signed by a device key",
             "log_recovery_changed",
         ),
         (
             LogError::Binding(79),
-            "a binding in key log entry 79 has no checker or its proof does not verify",
+            "entry 79 has a binding that has no checker, does not verify, or is in the first entry",
             "log_bad_binding",
         ),
         (
             LogError::Signing,
-            "the key store refused to sign the key log entry",
+            "the key store refused to sign the entry",
             "log_signing_failed",
         ),
         (
@@ -113,7 +113,7 @@ fn log_errors() -> Vec<(LogError, &'static str, &'static str)> {
                 at: 83,
                 by_recovery: false,
             },
-            "the key log parts ways with the one accepted before at entry 83",
+            "the log parts ways with the one accepted before at entry 83, with an entry signed by a device key",
             "log_fork",
         ),
         (
@@ -121,7 +121,7 @@ fn log_errors() -> Vec<(LogError, &'static str, &'static str)> {
                 at: 97,
                 by_recovery: true,
             },
-            "the key log parts ways with the one accepted before at entry 97, \
+            "the log parts ways with the one accepted before at entry 97, \
              with an entry signed by a recovery key",
             "log_fork",
         ),
@@ -461,25 +461,29 @@ fn empty_long_and_disordered_logs_are_refused_with_their_words() {
     log.append(vec![], next, 110, &r1, &[]).expect("append");
     let entries = log.entries().to_vec();
 
-    assert_log_error(replay(&[], &[]), "the key log is empty", "log_empty");
-    assert_log_error(Log::open(vec![], &[]), "the key log is empty", "log_empty");
+    assert_log_error(replay(&[], &[]), "the log has no entries", "log_empty");
+    assert_log_error(
+        Log::open(vec![], &[]),
+        "the log has no entries",
+        "log_empty",
+    );
     let long = vec![entries[0].clone(); id_core::log::MAX_ENTRIES + 1];
     assert_log_error(
         replay(&long, &[]),
-        "the key log is too long",
+        "the log has more than 4096 entries",
         "log_too_long",
     );
 
     let reversed = vec![entries[1].clone(), entries[0].clone()];
     assert_log_error(
         replay(&reversed, &[]),
-        "key log entry 0 is malformed",
+        "entry 0 is malformed: it does not decode, has the wrong version or position, adds a key of the wrong length, or is too large",
         "log_malformed",
     );
     let doubled = vec![entries[0].clone(), entries[0].clone()];
     assert_log_error(
         replay(&doubled, &[]),
-        "key log entry 1 is malformed",
+        "entry 1 is malformed: it does not decode, has the wrong version or position, adds a key of the wrong length, or is too large",
         "log_malformed",
     );
 
@@ -489,7 +493,7 @@ fn empty_long_and_disordered_logs_are_refused_with_their_words() {
     let tampered = Signed::from_bytes(&bytes).expect("decode");
     assert_log_error(
         replay(&[entries[0].clone(), tampered], &[]),
-        "the signature of key log entry 1 does not verify",
+        "the signature of entry 1 does not verify",
         "log_bad_signature",
     );
 }
@@ -500,7 +504,7 @@ fn a_bad_first_entry_is_refused_with_its_words() {
     let (d1, other) = (keys.make("d1"), keys.make("other"));
     assert_log_error(
         Log::create(Kind::Person, None, vec![add(&d1)], vec![], 100, &other),
-        "the first key log entry is not signed by a key it adds",
+        "the first entry is not signed by a key it adds",
         "log_genesis_signer",
     );
     let short = PublicKey {
@@ -509,7 +513,7 @@ fn a_bad_first_entry_is_refused_with_its_words() {
     };
     assert_log_error(
         Log::create(Kind::Person, None, vec![Op::add(short)], vec![], 100, &d1),
-        "key log entry 0 is malformed",
+        "entry 0 is malformed: it does not decode, has the wrong version or position, adds a key of the wrong length, or is too large",
         "log_malformed",
     );
     // An entry too large to encode is refused as malformed too.
@@ -522,7 +526,7 @@ fn a_bad_first_entry_is_refused_with_its_words() {
         .collect();
     assert_log_error(
         Log::create(Kind::Person, None, many, vec![], 100, &d1),
-        "key log entry 0 is malformed",
+        "entry 0 is malformed: it does not decode, has the wrong version or position, adds a key of the wrong length, or is too large",
         "log_malformed",
     );
     assert_log_error(
@@ -534,7 +538,7 @@ fn a_bad_first_entry_is_refused_with_its_words() {
             100,
             &keys.gone("gone"),
         ),
-        "the key store refused to sign the key log entry",
+        "the key store refused to sign the entry",
         "log_signing_failed",
     );
 }
@@ -548,22 +552,22 @@ fn an_entry_that_breaks_the_rules_is_refused_with_its_words() {
 
     assert_log_error(
         log.append(vec![], good.clone(), 99, &r1, &[]),
-        "key log entry 1 does not follow the entry before it",
+        "entry 1 does not follow the entry before it",
         "log_broken_chain",
     );
     assert_log_error(
         log.append(vec![], good.clone(), 110, &d1, &[]),
-        "key log entry 1 is signed by a key the entry before it did not commit to",
+        "entry 1 is signed by a key the entry before it did not commit to",
         "log_not_committed",
     );
     assert_log_error(
         log.append(vec![], vec![dev(&r1), kit(&k1)], 110, &r1, &[]),
-        "key log entry 1 commits again to the key that signed it",
+        "entry 1 commits again to the rotation key that signed it",
         "log_key_reused",
     );
     assert_log_error(
         log.append(vec![], vec![dev(&r1b)], 110, &r1, &[]),
-        "key log entry 1 changes the recovery keys without a recovery key",
+        "entry 1 changes the recovery keys but is signed by a device key",
         "log_recovery_changed",
     );
     let binding = Binding {
@@ -573,12 +577,12 @@ fn an_entry_that_breaks_the_rules_is_refused_with_its_words() {
     };
     assert_log_error(
         log.append(vec![Op::Bind(binding)], good.clone(), 110, &r1, &[]),
-        "a binding in key log entry 1 has no checker or its proof does not verify",
+        "entry 1 has a binding that has no checker, does not verify, or is in the first entry",
         "log_bad_binding",
     );
     assert_log_error(
         log.append(vec![], good, 110, &keys.gone("gone"), &[]),
-        "the key store refused to sign the key log entry",
+        "the key store refused to sign the entry",
         "log_signing_failed",
     );
     assert_eq!(log.state().seq, 0, "nothing was added");
@@ -598,7 +602,7 @@ fn a_fork_is_refused_with_its_words_either_way_round() {
     directory.accept(real.entries(), &[]).expect("real first");
     assert_log_error(
         directory.accept(forged.entries(), &[]),
-        "the key log parts ways with the one accepted before at entry 1, \
+        "the log parts ways with the one accepted before at entry 1, \
          with an entry signed by a recovery key",
         "log_fork",
     );
@@ -609,7 +613,7 @@ fn a_fork_is_refused_with_its_words_either_way_round() {
         .expect("forged first");
     assert_log_error(
         directory.accept(real.entries(), &[]),
-        "the key log parts ways with the one accepted before at entry 1",
+        "the log parts ways with the one accepted before at entry 1, with an entry signed by a device key",
         "log_fork",
     );
 }
