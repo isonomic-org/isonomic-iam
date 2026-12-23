@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 
 use ciborium::Value;
-use iam_account::managed::{commit_managed_entry, managed};
+use iam_account::managed::{commit_managed_entry, commitment as managed};
 use iam_account::{Account, AccountState, Email, Reach};
 use id_core::log::{BindingCheck, Commitment, Kind, Log, Op};
 use id_core::{Digest, KeyAlg, Signer};
@@ -121,7 +121,9 @@ pub fn email_state() -> (Person, AccountState) {
     p.bind(&EthKey::generate());
     let account = p.local().sign_in_with_email(email("Ana@Example.com"));
     let account = account.and_then(|a| a.link_wallet(p.log.state()));
-    let account = account.and_then(|a| a.set_strict(true)).expect("account");
+    let account = account
+        .and_then(|a| a.with_strict_sign_in(true))
+        .expect("account");
     let mut state = p.state(account);
     state.reach.only_this_device = true;
     (p, state)
@@ -170,4 +172,31 @@ pub fn log_of(bytes: &[u8]) -> Vec<Value> {
         log = found.and_then(|(_, v)| v.as_array().cloned()).expect("log");
     });
     log
+}
+
+/// A small, fixed pseudo-random sequence (xorshift64*).
+pub struct Rng(pub u64);
+
+impl Rng {
+    pub fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+    pub fn below(&mut self, n: usize) -> usize {
+        usize::try_from(self.next() % n as u64).expect("small")
+    }
+    pub fn coin(&mut self) -> bool {
+        self.next() & 1 == 1
+    }
+    pub fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+        items[self.below(items.len())]
+    }
+    pub fn shuffle<T>(&mut self, v: &mut [T]) {
+        for i in (1..v.len()).rev() {
+            let j = self.below(i + 1);
+            v.swap(i, j);
+        }
+    }
 }

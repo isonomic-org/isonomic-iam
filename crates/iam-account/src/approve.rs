@@ -94,6 +94,7 @@ fn refused<T>(why: JoinRefused) -> Result<T, AccountError> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer {
     account: PrincipalId,
+    approver: PublicKey,
     code: JoinCode,
     expires: Timestamp,
     tries: u8,
@@ -121,6 +122,7 @@ impl Offer {
         }
         Ok(Offer {
             account: state.id.clone(),
+            approver: own_key.clone(),
             code,
             expires: now.saturating_add(CODE_SECONDS),
             tries: CODE_TRIES,
@@ -169,7 +171,11 @@ impl Offer {
     ///
     /// Only a request that is properly signed, for this account and still
     /// in time is compared with the code, and only a wrong code there uses
-    /// a try; the last one closes the offer.
+    /// a try; the last one closes the offer. The code comes before the
+    /// account's keys: a wrong code uses a try even when the key asking is
+    /// already in the account, so a request without the code does not learn
+    /// which keys are in it. Once the code's time is up every request is
+    /// [`JoinRefused::Expired`], whatever closed the offer.
     pub fn receive(
         &mut self,
         request: &SignedJoinRequest,
@@ -179,12 +185,16 @@ impl Offer {
         if state.id != self.account {
             return Err(AccountError::OtherIdentity);
         }
-        if !self.open {
-            return refused(JoinRefused::Closed);
-        }
         if now >= self.expires {
             self.open = false;
             return refused(JoinRefused::Expired);
+        }
+        if !self.open {
+            return refused(if self.tries == 0 {
+                JoinRefused::NoTriesLeft
+            } else {
+                JoinRefused::Closed
+            });
         }
         if request.verify().is_err() {
             return refused(JoinRefused::BadRequest);
@@ -208,6 +218,7 @@ impl Offer {
         self.open = false;
         Ok(Pending {
             request: asked.clone(),
+            approver: self.approver.clone(),
             expires: self.expires.min(asked.expires),
         })
     }
@@ -229,6 +240,7 @@ fn fits(state: &State, asked: &JoinRequest) -> Result<(), AccountError> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pending {
     request: JoinRequest,
+    approver: PublicKey,
     expires: Timestamp,
 }
 
@@ -289,13 +301,15 @@ pub fn approval_next(
 ///
 /// It needs no network; the entry reaches the chain when either computer
 /// is next online. It is refused at or after [`Pending::expires`], when
-/// the key got into the account in the meantime, and when signed by a
-/// recovery key, which is the kit's own way in. Nothing changes if it is
+/// the key got into the account in the meantime, when the approving computer
+/// left it in the meantime, and when signed by a recovery key, which is the
+/// kit's own way in. Nothing changes if it is
 /// refused, and `pending` may be tried again while it is in time.
 ///
 /// The log does not say which device commitment is a computer's and which
-/// the email login's, so the signing key is the caller's to choose:
-/// [`Offer::open`] is where this computer's own membership is checked.
+/// the email login's, so the caller passes this computer's own rotation key.
+/// That this computer is in the account is checked by [`Offer::open`] and
+/// again here.
 pub fn approval_entry<'a>(
     log: &'a mut Log,
     pending: &Pending,
@@ -311,6 +325,9 @@ pub fn approval_entry<'a>(
     }
     if at >= pending.expires {
         return refused(JoinRefused::Expired);
+    }
+    if !state.keys.contains_key(&pending.approver) {
+        return Err(AccountError::NotADevice);
     }
     let signer = rotation_key.public_key().fingerprint();
     if role_of(state, &signer) != Some(Role::Device) {

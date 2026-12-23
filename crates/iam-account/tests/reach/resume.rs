@@ -214,6 +214,6 @@ fn toggling_only_this_device_only_counts_while_off() {
         assert_eq!(e.chain.reads, reads, "round {round}");
         assert_eq!(e.login.calls.len(), calls, "round {round}");
     }
-    assert!(e.account.strict(), "turned on, off and on again");
+    assert!(e.account.strict_sign_in(), "turned on, off and on again");
     assert_eq!(e.last, Some(AnchorStatus::Anchored));
 }

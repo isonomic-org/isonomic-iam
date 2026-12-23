@@ -22,8 +22,14 @@ test keeps it that way (`docs/deps-allow.txt`).
 | `id-eth` | The Ethereum key, its address and the two-way binding. No chain calls. |
 | `id-recovery` | The recovery kit: 24 words, the recovery keys and the Ethereum key they bring back. |
 | `iam-account` | The account on a computer: local, email account or wallet account, its two sign-in methods, the computers in it, how a new computer joins (by the email code, or by a code shown on a computer already in the account, which then approves it) and the signed notice the others get, the managed email key, "Only this device", signing out, the chain status line ("Not on the chain yet" until the network is live), and export and import of the account's state, never a secret (`docs/account-export.md`). |
+| `iam-bench` | Benchmarks of the key log, the recovery kit and signing in (`cargo bench -p iam-bench`; numbers in `docs/benchmarks.md`). Not shipped. |
 | `id-testkit` | Fake principals, a fake world and a manual clock. |
 | `spikes/root` | The two ways of rooting an identity that were tested before the key log was chosen. Evidence; not shipped. |
+
+`apps/sign-in` is the web page that signs a new computer in, by an email
+code or a wallet, and sends the person back to the app (`docs/sign-in.md`).
+It is TypeScript outside the Cargo workspace: in that folder, `npm ci`,
+then `npm run lint`, `npm run typecheck`, `npm test` and `npm run build`.
 
 ## Working here
 

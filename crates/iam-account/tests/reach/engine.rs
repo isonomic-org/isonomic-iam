@@ -238,7 +238,9 @@ impl Engine {
                 self.account = next;
             }
             Path::SetStrict => {
-                let next = self.account.set_strict(!self.account.strict())?;
+                let next = self
+                    .account
+                    .with_strict_sign_in(!self.account.strict_sign_in())?;
                 self.login.calls.push("set strict");
                 self.account = next;
             }

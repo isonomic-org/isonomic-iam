@@ -5,8 +5,9 @@
 //! the signed request, how it is encoded and which requests are refused.
 
 use iam_account::{
-    Account, AccountError, JoinCode, JoinRefused, JoinRequest, Offer, SignedJoinRequest,
-    CODE_DIGITS, CODE_SECONDS, CODE_TRIES, JOIN_REQUEST_DOMAIN, JOIN_REQUEST_VERSION,
+    approval_entry, Account, AccountError, JoinCode, JoinRefused, JoinRequest, Offer,
+    SignedJoinRequest, CODE_DIGITS, CODE_SECONDS, CODE_TRIES, JOIN_REQUEST_DOMAIN,
+    JOIN_REQUEST_VERSION,
 };
 use id_core::log::{BindingCheck, Commitment, Kind, Log, Op, State};
 use id_core::{to_cbor, Digest, KeyAlg, PrincipalId, PublicKey, Signed, Signer, Timestamp};
@@ -36,6 +37,7 @@ struct Home {
     account: Account,
     device: StoredKey,
     rot: StoredKey,
+    kit: StoredKey,
 }
 
 fn wallet_home() -> Home {
@@ -58,6 +60,7 @@ fn wallet_home() -> Home {
         account,
         device: d1,
         rot: r2,
+        kit,
     }
 }
 
@@ -226,6 +229,44 @@ fn a_key_already_in_the_account_or_a_committed_rotation_is_refused() {
     let got = offer.receive(&reused, h.log.state(), 1000);
     assert_eq!(got, Err(AccountError::Join(JoinRefused::BadRequest)));
     assert_eq!(offer.tries_left(), CODE_TRIES);
+
+    // With a wrong code it uses a try like any other, and the answer does
+    // not say that the key is in the account.
+    let wrong = JoinRequest::new(h.id(), h.device.public_key(), fp(&r), code("654321"), 1000)
+        .sign(&h.device)
+        .expect("sign");
+    let got = offer.receive(&wrong, h.log.state(), 1000);
+    assert_eq!(got, Err(AccountError::Join(JoinRefused::WrongCode)));
+    assert_eq!(offer.tries_left(), CODE_TRIES - 1);
+}
+
+#[test]
+fn a_computer_that_left_the_account_approves_nobody() {
+    let mut h = wallet_home();
+    let c = code("123456");
+    let (d, r) = (key(&h.store, "d"), key(&h.store, "r"));
+    let request = JoinRequest::new(h.id(), d.public_key(), fp(&r), c, 1000)
+        .sign(&d)
+        .expect("sign");
+    let mut offer = h.offer(c, 1000);
+    let pending = offer
+        .receive(&request, h.log.state(), 1000)
+        .expect("receive");
+
+    // The kit takes the computer out while the person decides, and leaves
+    // its rotation key committed.
+    let kit2 = key(&h.store, "kit2");
+    let next = vec![
+        Commitment::device(&h.rot.public_key()),
+        Commitment::recovery(&kit2.public_key()),
+    ];
+    let ops = vec![Op::RemoveKey(h.device.public_key())];
+    h.log.append(ops, next, 1001, &h.kit, CHECKS).expect("kit");
+    let before = snapshot(&h.log);
+    let own_next = fp(&key(&h.store, "r3"));
+    let got = approval_entry(&mut h.log, &pending, own_next, 1002, &h.rot, CHECKS);
+    assert_eq!(got.map(|_| ()), Err(AccountError::NotADevice));
+    assert_eq!(snapshot(&h.log), before, "nothing changed");
 }
 
 #[test]

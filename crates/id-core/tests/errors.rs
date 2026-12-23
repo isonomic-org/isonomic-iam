@@ -1,7 +1,7 @@
 // Copyright 2026 Anud Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The words and codes of every error and key log refusal, reached through the public calls.
+//! The words and codes of every error and key log refusal.
 
 use id_core::log::{replay, Binding, Commitment, Directory, Kind, Log, LogError, Op};
 use id_core::transfer::{Consent, SignedConsent};
@@ -57,8 +57,7 @@ fn errors() -> Vec<(Error, &'static str, &'static str)> {
     ]
 }
 
-/// Every key log refusal with its exact words and code. Positions are
-/// chosen so that each shows up in the words.
+/// Every key log refusal with its exact words and code.
 fn log_errors() -> Vec<(LogError, &'static str, &'static str)> {
     vec![
         (LogError::Empty, "the log has no entries", "log_empty"),
@@ -97,6 +96,11 @@ fn log_errors() -> Vec<(LogError, &'static str, &'static str)> {
             LogError::RecoveryChanged(61),
             "entry 61 changes the recovery keys but is signed by a device key",
             "log_recovery_changed",
+        ),
+        (
+            LogError::KeptForRecovery(67),
+            "entry 67 is kept for the recovery keys but is signed by a device key",
+            "log_kept_for_recovery",
         ),
         (
             LogError::Binding(79),
@@ -155,13 +159,14 @@ fn log_variant(e: &LogError) -> (&'static str, Option<u64>) {
         LogError::NotCommitted(n) => ("NotCommitted", Some(*n)),
         LogError::Reused(n) => ("Reused", Some(*n)),
         LogError::RecoveryChanged(n) => ("RecoveryChanged", Some(*n)),
+        LogError::KeptForRecovery(n) => ("KeptForRecovery", Some(*n)),
         LogError::Binding(n) => ("Binding", Some(*n)),
         LogError::Signing => ("Signing", None),
         LogError::Fork { at, .. } => ("Fork", Some(*at)),
     }
 }
 
-const LOG_VARIANTS: usize = 12;
+const LOG_VARIANTS: usize = 13;
 
 fn is_snake_case(code: &str) -> bool {
     let mut bytes = code.bytes();

@@ -4,7 +4,9 @@
 //! A computer already in the account approves a new one: offers, codes,
 //! tries, expiry, refusals and the entry that adds the new computer.
 
-use iam_account::managed::{admission_next, admit_entry, has_managed, managed, Handover, Joining};
+use iam_account::managed::{
+    admission_next, admit_entry, commitment, has_managed, Handover, Joining,
+};
 use iam_account::{
     approval_entry, approval_next, devices, sign_out_entry, Account, AccountError, Email, JoinCode,
     JoinRefused, JoinRequest, Offer, Pending, SignedJoinRequest, CODE_SECONDS, CODE_TRIES,
@@ -89,14 +91,14 @@ fn email_home(strict: bool) -> Home {
     let (r2, m1) = (key(&store, "r2"), key(&store, "m1"));
     let next = vec![
         dev(&r2),
-        managed(fp(&m1)),
+        commitment(fp(&m1)),
         Commitment::recovery(&kit.public_key()),
     ];
     iam_account::managed::commit_managed_entry(&mut log, fp(&m1), next, 110, &r1, &[])
         .expect("commit");
     let account = Account::local(log.id().clone())
         .sign_in_with_email(Email::parse("ana@example.com").expect("email"))
-        .and_then(|a| a.set_strict(strict))
+        .and_then(|a| a.with_strict_sign_in(strict))
         .expect("email account");
     Home {
         store,
@@ -293,7 +295,7 @@ fn only_a_computer_in_the_account_opens_an_offer() {
 #[test]
 fn an_email_account_with_strict_off_also_approves() {
     let mut h = email_home(false);
-    assert!(!h.account.strict());
+    assert!(!h.account.strict_sign_in());
     let c = code("909090");
     let mut offer = h.offer(c, 1000);
     let n = newcomer(&h, "d2");
@@ -323,7 +325,7 @@ fn a_wrong_code_uses_a_try_and_the_last_closes_the_offer() {
     assert!(!offer.is_open(1002));
     let right = n.ask(h.id(), code("123456"), 1003);
     let r = offer.receive(&right, h.log.state(), 1003);
-    assert_eq!(r, Err(AccountError::Join(JoinRefused::Closed)));
+    assert_eq!(r, Err(AccountError::Join(JoinRefused::NoTriesLeft)));
     assert_eq!(snapshot(&h.log), before, "nothing changed");
 }
 
@@ -337,8 +339,11 @@ fn the_code_stops_working_when_its_time_runs_out() {
     assert_eq!(offer.seconds_left(1600), 0);
     assert_eq!(offer.seconds_left(5000), 0);
     let request = n.ask(h.id(), c, 1590);
-    let r = offer.receive(&request, h.log.state(), offer.expires());
-    assert_eq!(r, Err(AccountError::Join(JoinRefused::Expired)));
+    // A second late request reads the same as the first.
+    for late in [offer.expires(), offer.expires() + 1] {
+        let r = offer.receive(&request, h.log.state(), late);
+        assert_eq!(r, Err(AccountError::Join(JoinRefused::Expired)));
+    }
     assert!(!offer.is_open(1000), "closed");
     assert_eq!(offer.seconds_left(1000), 0);
     assert_eq!(

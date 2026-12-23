@@ -1,6 +1,6 @@
 # Specification
 
-What the Isonomic IAM crates promise. **Version 1 is frozen** as of 15 Nov 2026.
+What the IAM crates promise. **Version 1 is frozen** since 15 Nov 2026.
 `vectors/v1/vectors.txt` holds real key logs and grants as bytes, with the
 IDs and the decision they must produce; every later version must still
 decode and verify them to the same answers (`crates/id-check/tests/vectors.rs`).
@@ -43,8 +43,8 @@ Everything signed or hashed is framed first:
 "isonomic-id/v1/" + domain + 0x00 + message
 ```
 
-The domain names the purpose (`log`, `grant`, `key`, and the later
-`approval`, `transfer`, `sign-in-notice`, `row-data`, `row`, `checkpoint` and
+The domain names the purpose (`log`, `grant`, `key`,
+`approval`, `transfer`, `sign-in-notice`, `row-data`, `row`, `checkpoint`,
 `join-request`), so a signature or digest made for one purpose is never valid
 for another.
 
@@ -105,19 +105,19 @@ Rules a log must pass:
 2. Every later entry names the entry before it and is signed by a rotation
    key that entry committed to.
 3. An entry may not commit again to the key that signed it.
-4. Only a recovery key may change which recovery keys are committed. A
-   stolen device cannot lock the recovery kit out. A key committed under
-   both roles signs as a recovery key.
+4. Only a recovery key may change which recovery keys are committed. A key
+   committed under both roles signs as a recovery key.
 5. A binding is accepted only when a checker for its scheme verifies the
    account's signature. It cannot be in the first entry.
-6. At most 4096 entries.
+6. At most 4096 entries, the last 64 of them signed by a recovery key.
 
 `Directory` remembers the logs it has accepted. A longer continuation
 replaces what it knew; an older copy changes nothing; a log that parts ways
 with the known one is refused as a fork, with the position and whether the
 competing entry was signed by a recovery key. A person decides what to do
 with a fork. Nothing switches branches on its own. `Directory::version`
-goes up whenever what it knows changes.
+goes up with each change. Entries already accepted, signature included,
+only have their bindings checked again.
 
 What this does not stop: someone holding an unused rotation key from a lost,
 unlocked device can show a forged branch to a verifier that has never seen
