@@ -1,5 +1,24 @@
 # Progress
 
+## 14 Dec 2026, the key log held to a model
+
+- `crates/id-recovery/tests/key_log_model.rs` (an integration test split
+  into `tests/key_log_model/{model,world,planner}.rs`, run on every CI
+  run, with a fixed seed): 32 random lives of a key
+  log, each about 40 attempted entries (appends, rotations, revocations,
+  recoveries from the kit, and faults), judged by a plain model that keeps
+  numbers and knows no keys. The log accepts and refuses exactly what the
+  model does, with the same error, and agrees on signing keys, commitments,
+  owner, wallet, the kit's next key, every replayed prefix, and which role
+  signed each side of a fork.
+- The log and the model agreed everywhere; no library code changed.
+- The key-log rules behind the signature check are covered by this
+  integration test, not by fuzzing.
+- Known limit: a rotation key that signed an earlier entry can be committed
+  to again by a later one. The log refuses only an entry that commits to
+  its own signer (rule 3); that owners use each key once is their
+  practice, not a check.
+
 ## 14 Dec 2026, account export and import
 
 - `AccountState::export` writes what a computer keeps about its account to
