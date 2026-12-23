@@ -88,18 +88,28 @@ fn kinds(log: &Log, r: &mut Reader<'_>) {
         wallet.is_some(),
         state.bindings.contains_key(id_eth::SCHEME)
     );
+    // A wallet account's wallet is an owner, and a linked one is not.
+    let owner = id_eth::owner_address(state);
+    assert!(owner.is_none() || owner == wallet);
+    let refused = |wrong| match wallet {
+        None => AccountError::NoWallet,
+        Some(_) => wrong,
+    };
     let local = Account::local(state.id.clone());
     match local.connect_wallet(state) {
         Ok(account) => {
             assert_eq!(account.kind(), AccountKind::Wallet);
-            assert!(wallet.is_some() && account.wallet_address() == wallet);
+            assert!(owner.is_some() && account.wallet_address() == owner);
             assert_eq!(
                 account.unlink_wallet(state),
                 Err(AccountError::WalletIsAccount)
             );
             assert!(account.admit(JoinWay::EmailCode).is_err());
         }
-        Err(e) => assert_eq!((e, wallet), (AccountError::NoWallet, None)),
+        Err(e) => {
+            assert_eq!(e, refused(AccountError::NotOwnerWallet));
+            assert_eq!(owner, None);
+        }
     }
     let email = Email::parse("someone@example.com").expect("an address");
     let by_email = local
@@ -107,11 +117,15 @@ fn kinds(log: &Log, r: &mut Reader<'_>) {
         .expect("a local identity signs in");
     match by_email.link_wallet(state) {
         Ok(account) => {
-            assert!(wallet.is_some() && account.methods().wallet == wallet);
+            assert!(wallet.is_some() && owner.is_none());
+            assert_eq!(account.methods().wallet, wallet);
             assert_eq!(account.wallet_address(), None);
             assert_eq!(account.unlink_wallet(state), Err(AccountError::StillBound));
         }
-        Err(e) => assert_eq!((e, wallet), (AccountError::NoWallet, None)),
+        Err(e) => {
+            assert_eq!(e, refused(AccountError::OwnerWallet));
+            assert_eq!(owner, wallet);
+        }
     }
     let stranger = Account::local(name(r.byte()));
     assert_eq!(

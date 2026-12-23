@@ -21,10 +21,12 @@
 //! account, it needs the recovery kit or an approval from a computer
 //! already in the account: that computer shows a code, the new one sends a
 //! signed request with it, and the person approves or refuses ([`Offer`],
-//! [`JoinRequest`], [`approval_entry`]). The email login's key is one of
-//! the account's device keys, held in a secure enclave, so the recovery kit
-//! outranks it ([`KeyHolder`], [`managed`]). "Only this device" pauses the
-//! chain checks and every call to the email login ([`Reach`]).
+//! [`JoinRequest`], [`approval_entry`]). A wallet account also takes its own
+//! wallet's signature, checked offline ([`Account::admit_by_wallet`]). The
+//! email login's key is one of the account's device keys, held in a secure
+//! enclave, so the recovery kit outranks it ([`KeyHolder`], [`managed`]).
+//! "Only this device" pauses the chain checks and every call to the email
+//! login ([`Reach`]).
 //!
 //! What a computer keeps about its account, the key log and the settings
 //! and never a secret, is written to one versioned file and read back
@@ -55,6 +57,8 @@
 //! | --- | --- |
 //! | The account, its kind and its sign-in methods | [`Account`], [`AccountKind`], [`SignInMethods`], [`Method`], [`Email`] |
 //! | Letting a new computer in | [`Account::admit`], [`JoinRule`], [`JoinWay`], [`Admission`] |
+//! | The owner wallet's signature | [`Account::join_by_wallet`], [`Account::admit_by_wallet`], [`WalletJoin`], [`WalletRefusal`] |
+//! | An owner wallet that is not the account's | [`Account::wrong_owner`], [`Account::remove_computer`], [`WRONG_OWNER_NOTICE`] |
 //! | Who outranks whom | [`KeyHolder`] |
 //! | The email login's key in the log | [`managed`] |
 //! | The computers in the account and the notice | [`devices`], [`Device`], [`NEW_COMPUTER_NOTICE`], [`notice::Shown`] |
@@ -102,16 +106,19 @@ mod export;
 mod join;
 pub mod managed;
 pub mod notice;
+mod owner;
 mod reach;
 mod request;
 mod review;
 mod status;
+mod wallet_join;
 
 pub use account::{Account, AccountKind, Email, Method, SignInMethods, SignOutGuard};
 pub use approve::{approval_entry, approval_next, JoinRefused, Offer, Pending, CODE_TRIES};
 pub use devices::{devices, sign_out_entry, sign_out_next, Device, NEW_COMPUTER_NOTICE};
 pub use export::{AccountState, ExportError, EXPORT_FORMAT, EXPORT_VERSION, MAX_EXPORT_BYTES};
 pub use join::{Admission, JoinRule, JoinWay, KeyHolder};
+pub use owner::WRONG_OWNER_NOTICE;
 pub use reach::{Gate, Reach, Step};
 pub use request::{
     JoinCode, JoinRequest, SignedJoinRequest, CODE_DIGITS, CODE_SECONDS, JOIN_REQUEST_DOMAIN,
@@ -119,6 +126,7 @@ pub use request::{
 };
 pub use review::{review, Concern, CLOCK_SLACK, ROOM_WARNING};
 pub use status::{anchor_status, confirmed_len, Anchor, AnchorStatus, ChainStatus, Network};
+pub use wallet_join::{WalletJoin, WalletRefusal, WALLET_JOIN_HEADER};
 
 use std::fmt;
 
@@ -140,6 +148,12 @@ pub enum AccountError {
     NoEmail,
     /// The key log binds no wallet, so no wallet is proved.
     NoWallet,
+    /// The key log binds the wallet, but not as the owner, so the wallet did
+    /// not agree to let computers in.
+    NotOwnerWallet,
+    /// The key log binds the wallet as the owner, whose signature could add
+    /// a computer; an email account's linked wallet cannot be one.
+    OwnerWallet,
     /// The key log still binds the wallet being unlinked.
     StillBound,
     /// A wallet account's wallet is its address and cannot be unlinked.
@@ -163,6 +177,8 @@ pub enum AccountError {
     Join(JoinRefused),
     /// "Only this device" is on; it is to be turned off first.
     OnlyThisDevice,
+    /// The owner wallet's signature did not let a computer in.
+    WalletJoin(WalletRefusal),
     /// The key log refused the entry.
     Log(id_core::log::LogError),
 }
@@ -180,6 +196,8 @@ impl AccountError {
             AccountError::BadEmail => "bad_email",
             AccountError::NoEmail => "no_email",
             AccountError::NoWallet => "no_wallet",
+            AccountError::NotOwnerWallet => "not_owner_wallet",
+            AccountError::OwnerWallet => "owner_wallet",
             AccountError::StillBound => "wallet_still_bound",
             AccountError::WalletIsAccount => "wallet_is_account",
             AccountError::OtherIdentity => "other_identity",
@@ -191,6 +209,7 @@ impl AccountError {
             AccountError::BadCode => "bad_join_code",
             AccountError::Join(why) => why.code(),
             AccountError::OnlyThisDevice => "only_this_device",
+            AccountError::WalletJoin(r) => r.code(),
             AccountError::Log(e) => e.code(),
         }
     }
@@ -212,6 +231,12 @@ impl fmt::Display for AccountError {
             AccountError::BadEmail => write!(f, "not an email address"),
             AccountError::NoEmail => write!(f, "the account has no email address"),
             AccountError::NoWallet => write!(f, "the key log binds no wallet"),
+            AccountError::NotOwnerWallet => {
+                write!(f, "the wallet did not agree to let computers in")
+            }
+            AccountError::OwnerWallet => {
+                write!(f, "the wallet is bound as an owner, not as one more key")
+            }
             AccountError::StillBound => write!(f, "the key log still binds the wallet"),
             AccountError::WalletIsAccount => {
                 write!(f, "a wallet account cannot unlink its own wallet")
@@ -240,6 +265,7 @@ impl fmt::Display for AccountError {
                 }
             }
             AccountError::OnlyThisDevice => write!(f, "turn off \"Only this device\" first"),
+            AccountError::WalletJoin(r) => write!(f, "{r}"),
             AccountError::Log(e) => write!(f, "{e}"),
         }
     }

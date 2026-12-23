@@ -191,7 +191,8 @@ pub enum SignOutGuard {
     /// Another computer stays in the account, or the kit is saved.
     Proceed,
     /// The last computer leaves with no kit saved, and the wallet brings
-    /// the account back.
+    /// the account back, to this computer too: with new keys, since a
+    /// device key taken out of an account stays out.
     WarnWalletBringsBack,
     /// The last computer leaves with no kit saved, and signing in by email
     /// brings the account back.
@@ -311,8 +312,9 @@ impl Account {
     ///
     /// [`AccountError::NotLocal`] when this is already an account,
     /// [`AccountError::OtherIdentity`] when the log is another identity's,
-    /// and [`AccountError::NotManaged`] when the log does not commit that
-    /// key under the role `device`.
+    /// [`AccountError::NotManaged`] when the log does not commit that key
+    /// under the role `device`, and [`AccountError::OwnerWallet`] when the
+    /// log has an owner wallet, as in [`Account::link_wallet`].
     pub fn sign_in_with_email_checked(
         &self,
         email: Email,
@@ -326,6 +328,7 @@ impl Account {
         if !crate::managed::has_managed(log, managed_key) {
             return Err(AccountError::NotManaged);
         }
+        self.no_owner(log)?;
         self.sign_in_with_email(email)
     }
 
@@ -354,39 +357,60 @@ impl Account {
     /// A local identity connects a wallet and becomes a wallet account at
     /// the wallet's address. `log` is this identity's verified key log; the
     /// wallet is the one it binds, so the proof that the address is the
-    /// person's was checked offline when the log was read.
+    /// person's was checked offline when the log was read. It has to be
+    /// bound as the owner ([`id_eth::EthKey::bind_owner`]), since its
+    /// signature lets new computers in.
     ///
     /// # Errors
     ///
     /// [`AccountError::NotLocal`] when this is already an account,
-    /// [`AccountError::OtherIdentity`] when `log` is another identity's, and
-    /// [`AccountError::NoWallet`] when it binds no wallet.
+    /// [`AccountError::OtherIdentity`] when `log` is another identity's,
+    /// [`AccountError::NoWallet`] when it binds no wallet, and
+    /// [`AccountError::NotOwnerWallet`] when it does not bind it as the
+    /// owner.
     pub fn connect_wallet(&self, log: &State) -> Result<Self, AccountError> {
         if self.kind != AccountKind::Local {
             return Err(AccountError::NotLocal);
         }
-        let wallet = self.bound_wallet(log)?;
+        self.bound_wallet(log)?;
+        if id_eth::owner_address(log).is_none() {
+            return Err(AccountError::NotOwnerWallet);
+        }
+        Ok(self.at_wallet(self.bound_wallet(log)?))
+    }
+
+    /// A wallet account at `wallet`.
+    pub(crate) fn at_wallet(&self, wallet: Address) -> Self {
         let mut next = self.clone();
         next.kind = AccountKind::Wallet;
         next.methods.wallet = Some(wallet);
-        Ok(next)
+        next
     }
 
     /// An email account links a wallet as one more key. The address of the
-    /// account does not change. The wallet is the one `log` binds.
+    /// account does not change. The wallet is the one `log` binds, and not
+    /// as the owner: the key log would let that wallet add a computer, which
+    /// an email account never takes.
     ///
     /// # Errors
     ///
     /// [`AccountError::NotSignedIn`] for a local identity,
     /// [`AccountError::WrongKind`] for a wallet account,
-    /// [`AccountError::OtherIdentity`] when `log` is another identity's, and
-    /// [`AccountError::NoWallet`] when it binds no wallet.
+    /// [`AccountError::OtherIdentity`] when `log` is another identity's,
+    /// [`AccountError::NoWallet`] when it binds no wallet, and
+    /// [`AccountError::OwnerWallet`] when it binds one as the owner.
     pub fn link_wallet(&self, log: &State) -> Result<Self, AccountError> {
         self.need(AccountKind::Email)?;
-        let wallet = self.bound_wallet(log)?;
+        self.bound_wallet(log)?;
+        self.no_owner(log)?;
+        Ok(self.with_linked(self.bound_wallet(log)?))
+    }
+
+    /// An email account with `wallet` linked.
+    pub(crate) fn with_linked(&self, wallet: Address) -> Self {
         let mut next = self.clone();
         next.methods.wallet = Some(wallet);
-        Ok(next)
+        next
     }
 
     /// An email account unlinks its wallet, once `log` no longer binds it.
@@ -505,6 +529,7 @@ impl Account {
     /// and an email account with strict sign-in off are warned and told
     /// what brings the account back, and an email account with strict
     /// sign-in on is asked to save the kit first, since nothing else would.
+    /// [`Account::sign_out_guard_checked`] also reads the key log.
     ///
     /// # Errors
     ///
@@ -535,7 +560,7 @@ impl Account {
         }
     }
 
-    fn same_identity(&self, log: &State) -> Result<(), AccountError> {
+    pub(crate) fn same_identity(&self, log: &State) -> Result<(), AccountError> {
         if log.id == self.id {
             Ok(())
         } else {
@@ -543,7 +568,11 @@ impl Account {
         }
     }
 
-    fn bound_wallet(&self, log: &State) -> Result<Address, AccountError> {
+    fn no_owner(&self, log: &State) -> Result<(), AccountError> {
+        id_eth::owner_address(log).map_or(Ok(()), |_| Err(AccountError::OwnerWallet))
+    }
+
+    pub(crate) fn bound_wallet(&self, log: &State) -> Result<Address, AccountError> {
         self.same_identity(log)?;
         id_eth::bound_address(log).ok_or(AccountError::NoWallet)
     }

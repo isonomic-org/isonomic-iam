@@ -48,7 +48,7 @@ fn wallet_home() -> Home {
     let add = vec![Op::add(d1.public_key())];
     let mut log = Log::create(Kind::Person, None, add, next, 100, &d1).expect("new");
     let r2 = key(&store, "r2");
-    let bind = vec![Op::Bind(EthKey::generate().bind(log.id()))];
+    let bind = vec![Op::Bind(EthKey::generate().bind_owner(log.id()))];
     let next = vec![Commitment::device(&r2.public_key()), rec];
     log.append(bind, next, 110, &r1, CHECKS).expect("bind");
     let account = Account::local(log.id().clone())

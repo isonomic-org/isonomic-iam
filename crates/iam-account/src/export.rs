@@ -17,13 +17,15 @@
 //! An import trusts nothing in the file. The log is verified from its
 //! first entry, and the settings are replayed through the same steps that
 //! make an account ([`Account::sign_in_with_email`],
-//! [`Account::connect_wallet`] and the rest), so a file can only bring
+//! [`Account::link_wallet`] and the rest), so a file can only bring
 //! back a state those steps can reach for that log.
 
 use crate::managed::has_managed;
+use crate::owner::bound_ever;
 use crate::{Account, AccountError, AccountKind, Email, Reach};
-use id_core::log::{BindingCheck, Log, LogError, State, MAX_ENTRIES};
+use id_core::log::{BindingCheck, Log, LogError, MAX_ENTRIES};
 use id_core::{Digest, PrincipalId, Signed};
+use id_eth::Address;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
@@ -175,7 +177,8 @@ impl Wire {
     /// The account these settings describe, made from a local identity by
     /// the account's own steps over the verified log. Refuses settings no
     /// such steps would have left.
-    fn account(&self, state: &State) -> Result<Account, ExportError> {
+    fn account(&self, log: &Log) -> Result<Account, ExportError> {
+        let state = log.state();
         if self.id != state.id {
             return Err(ExportError::OtherIdentity);
         }
@@ -184,10 +187,16 @@ impl Wire {
         let local = Account::local(state.id.clone());
         let made = match self.kind.as_str() {
             "local" => Ok(local),
-            "email" => self.email_account(&local, email.clone(), state),
-            "wallet" => local.connect_wallet(state).and_then(|a| match &email {
-                Some(email) => a.add_email(email.clone()),
-                None => Ok(a),
+            "email" => self.email_account(&local, email.clone(), log),
+            // At a wallet the log has proved, bound now or not: another
+            // computer can unbind it or bind one of its own in its place,
+            // and the account stays at its address.
+            "wallet" => self.wallet_in(&local, log, true).and_then(|w| {
+                let at = local.at_wallet(w);
+                match &email {
+                    Some(email) => at.add_email(email.clone()),
+                    None => Ok(at),
+                }
             }),
             _ => return Err(ExportError::Malformed),
         };
@@ -213,13 +222,33 @@ impl Wire {
         &self,
         local: &Account,
         email: Option<Email>,
-        state: &State,
+        log: &Log,
     ) -> Result<Account, AccountError> {
         let mut account = local.sign_in_with_email(email.ok_or(AccountError::NoEmail)?)?;
         if self.wallet.is_some() {
-            account = account.link_wallet(state)?;
+            // Bound as an owner too, or with an owner in its place: another
+            // computer can do both, and `Account::wrong_owner` reports it.
+            let replaced = id_eth::owner_address(log.state()).is_some();
+            account = account.with_linked(self.wallet_in(local, log, replaced)?);
         }
         account.with_strict_sign_in(self.strict)
+    }
+
+    /// The wallet these settings name, where the log has bound it at any
+    /// time and `earlier` says that counts. Otherwise the one it binds now,
+    /// which the settings are then compared with.
+    fn wallet_in(
+        &self,
+        local: &Account,
+        log: &Log,
+        earlier: bool,
+    ) -> Result<Address, AccountError> {
+        let named = self.wallet.as_ref();
+        let named = named.and_then(|w| Address::try_from(w.as_slice()).ok());
+        match named.filter(|n| earlier && bound_ever(log).iter().any(|(w, _)| w == n)) {
+            Some(wallet) => Ok(wallet),
+            None => local.bound_wallet(log.state()),
+        }
     }
 }
 
@@ -228,10 +257,11 @@ impl AccountState {
     /// for the same state.
     ///
     /// Refused when the settings and the log do not belong together: the
-    /// log is another identity's, a linked wallet is not the one the log
-    /// binds (finish unlinking it first), or the managed key is not
-    /// committed in the log's last entry. What is written is what
-    /// [`AccountState::import`] accepts.
+    /// log is another identity's, an email account's linked wallet is not
+    /// the one the log binds (finish unlinking it first), or the managed key
+    /// is not committed in the log's last entry. A wallet that is not the
+    /// account's, bound as the owner in place of its own, holds nothing up.
+    /// What is written is what [`AccountState::import`] accepts.
     pub fn export(&self) -> Result<Vec<u8>, ExportError> {
         let methods = self.account.methods();
         let mut log = Vec::with_capacity(self.log.entries().len());
@@ -252,7 +282,7 @@ impl AccountState {
             only: self.reach.only_this_device,
             log,
         };
-        if wire.account(self.log.state())? != self.account {
+        if wire.account(&self.log)? != self.account {
             return Err(ExportError::Inconsistent);
         }
         let mut out = Vec::new();
@@ -271,6 +301,13 @@ impl AccountState {
     /// the log does not prove or the account's own steps would not allow.
     /// What it cannot prove is that the email address is the one the
     /// email login keeps; the email login says so when it is next asked.
+    ///
+    /// The log may have an owner wallet that is not the account's. That is
+    /// a state a real account can be in, so it is read, and the caller asks
+    /// [`Account::wrong_owner`] after an import as after any other read.
+    /// Which of a log's owners a wallet account lives at is the file's word:
+    /// where [`Account::other_owners`] names another, the person is shown
+    /// the account's address and asked.
     pub fn import(bytes: &[u8], checks: &[&dyn BindingCheck]) -> Result<Self, ExportError> {
         if bytes.len() > MAX_EXPORT_BYTES {
             return Err(ExportError::TooLarge);
@@ -295,7 +332,7 @@ impl AccountState {
             entries.push(Signed::from_bytes(bytes).map_err(|_| ExportError::Malformed)?);
         }
         let log = Log::open(entries, checks).map_err(ExportError::Log)?;
-        let account = wire.account(log.state())?;
+        let account = wire.account(&log)?;
         Ok(AccountState {
             account,
             log,

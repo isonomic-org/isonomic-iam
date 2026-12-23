@@ -4,8 +4,8 @@
 //! What a verifier has accepted, one log per identity.
 
 use super::{
-    committed_role, replay, Binding, BindingCheck, Entry, LogError, Op, Role, State, DOMAIN,
-    MAX_ENTRIES,
+    committed_role, replay, Binding, BindingCheck, Entry, LogError, Newcomer, Op, Role, State,
+    Vouch, DOMAIN, MAX_ENTRIES,
 };
 use crate::{from_cbor, Digest, KeyResolver, PrincipalId, PublicKey, Signed, Timestamp};
 use std::collections::BTreeMap;
@@ -18,14 +18,24 @@ pub struct Directory {
 }
 
 /// An accepted log: its entries' IDs, the digests of the whole envelopes
-/// (signatures included), its bindings with the entry that made each, and
-/// the state it verified to.
+/// (signatures included), what it took on an outside account's signature,
+/// and the state it verified to.
 #[derive(Clone, Debug)]
 struct Known {
     ids: Vec<Digest>,
     seals: Vec<Digest>,
-    binds: Vec<(u64, Binding)>,
+    outside: Vec<Outside>,
     state: State,
+}
+
+/// What entry `seq` took on an outside account's signature: the binding it
+/// makes, or, with `adds`, the entry itself, vouched for by the account of
+/// a binding made before.
+#[derive(Clone, Debug)]
+struct Outside {
+    seq: u64,
+    binding: Binding,
+    adds: Option<(PublicKey, Digest, Vouch)>,
 }
 
 /// The digest of a whole envelope: its payload's ID, its key's fingerprint
@@ -40,30 +50,70 @@ fn seal_of(signed: &Signed) -> Digest {
     Digest::of("log-seal", &data)
 }
 
-/// The bindings the verified entries `log` make, with each entry's position.
-fn binds_of(log: &[Signed]) -> Vec<(u64, Binding)> {
-    let entries = log
-        .iter()
-        .filter_map(|e| from_cbor::<Entry>(e.payload()).ok());
-    let ops = entries.flat_map(|e| e.ops.into_iter().map(move |op| (e.seq, op)));
-    let binds = ops.filter_map(|(seq, op)| match op {
-        Op::Bind(binding) => Some((seq, binding)),
-        _ => None,
-    });
-    binds.collect()
+/// What the verified entries `log` took on outside accounts' signatures.
+/// `bound` is what was bound before the first of them, by scheme.
+fn outside_of(log: &[Signed], mut bound: BTreeMap<String, Binding>) -> Vec<Outside> {
+    let mut out = Vec::new();
+    for signed in log {
+        let Ok(entry) = from_cbor::<Entry>(signed.payload()) else {
+            continue;
+        };
+        let seq = entry.seq;
+        if let (Some(vouch), Some(new)) = (entry.vouch, entry.next.last()) {
+            out.extend(bound.get(&vouch.scheme).cloned().map(|binding| Outside {
+                seq,
+                binding,
+                adds: Some((signed.signer().clone(), new.key, vouch)),
+            }));
+        }
+        for op in entry.ops {
+            match op {
+                Op::Bind(binding) => {
+                    bound.insert(binding.scheme.clone(), binding.clone());
+                    out.push(Outside {
+                        seq,
+                        binding,
+                        adds: None,
+                    });
+                }
+                Op::Unbind(scheme) => {
+                    bound.remove(&scheme);
+                }
+                _ => {}
+            }
+        }
+    }
+    out
 }
 
-/// Checks bindings already accepted again with `checks`, as [`replay`]
-/// would, so a known log is answered the same whatever was passed before.
-fn recheck(
+/// Checks what outside accounts signed in entries already accepted again
+/// with `checks`, as [`replay`] would, so a known log is answered the same
+/// whatever was passed before.
+fn recheck<'a>(
     id: &PrincipalId,
-    binds: &[(u64, Binding)],
+    outside: impl IntoIterator<Item = &'a Outside>,
     checks: &[&dyn BindingCheck],
 ) -> Result<(), LogError> {
-    for (seq, binding) in binds {
-        let check = checks.iter().find(|c| c.scheme() == binding.scheme);
-        if !check.is_some_and(|c| c.verify(id, binding)) {
-            return Err(LogError::Binding(*seq));
+    for o in outside {
+        let check = checks.iter().find(|c| c.scheme() == o.binding.scheme);
+        let holds = |c: &&dyn BindingCheck| match &o.adds {
+            None => c.verify(id, &o.binding),
+            Some((key, rotation, vouch)) => {
+                let seq = o.seq;
+                let new = Newcomer {
+                    key,
+                    rotation,
+                    seq,
+                    vouch,
+                };
+                c.vouches(id, &o.binding, &new)
+            }
+        };
+        if !check.is_some_and(holds) {
+            return Err(match o.adds {
+                None => LogError::Binding(o.seq),
+                Some(_) => LogError::NotVouched(o.seq),
+            });
         }
     }
     Ok(())
@@ -76,8 +126,8 @@ impl Directory {
     ///
     /// The answer is always the one [`replay`] gives, but entries identical,
     /// signature included, to ones this directory already accepted have
-    /// only their bindings checked again: a continuation costs its new
-    /// entries.
+    /// only what outside accounts signed in them checked again: a
+    /// continuation costs its new entries.
     pub fn accept(
         &mut self,
         log: &[Signed],
@@ -91,23 +141,23 @@ impl Directory {
         let id = PrincipalId::from_genesis(&first.id(DOMAIN));
         // A copy no longer than what is known, and identical to it.
         if let Some(k) = self.known.get(&id).filter(|k| k.seals.starts_with(&seals)) {
-            let shown = k.binds.iter().filter(|(seq, _)| *seq < log.len() as u64);
-            recheck(&id, &shown.cloned().collect::<Vec<_>>(), checks)?;
+            let shown = k.outside.iter().filter(|o| o.seq < log.len() as u64);
+            recheck(&id, shown, checks)?;
             return Ok(&self.known[&id].state);
         }
-        let (state, binds) = match self.known.get(&id) {
+        let (state, outside) = match self.known.get(&id) {
             Some(k) if seals.starts_with(&k.seals) => {
-                recheck(&id, &k.binds, checks)?;
+                recheck(&id, &k.outside, checks)?;
                 let mut state = k.state.clone();
                 let new = &log[k.seals.len()..];
                 for signed in new {
                     state.step(signed, checks)?;
                 }
-                let mut binds = k.binds.clone();
-                binds.extend(binds_of(new));
-                (state, binds)
+                let mut outside = k.outside.clone();
+                outside.extend(outside_of(new, k.state.bindings.clone()));
+                (state, outside)
             }
-            _ => (replay(log, checks)?, binds_of(log)),
+            _ => (replay(log, checks)?, outside_of(log, BTreeMap::new())),
         };
         let shown: Vec<Digest> = log.iter().map(|e| e.id(DOMAIN)).collect();
         let newer = match self.known.get(&id) {
@@ -129,7 +179,7 @@ impl Directory {
             let known = Known {
                 ids,
                 seals,
-                binds,
+                outside,
                 state,
             };
             self.known.insert(id.clone(), known);

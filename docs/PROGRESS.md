@@ -65,6 +65,30 @@
   let the computer in.
 - No frozen format changes.
 
+## 23 Dec 2026, a new computer let in by the owner wallet
+
+- A wallet account's own wallet lets a new computer in on one signature,
+  checked offline (`Account::admit_by_wallet`), and the entry is written on
+  it alone (`Account::join_by_wallet`). `docs/wallet-join.md` has the
+  message, a draft and not frozen, and every refusal (`WalletRefusal`).
+- Key log rule 2 takes such an entry: signed by the device key it adds and
+  vouched for by an outside account the log binds (`Vouch`,
+  `BindingCheck::vouches`). It counts as a device's. A log without one
+  reads as before. `vectors/v1` gains the `joined` log, which
+  `crosscheck.py` reads too; the lines before it are unchanged. Approved
+  by the owner with no new version number, as rule 6 below.
+- Only a wallet that agreed to it when it was bound can do this
+  (`EthKey::bind_owner`), so a wallet linked to an email account cannot.
+  Only a person's log has one, and any entry the recovery kit signs ends it
+  until it is bound again. `sign_out_guard_checked` reads that from the log,
+  and whether the log has room for a way back.
+- An owner wallet that is not the account's is seen by every computer
+  (`Account::wrong_owner`) and ends with the computer that is removed
+  (`Account::remove_computer`). The account still exports and imports
+  meanwhile, and `Account::other_owners` says when an imported account's
+  address is worth a check by the person.
+- `id-eth`: `recover_strict` refuses high-`s` signatures.
+
 ## 23 Dec 2026, the end of a key log is kept for the recovery kit
 
 - Key log rule 6: the last 64 of the 4096 entries a log can hold are signed
@@ -329,32 +353,4 @@
 - `Reach`: "Only this device" pauses chain checks and the email login; the
   status line reads "Checking paused" once the network is live.
 
-## 14 Dec 2026, the account crate, part 1
-
-- `iam-account`: local, email account or wallet account, with the email
-  address and a wallet as the only two sign-in methods. Email sign-in keeps
-  the identity and marks the managed key; a wallet account is at the
-  wallet the key log binds; linking, unlinking, adding and changing an
-  email, strict sign-in, and what signing out the last computer needs.
-- `anchor_status` compares the head stored on the chain with the held log:
-  not anchored, anchored, pending, behind, or a fork. `confirmed_len` is how
-  far a computer with no head of its own accepts a log.
-- `ChainStatus` is the account page's line. Until the network is live it is
-  "Not on the chain yet", an ordinary state.
-- `devices` lists the computers from the log, and `sign_out_entry` removes
-  this computer's own key in one entry, offline.
-- No frozen format changes. The parts that need the contracts' bindings
-  wait for that repository to be public.
-
-## 14 Dec 2026, the name and the contracts pin
-
-- The prose says Isonomic IAM: `README.md`, `NOTICE`, `SECURITY.md`,
-  `docs/`. Crate names and every frozen wire value are unchanged, and the
-  vectors are untouched.
-- `names.rs` lists every place the earlier name is still allowed and fails
-  on any other.
-- `CONTRACTS_REF` pins `isonomic-contracts` at `9fe3a41`.
-- The version 2 format proposal is on the branch `iam2-spec-v2`, waiting
-  for the owner.
-
-Older entries are in `PROGRESS-before-14-dec.md`.
+Older entries are in `PROGRESS-older.md`.

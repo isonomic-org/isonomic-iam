@@ -113,3 +113,34 @@ fn an_identity_binds_its_ethereum_key_from_both_sides() {
     assert_eq!(account_salt(&id), account_salt(log.id()));
     assert_ne!(account_salt(&id), account_salt(other.id()));
 }
+
+#[test]
+fn a_strict_recovery_takes_one_form_of_each_signature() {
+    use id_eth::{recover_strict, SigError};
+    let key = EthKey::generate();
+    let msg = b"one form";
+    let sig = key.sign_message(msg);
+    assert_eq!(recover_strict(msg, &sig), Ok(key.address()));
+    // n - s with the other last byte: the second form of the same signature.
+    const ORDER: [u8; 32] = [
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xfe, 0xba, 0xae, 0xdc, 0xe6, 0xaf, 0x48, 0xa0, 0x3b, 0xbf, 0xd2, 0x5e, 0x8c, 0xd0, 0x36,
+        0x41, 0x41,
+    ];
+    let mut high = sig.clone();
+    let mut borrow = 0i16;
+    for i in (0..32).rev() {
+        let d = i16::from(ORDER[i]) - i16::from(sig[32 + i]) - borrow;
+        borrow = i16::from(d < 0);
+        high[32 + i] = u8::try_from(d.rem_euclid(256)).expect("a byte");
+    }
+    high[64] = if sig[64] == 27 { 28 } else { 27 };
+    assert_eq!(recover_strict(msg, &high), Err(SigError::HighS));
+    for bad in [
+        &sig[..64],
+        &[0u8; 65][..],
+        &[sig.clone(), vec![0]].concat()[..],
+    ] {
+        assert_eq!(recover_strict(msg, bad), Err(SigError::Malformed));
+    }
+}

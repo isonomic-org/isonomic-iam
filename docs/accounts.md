@@ -13,7 +13,7 @@ decides and the engine acts, so nothing here opens a connection.
 | Sign-up | None | An email address | A wallet |
 | Needs a network | Never | To sign in | To sign in |
 | Held for the person by Isonomic | Nothing | The email login keeps the address and one key of the account | Nothing |
-| A new computer gets in with | Nothing: there is no account to join | The email code, unless Strict sign-in is on | The recovery kit, or an approval from a computer already in |
+| A new computer gets in with | Nothing: there is no account to join | The email code, unless Strict sign-in is on | The wallet's signature, the recovery kit, or an approval from a computer already in |
 
 **Local.** A computer makes its own identity on first run and can stay that
 way for good. Nothing is registered anywhere and nothing goes on the chain.
@@ -46,20 +46,30 @@ can have both:
 
 ## Adding a new computer
 
-A new computer gets into an account in one of three ways (`JoinWay`):
+A new computer gets into an account in one of four ways (`JoinWay`):
 
 1. **The email code.** The email login checks the code and signs the
    computer in with the key it holds.
 2. **The recovery kit.** The person types the 24 words on the new computer.
 3. **An approval** signed by a computer already in the account.
+4. **The owner wallet's signature**, for a wallet account: the wallet
+   signs one message naming the account, the wallet, the new computer's
+   key, the log's next position, a deadline and the chain, and the
+   computer checks it offline (`Account::admit_by_wallet`). A contract
+   wallet cannot be checked offline and is refused. `docs/wallet-join.md`
+   has the message, which is a draft, and every refusal.
 
 Which of them an account accepts (`Account::admit`):
 
-| Account | Email code | Recovery kit | Approval |
-| --- | --- | --- | --- |
-| Email account, Strict sign-in off | Yes | Yes | Yes |
-| Email account, Strict sign-in on | No | Yes | Yes |
-| Wallet account | No | Yes | Yes |
+| Account | Email code | Recovery kit | Approval | Wallet's signature |
+| --- | --- | --- | --- | --- |
+| Email account, Strict sign-in off | Yes | Yes | Yes | No |
+| Email account, Strict sign-in on | No | Yes | Yes | No |
+| Wallet account | No | Yes | Yes | Yes |
+
+The wallet's signature is enough on its own: `Account::join_by_wallet`
+checks it and writes the entry that adds the computer, signed by the new
+computer's key and carrying the wallet's signature.
 
 Whichever way is used, every computer already in the account shows
 **"A new computer signed in to your account"** as soon as it reads the
@@ -85,8 +95,8 @@ A switch on an email account, **off by default** (`Account::with_strict_sign_in`
   asks for more than the email code", and the new computer needs the
   recovery kit or an approval from a computer already in the account.
 
-A wallet account has no such switch, because it always works the strict
-way. Turning the switch on or off is a step that needs the network, so it
+A wallet account has no such switch: the email code never lets a
+computer in, and its own wallet's signature stands in for the code. Turning the switch on or off is a step that needs the network, so it
 waits while "Only this device" is on.
 
 Strict sign-in also changes what signing out of the last computer means;
@@ -94,20 +104,22 @@ see "Signing out" below.
 
 ## The recovery kit comes first
 
-Three kinds of holder have a key that can change an account
-(`KeyHolder`): the person's computers, the email login, and the recovery
-kit the person saved. They are not equals.
+Four kinds of holder can change an account (`KeyHolder`): the person's
+computers, the email login, a wallet account's own wallet, and the
+recovery kit the person saved. They are not equals.
 
-- **The recovery kit outranks the computers and the email login.** It can
-  undo what either does: remove a computer, and take the email login's key
+- **The recovery kit outranks the computers, the email login and the
+  wallet.** It can undo what any of them does: remove a computer, and take the email login's key
   out of the account altogether (`managed::remove_managed_entry`). The
   email login cannot stop that.
 - **Nothing outranks the kit.** Only the kit can replace the kit. A stolen
   computer can add itself to the account; it cannot lock the kit out, so
   the kit can always remove it. The same holds for the email login's key.
-- **A computer and the email login are equals.** The email login's key
-  counts as one more device of the account, no more. Neither outranks the
-  other, and neither can reach the kit's standing.
+- **A computer, the email login and the wallet are equals.** The email
+  login's key counts as one more device of the account, and the wallet's
+  signature as one device's, no more. None outranks another, and none can
+  reach the kit's standing. Once the kit is used, the wallet lets nobody in
+  until it is bound as the owner again (`docs/wallet-join.md`).
 - **The kit works under every rule.** It lets a new computer in whether
   Strict sign-in is on or off, and for a wallet account.
 
@@ -151,9 +163,10 @@ in (`Account::sign_out_guard`):
 | Situation | What the person sees |
 | --- | --- |
 | Another computer stays in the account, or the kit is saved | Signing out goes ahead. |
-| Last computer, no kit, wallet account | A warning: the wallet brings the account back. |
+| Last computer, no kit, wallet account | A warning: the wallet brings the account back. If the log no longer has it as the owner, the kit is to be saved first (`Account::sign_out_guard_checked`). |
 | Last computer, no kit, email account with Strict sign-in off | A warning: signing in by email brings the account back. |
 | Last computer, no kit, email account with Strict sign-in on | The kit is to be saved first. Nothing else would bring the account back. |
+| Last computer, no kit, a log with no room left for another computer's entry | The same, for every account (`Account::sign_out_guard_checked`). |
 
 The computer checks that it holds the device key it takes out, so its own
 sign-out takes out no other. That check is made on the computer and is not in

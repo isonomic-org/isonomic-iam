@@ -114,11 +114,15 @@ impl Engine {
         }
     }
 
-    pub(super) fn with_binding(&mut self) -> Result<Draft, AccountError> {
+    pub(super) fn with_binding(&mut self, owner: bool) -> Result<Draft, AccountError> {
         if id_eth::bound_address(self.log.state()).is_some() {
             return Ok(self.unchanged());
         }
-        let binding = self.wallet.bind(self.log.id());
+        let binding = if owner {
+            self.wallet.bind_owner(self.log.id())
+        } else {
+            self.wallet.bind(self.log.id())
+        };
         self.draft(vec![Op::Bind(binding)])
     }
 
@@ -172,7 +176,7 @@ impl Engine {
                 self.account = next;
             }
             Path::ConnectWallet => {
-                let draft = self.with_binding()?;
+                let draft = self.with_binding(true)?;
                 let next = self.account.connect_wallet(draft.log.state())?;
                 self.keep(draft);
                 self.account = next;
@@ -210,7 +214,7 @@ impl Engine {
                 self.managed = None;
             }
             Path::LinkWallet => {
-                let draft = self.with_binding()?;
+                let draft = self.with_binding(false)?;
                 let next = self.account.link_wallet(draft.log.state())?;
                 self.keep(draft);
                 self.account = next;

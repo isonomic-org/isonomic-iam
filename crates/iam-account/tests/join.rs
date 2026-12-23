@@ -138,16 +138,28 @@ fn strict_sign_in_asks_for_the_kit_or_an_approval() {
 }
 
 #[test]
-fn a_wallet_account_always_needs_the_kit_or_an_approval() {
+fn a_wallet_account_takes_its_wallet_the_kit_or_an_approval_never_the_code() {
     for strict in [false, true] {
         assert_eq!(
             JoinRule::of(AccountKind::Wallet, strict),
-            Ok(JoinRule::KitOrApproval)
+            Ok(JoinRule::WalletKitOrApproval)
+        );
+        assert_eq!(
+            JoinRule::of(AccountKind::Email, strict).map(|r| r.admits(JoinWay::Wallet)),
+            Ok(false),
+            "an email account never takes a wallet's signature"
         );
     }
-    assert!(!JoinRule::KitOrApproval.admits(JoinWay::EmailCode));
-    assert!(JoinRule::KitOrApproval.admits(JoinWay::RecoveryKit));
-    assert!(JoinRule::KitOrApproval.admits(JoinWay::Approval));
+    let rule = JoinRule::WalletKitOrApproval;
+    assert!(!rule.admits(JoinWay::EmailCode));
+    for way in [JoinWay::RecoveryKit, JoinWay::Approval, JoinWay::Wallet] {
+        assert!(rule.admits(way), "{way:?}");
+    }
+    assert_eq!(
+        rule.refusal(),
+        Some("This account signs in with its wallet, not the email code")
+    );
+    assert!(!JoinRule::KitOrApproval.admits(JoinWay::Wallet));
     assert_eq!(
         JoinRule::of(AccountKind::Local, false),
         Err(AccountError::NotSignedIn)

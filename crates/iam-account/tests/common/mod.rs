@@ -8,7 +8,7 @@
 use ciborium::Value;
 use iam_account::managed::{commit_managed_entry, commitment as managed};
 use iam_account::{Account, AccountState, Email, Reach};
-use id_core::log::{BindingCheck, Commitment, Kind, Log, Op};
+use id_core::log::{BindingCheck, Commitment, Kind, Log, Op, Role};
 use id_core::{Digest, KeyAlg, Signer};
 use id_eth::{EthBinding, EthKey};
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
@@ -77,6 +77,30 @@ impl Person {
         self.append(vec![Op::Bind(binding)]);
     }
 
+    /// As [`Person::bind`], with the wallet agreeing to be the owner.
+    pub fn bind_owner(&mut self, wallet: &EthKey) {
+        let binding = wallet.bind_owner(self.log.id());
+        self.append(vec![Op::Bind(binding)]);
+    }
+
+    /// One entry signed by the recovery kit, which stays the kit's.
+    pub fn by_kit(&mut self, ops: Vec<Op>) {
+        let (fresh, next) = self.next(self.managed);
+        let at = self.log.state().at + 10;
+        let used = std::mem::replace(&mut self.kit, key(&self.store, &format!("kit{at}")));
+        let next = next
+            .into_iter()
+            .map(|c| match c.role {
+                Role::Recovery => Commitment::recovery(&self.kit.public_key()),
+                Role::Device => c,
+            })
+            .collect();
+        self.log
+            .append(ops, next, at, &used, CHECKS)
+            .expect("the kit's entry");
+        self.rotation = fresh;
+    }
+
     pub fn unbind(&mut self) {
         self.append(vec![Op::Unbind(id_eth::SCHEME.to_string())]);
     }
@@ -132,7 +156,7 @@ pub fn email_state() -> (Person, AccountState) {
 /// A wallet account that added an email address.
 pub fn wallet_state() -> (Person, AccountState) {
     let mut p = Person::new();
-    p.bind(&EthKey::generate());
+    p.bind_owner(&EthKey::generate());
     let account = p.local().connect_wallet(p.log.state());
     let account = account.and_then(|a| a.add_email(email("ana@example.com")));
     let state = p.state(account.expect("account"));

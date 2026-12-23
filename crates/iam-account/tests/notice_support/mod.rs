@@ -195,6 +195,7 @@ impl RawNotice {
                 JoinWay::EmailCode => 1,
                 JoinWay::RecoveryKit => 2,
                 JoinWay::Approval => 3,
+                JoinWay::Wallet => 4,
             },
         }
     }

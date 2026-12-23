@@ -81,20 +81,31 @@ log does not prove or the account's own steps would not allow.
 4. `mk`, when present, is a commitment with the role `device` in the log's
    last entry, and the account is an email account.
 
-So a file cannot claim a wallet the log does not bind, put strict sign-in
+So a file cannot claim a wallet the log never bound, put strict sign-in
 or a managed key on an account that has none, or attach settings to
 another identity's log:
 
 | Kind | `email` | `wallet` | `managed` | `strict` | `mk` |
 | --- | --- | --- | --- | --- | --- |
 | `local` | absent | absent | false | false | absent |
-| `email` | present | absent, or the wallet the log binds | true | either | optional |
-| `wallet` | optional | the wallet the log binds | false | false | absent |
+| `email` | present | absent, or the wallet the log binds; an earlier one while the log has an owner wallet | true | either | optional |
+| `wallet` | optional | a wallet the log binds, now or earlier | false | false | absent |
 
 One thing the file cannot prove is that the email address is the one the
 email login keeps, because the address is in no log. The email login says
 so the next time it is asked; until then the address is what the computer
 shows, as it was before the export.
+
+A log can have an owner wallet that is not the account's, since any computer
+in the account can bind one. An account in that state is written and read
+like any other, also when that wallet took the place of the account's own or
+the account's own was unbound. `Account::wrong_owner` names the wallet; the
+computer asks it after an import (`docs/wallet-join.md`).
+
+Which of a log's owner wallets a wallet account lives at is a second thing
+the file cannot prove. Where the log has had another
+(`Account::other_owners`), the computer shows the person the account's
+address after an import and asks whether it is theirs.
 
 Writing an export applies the same checks, so what is written is what
 reads back. An email account whose log has stopped binding its wallet is

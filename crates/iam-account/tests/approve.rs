@@ -69,7 +69,7 @@ fn genesis() -> (Arc<dyn KeyStore>, Log, StoredKey, StoredKey, StoredKey) {
 fn wallet_home() -> Home {
     let (store, mut log, device, r1, kit) = genesis();
     let r2 = key(&store, "r2");
-    let bind = vec![Op::Bind(EthKey::generate().bind(log.id()))];
+    let bind = vec![Op::Bind(EthKey::generate().bind_owner(log.id()))];
     let next = vec![dev(&r2), Commitment::recovery(&kit.public_key())];
     log.append(bind, next, 110, &r1, CHECKS).expect("bind");
     let account = Account::local(log.id().clone())
