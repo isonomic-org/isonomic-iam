@@ -41,8 +41,8 @@ run for a few seconds each in CI. No issue is open in this repository.
   managed login waits for it too.
 - **A wallet's admission.** Today a wallet signs a text (`docs/wallet-join.md`,
   a draft). The account contracts take typed data instead, one signature for
-  the log and the chain. The code is on the branches `feat/wallet-admission`
-  and `feat/sign-in-admission` (#86), and waits for the agreed fields.
+  the log and the chain. The code is on the branches `feat/admission-format`
+  and `feat/sign-in-admission` (#86), and waits for the agreed rules.
 - **The relay** the sign-in page talks to (`docs/sign-in.md`) is not built.
 - **The account crate, part 2.** The account's address on the chain, the
   operations that create it and the key-change statements need the
