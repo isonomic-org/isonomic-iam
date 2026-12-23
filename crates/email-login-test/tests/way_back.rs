@@ -189,6 +189,30 @@ fn a_wallet_that_lost_its_say_gets_no_second_account() {
 }
 
 #[test]
+fn a_wallet_that_was_replaced_gets_no_second_account() {
+    let (dir, elsewhere) = (Dir::new(), Dir::new());
+    let mut service = start(&dir.0);
+    let (wallet, other) = (EthKey::generate(), EthKey::generate());
+    let (_, _, second) = wallet_account(&mut start(&elsewhere.0), &wallet);
+
+    let (c, _, mut log) = wallet_account(&mut service, &wallet);
+    let mut next = log.state().next.clone();
+    next.retain(|n| n.role == Role::Recovery);
+    next.push(Commitment::device(&computer().rotation.public_key()));
+    let bind = vec![Op::Bind(other.bind_owner(log.id()))];
+    log.append(bind, next, now(), &c.rotation, &[&EthBinding])
+        .expect("bind");
+    service.keep_wallet_log(&log).expect("kept");
+
+    let found = service.wallet_log(&other.address());
+    assert!(matches!(found, Ok(Some(_))));
+    let found = service.wallet_log(&wallet.address());
+    assert!(matches!(found, Err(WalletLogError::NotOwnerNow)));
+    let kept = service.keep_wallet_log(&second);
+    assert_eq!(kept, Err(WalletLogError::HasAccount));
+}
+
+#[test]
 fn a_log_too_long_for_the_program_is_said_to_be() {
     let dir = Dir::new();
     let mut service = start(&dir.0);

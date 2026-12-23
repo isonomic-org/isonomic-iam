@@ -116,9 +116,9 @@ The computer is signed in once the last call has succeeded. When it answers
 `NotAContinuation`, another computer was faster: read the log again and ask
 the wallet again. If its answer is lost, send the same log again.
 
-`wallet_log` answers `NotOwnerNow` when the account was changed with a
-recovery key since: the wallet has an account and is not to get another. The
-program keeps logs of up to 64 KB, about a hundred sign-ins and sign-outs;
+`wallet_log` answers `NotOwnerNow` when the wallet has an account but no say
+in it now, after a change by a recovery key or with another wallet in its
+place: it is not to get a second account. The program keeps logs of up to 64 KB, about a hundred sign-ins and sign-outs;
 `TooLong` means the test account is to be started anew, in an empty folder.
 
 To bind the wallet on the first computer, it signs

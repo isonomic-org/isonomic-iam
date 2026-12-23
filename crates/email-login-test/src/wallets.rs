@@ -11,11 +11,11 @@
 
 use crate::folder::Saved;
 use iam_email_login::MAX_BYTES;
-use id_core::log::{Entry, Log};
+use id_core::log::{Entry, Log, Op};
 use id_core::{from_cbor, to_cbor, Error, PrincipalId, Signed, Timestamp};
-use id_eth::{bound_address, owner_address, Address, EthBinding};
+use id_eth::{owner_address, Address, EthBinding, SCHEME};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 
@@ -44,8 +44,9 @@ pub enum WalletLogError {
     OtherChain,
     /// The wallet has an account already. Read its log and join that one.
     HasAccount,
-    /// The wallet's account was changed with a recovery key since, which
-    /// ended the wallet's say in it. It is not to make another account.
+    /// The wallet has an account but no say in it now: a recovery key
+    /// changed it, or the wallet was taken out or replaced. It is not to
+    /// make another account.
     NotOwnerNow,
     /// The log is over [`iam_email_login::MAX_BYTES`], about a hundred
     /// entries. The test account can only be started anew.
@@ -118,6 +119,17 @@ fn for_tests(entries: &[Signed]) -> bool {
     })
 }
 
+/// Every wallet a verified log ever bound, taken out since or not.
+fn wallets_of(log: &Log) -> BTreeSet<Address> {
+    let entries = log.entries().iter();
+    let ops = entries.filter_map(|signed| from_cbor::<Entry>(signed.payload()).ok());
+    let bound = ops.flat_map(|entry| entry.ops).filter_map(|op| match op {
+        Op::Bind(b) if b.scheme == SCHEME => b.subject.try_into().ok(),
+        _ => None,
+    });
+    bound.collect()
+}
+
 /// The logs, and the file they are kept in.
 pub(crate) struct Wallets {
     logs: BTreeMap<PrincipalId, Log>,
@@ -152,15 +164,15 @@ impl Wallets {
         self.file.save(out)
     }
 
-    /// The log of the account `wallet` made, whether it still owns it or not.
+    /// The log of the account `wallet` is or once was bound to.
     fn of(&self, wallet: &Address) -> Option<&Log> {
-        let bound = |log: &&Log| bound_address(log.state()).is_some_and(|a| a == *wallet);
-        self.logs.values().find(bound)
+        let had = |log: &&Log| wallets_of(log).contains(wallet);
+        self.logs.values().find(had)
     }
 
     fn read(&self, wallet: &Address) -> Told {
         match self.of(wallet) {
-            Some(log) if owner_address(log.state()).is_none() => {
+            Some(log) if owner_address(log.state()) != Some(*wallet) => {
                 Told::Refused(WalletLogError::NotOwnerNow)
             }
             log => Told::Log(log.map(|log| log.entries().to_vec())),
@@ -189,9 +201,8 @@ impl Wallets {
         if log.state().at > latest {
             return Err(WalletLogError::BadLog);
         }
-        let wallet = bound_address(log.state());
-        let other = wallet.and_then(|wallet| self.of(&wallet));
-        if other.is_some_and(|other| other.id() != log.id()) {
+        let elsewhere = |w| self.of(w).is_some_and(|other| other.id() != log.id());
+        if wallets_of(log).iter().any(elsewhere) {
             return Err(WalletLogError::HasAccount);
         }
         Ok(())
