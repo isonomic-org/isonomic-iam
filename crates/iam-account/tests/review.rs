@@ -7,10 +7,12 @@
 mod common;
 
 use common::{key, Person, CHECKS};
+use iam_account::managed::commit_managed_entry;
 use iam_account::{review, Concern};
 use id_core::log::{Commitment, Op, Role};
 use id_core::{PrincipalId, PublicKey, Signer};
 use id_eth::EthKey;
+use id_keys::StoredKey;
 
 /// A person with the email login's key, so two hold a device-role key.
 fn person() -> (Person, PublicKey) {
@@ -144,4 +146,78 @@ fn the_kit_s_own_changes_are_shown_as_the_kit_s() {
     log.append(ops, next, 200, &p.kit, CHECKS).expect("kit");
     let found = review(&log, 2, Some(&own), 200);
     assert_eq!(found, vec![Concern::KitUsed { at: 2 }]);
+}
+
+/// `p`'s log with one entry more, signed by its computer's rotation key
+/// and committing `extra` besides a new one of its own. `without` is left
+/// out.
+fn signed(p: &Person, extra: &[Commitment], without: Option<Commitment>) -> Vec<Concern> {
+    let mut log = p.log.clone();
+    let mut next = log.state().next.clone();
+    let signer = p.rotation.public_key().fingerprint();
+    next.retain(|c| c.key != signer && Some(*c) != without);
+    next.push(Commitment::device(
+        &key(&p.store, &format!("fresh-{}", without.is_some())).public_key(),
+    ));
+    next.extend(extra);
+    let from = log.entries().len();
+    log.append(vec![], next, 300, &p.rotation, CHECKS)
+        .expect("log rules allow it");
+    review(&log, from, None, 300)
+}
+
+#[test]
+fn a_key_committed_again_under_another_role_is_shown() {
+    let (p, _) = person();
+    let kit = Commitment::device(&p.kit.public_key());
+    let again = vec![Concern::CommitmentsAdded { at: 2 }];
+    assert_eq!(signed(&p, &[kit], None), again);
+    // Also where one more new key would be fine.
+    let one = Person::new();
+    let its_kit = Commitment::device(&one.kit.public_key());
+    let again = vec![Concern::CommitmentsAdded { at: 1 }];
+    assert_eq!(signed(&one, &[its_kit], None), again);
+    // In place of the email login's key, both are shown.
+    let state = p.log.state();
+    let device = |c: &&Commitment| c.role == Role::Device;
+    let own = p.rotation.public_key().fingerprint();
+    let email = state.next.iter().filter(device).find(|c| c.key != own);
+    let dropped = Concern::CommitmentDropped { at: 2 };
+    let both = vec![dropped, Concern::CommitmentsAdded { at: 2 }];
+    assert_eq!(signed(&p, &[kit], email.copied()), both);
+}
+
+#[test]
+fn the_first_email_sign_in_with_several_computers_is_not_unusual() {
+    let mut p = Person::new();
+    let dev = |k: &StoredKey| Commitment::device(&k.public_key());
+    let kit = Commitment::recovery(&p.kit.public_key());
+    let mut others = Vec::new();
+    // Two more computers join, each with its own rotation key.
+    for n in ["b", "c"] {
+        others.push(dev(&key(&p.store, n)));
+        let fresh = key(&p.store, &format!("own-{n}"));
+        let next = [&others[..], &[dev(&fresh), kit]].concat();
+        let ops = vec![Op::add(
+            key(&p.store, &format!("computer-{n}")).public_key(),
+        )];
+        let at = p.log.state().at + 1;
+        p.log
+            .append(ops, next, at, &p.rotation, CHECKS)
+            .expect("join");
+        p.rotation = fresh;
+    }
+    let (email, own) = (key(&p.store, "email"), key(&p.store, "own"));
+    let next = [&others[..], &[dev(&own), dev(&email), kit]].concat();
+    let fp = email.public_key().fingerprint();
+    commit_managed_entry(&mut p.log, fp, next, 300, &p.rotation, CHECKS).expect("commit");
+    assert_eq!(review(&p.log, 1, None, 300), vec![]);
+    // Once the email login's key is in, a spare one is shown.
+    let (email2, spare) = (key(&p.store, "email2"), key(&p.store, "spare"));
+    let next = [&others[..], &[dev(&own), dev(&email2), dev(&spare), kit]].concat();
+    p.log
+        .append(vec![], next, 310, &email, CHECKS)
+        .expect("log rules allow it");
+    let found = review(&p.log, 4, None, 310);
+    assert_eq!(found, vec![Concern::CommitmentsAdded { at: 4 }]);
 }

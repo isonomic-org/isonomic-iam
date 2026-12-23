@@ -18,6 +18,7 @@
 //! log can tell, and elsewhere changes that one commitment and nothing
 //! else.
 
+use crate::review::{keys_after, Keys};
 use crate::AccountError;
 use id_core::log::{BindingCheck, Commitment, Entry, Log, Op, Role, State};
 use id_core::{from_cbor, Digest, PublicKey, Signed, Signer, Timestamp};
@@ -194,15 +195,18 @@ pub(crate) fn decoded(log: &Log) -> Vec<(Entry, &Signed)> {
 
 /// True when an entry before position `end` took `key` out of the account.
 /// The log does not say which computer signed a removal, so every removal
-/// counts: a device key taken out stays out.
+/// counts: a device key taken out stays out. A removal of a key that was not
+/// in the account took nothing out, so it does not count.
 pub(crate) fn taken_out_before(entries: &[(Entry, &Signed)], key: &PublicKey, end: u64) -> bool {
-    entries.iter().any(|(entry, _)| {
-        entry.seq < end
-            && entry
-                .ops
-                .iter()
-                .any(|op| matches!(op, Op::RemoveKey(k) if k == key))
-    })
+    let mut keys = Keys::new();
+    for (entry, _) in entries.iter().filter(|(entry, _)| entry.seq < end) {
+        let after = keys_after(&keys, entry);
+        if keys.contains_key(key) && !after.contains_key(key) {
+            return true;
+        }
+        keys = after;
+    }
+    false
 }
 
 /// The email login lets a new computer in: one entry, signed by the current
@@ -286,7 +290,9 @@ pub fn admit_computer<'a>(
 ///
 /// Every other device commitment must stay; the kit may replace its own
 /// recovery commitments in the same entry, and must leave at least one, so
-/// the kit, or the one replacing it, can still sign the entry after. If a
+/// the kit, or the one replacing it, can still sign the entry after. A
+/// recovery key that is also committed under the role `device` acts as a
+/// recovery key, so that second commitment may go or stay. If a
 /// computer's rotation fingerprint is passed by mistake, that one
 /// commitment is all that goes: the computer stays in the account and the
 /// managed key stays committed.
@@ -315,8 +321,10 @@ pub fn remove_managed_entry<'a>(
         return Err(AccountError::NotRecovery);
     }
     let mut kept = of_role(&state.next, Role::Device);
-    kept.retain(|c| c.key != key);
-    if of_role(&next, Role::Device) != kept
+    kept.retain(|c| c.key != key && role_of(state, &c.key) == Some(Role::Device));
+    let mut left = of_role(&next, Role::Device);
+    left.retain(|c| !(state.next.contains(c) && role_of(state, &c.key) == Some(Role::Recovery)));
+    if left != kept
         || next.iter().any(|c| c.key == key)
         || of_role(&next, Role::Recovery).is_empty()
     {

@@ -41,7 +41,8 @@ pub enum Concern {
     },
     /// A device-role key committed more new rotation keys than a step does:
     /// one in place of its own, and one more only with a computer it adds
-    /// or when the account's only computer signs in with email.
+    /// or when the account first signs in with email. Also a key already
+    /// committed that it committed again under another role.
     CommitmentsAdded {
         /// The entry's position.
         at: u64,
@@ -209,12 +210,12 @@ pub fn review(log: &Log, from: usize, own: Option<&PublicKey>, now: Timestamp) -
 }
 
 /// The device keys in an account, each with its encryption key.
-type Keys = BTreeMap<PublicKey, Option<Vec<u8>>>;
+pub(crate) type Keys = BTreeMap<PublicKey, Option<Vec<u8>>>;
 
 /// The device keys once `entry` is applied, as the log applies it. What an
 /// entry did to them is judged by the difference, so a key added and taken
 /// out again, or taken out while not in, counts for nothing.
-fn keys_after(before: &Keys, entry: &Entry) -> Keys {
+pub(crate) fn keys_after(before: &Keys, entry: &Entry) -> Keys {
     let mut keys = before.clone();
     for op in &entry.ops {
         match op {
@@ -232,9 +233,12 @@ fn keys_after(before: &Keys, entry: &Entry) -> Keys {
 
 /// The concerns about the rotation keys an entry by a device-role key
 /// commits. It may put a new key in place of its own. One more is for the
-/// computer it adds, or for the email login when the account's only
-/// computer signs in: that computer is then the only holder of a
-/// device-role key.
+/// computer it adds, or for the email login when the account first signs in
+/// with email: that entry does nothing else, and until then no more keys
+/// hold the device role than there are computers.
+///
+/// Commitments are compared with their role, so a key already committed that
+/// comes back under another role is a change too.
 fn commitments(
     prev: &[Commitment],
     entry: &Entry,
@@ -244,15 +248,17 @@ fn commitments(
     out: &mut Vec<Concern>,
 ) {
     let at = entry.seq;
-    let after: BTreeSet<_> = entry.next.iter().map(|c| c.key).collect();
-    let before: BTreeSet<_> = prev.iter().map(|c| c.key).collect();
-    if before.iter().any(|k| k != signer && !after.contains(k)) {
+    let after: BTreeSet<_> = entry.next.iter().collect();
+    let before: BTreeSet<_> = prev.iter().collect();
+    if before.difference(&after).any(|c| c.key != *signer) {
         out.push(Concern::CommitmentDropped { at });
     }
     let holders = prev.iter().filter(|c| c.role == Role::Device).count();
-    let one_more = added == 1 || (computers == 1 && holders == 1);
-    let most = if one_more { 2 } else { 1 };
-    if after.difference(&before).count() > most {
+    let first_email = entry.ops.is_empty() && holders <= computers;
+    let most = if added == 1 || first_email { 2 } else { 1 };
+    let new: Vec<_> = after.difference(&before).collect();
+    let known = |c: &Commitment| prev.iter().any(|p| p.key == c.key);
+    if new.len() > most || new.iter().any(|c| known(c)) {
         out.push(Concern::CommitmentsAdded { at });
     }
 }
