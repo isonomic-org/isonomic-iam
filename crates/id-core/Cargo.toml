@@ -3,7 +3,7 @@ name = "id-core"
 description = "Principals, keys, digests and signed envelopes shared by every identity crate."
 version.workspace = true
 edition.workspace = true
-license = "GPL-3.0-or-later"
+license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
@@ -15,6 +15,7 @@ serde_bytes.workspace = true
 
 [dev-dependencies]
 id-keys.workspace = true
+serde_bytes.workspace = true
 
 [lints]
 workspace = true
