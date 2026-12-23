@@ -6,6 +6,7 @@
   and opening a recovery kit, and signing in (email sign-in, a new
   computer let in with the email code, connecting a wallet, reading the
   account's computers). Baseline numbers in `docs/benchmarks.md`.
+  Run with `cargo bench -p iam-bench`.
 - `Directory::accept` verifies only the new entries of a continuation of a
   log it knows: one more entry on a 256-entry log went from 15 ms to
   0.24 ms. Its answers do not change: known bindings are checked again
@@ -88,6 +89,18 @@
 - `docs/accounts.md` explains accounts in product terms: local, email and
   wallet accounts, adding a new computer, Strict sign-in, why the recovery
   kit comes first, "Only this device", signing out and the chain line.
+
+## 14 Dec 2026, the vectors checked by a second implementation
+
+- `vectors/crosscheck.py` reads every line of `vectors/v1`, `vectors/kit`
+  and `vectors/stream` with code that shares nothing with the crates: its
+  own CBOR reader, signature checks, key-log rules, grant chain, phrase and
+  key derivation and row chain, written from `docs/spec.md` with the Python
+  standard library. A line it does not know, a missing line or a new
+  directory fails it.
+- `crates/id-check/tests/crosscheck.rs` runs it in `cargo test`, has it
+  change every line in turn to show each change is caught, and needs
+  `python3` on the path. No vector and no crate changed.
 
 ## 14 Dec 2026, the managed key's entries made exact
 
