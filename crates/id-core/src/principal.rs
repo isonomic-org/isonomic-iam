@@ -43,6 +43,21 @@ impl PrincipalId {
         PrincipalId(format!("did:iso:{}", first_entry.to_hex()))
     }
 
+    /// The digest [`PrincipalId::from_genesis`] was given, or `None` when the
+    /// text is of another form.
+    pub fn genesis(&self) -> Option<Digest> {
+        let hex = self.0.strip_prefix("did:iso:")?;
+        let mut out = [0u8; 32];
+        if hex.len() != 64 {
+            return None;
+        }
+        for (byte, pair) in out.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
+            let digits = std::str::from_utf8(pair).ok()?;
+            *byte = u8::from_str_radix(digits, 16).ok()?;
+        }
+        Some(Digest(out))
+    }
+
     /// The text form.
     pub fn as_str(&self) -> &str {
         &self.0
@@ -65,5 +80,30 @@ impl From<PrincipalId> for String {
 impl fmt::Display for PrincipalId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_real_id_gives_its_genesis_back_and_other_text_gives_none() {
+        let digest = Digest::of("log", b"first");
+        let id = PrincipalId::from_genesis(&digest);
+        assert_eq!(id.genesis(), Some(digest));
+        let hex = digest.to_hex();
+        for text in [
+            "alice".to_string(),
+            "did:iso:".to_string(),
+            hex.clone(),
+            format!("did:iso:{}", &hex[1..]),
+            format!("did:iso:{hex}0"),
+            format!("did:iso:{}g", &hex[1..]),
+            format!("did:iso:{}-1", &hex[2..]),
+        ] {
+            let id = PrincipalId::new(text.clone()).expect("an id's characters");
+            assert_eq!(id.genesis(), None, "{text}");
+        }
     }
 }

@@ -5,8 +5,8 @@
 //! account, and every way it is refused.
 
 use iam_account::{
-    Account, AccountError, AccountKind, Admission, Email, JoinWay, KeyHolder, WalletJoin,
-    WalletRefusal, WALLET_JOIN_HEADER,
+    Account, AccountError, AccountKind, Admission, AdmissionContract, Email, JoinWay, JoiningKeys,
+    KeyHolder, WalletJoin, WalletRefusal,
 };
 use id_core::log::{BindingCheck, Commitment, Kind, Log, Op};
 use id_core::{KeyAlg, PublicKey, Signer};
@@ -16,7 +16,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 const CHECKS: &[&dyn BindingCheck] = &[&EthBinding];
-const CHAIN: u64 = 8453;
+const CONTRACT: AdmissionContract = AdmissionContract {
+    chain_id: 8453,
+    address: [0xad; 20],
+};
 const NOW: u64 = 1_000;
 const DEADLINE: u64 = 1_600;
 
@@ -73,22 +76,22 @@ impl World {
     }
 
     /// What the wallet signs for `computer`, bringing rotation key `rot`.
-    fn join(&self, computer: &PublicKey, rot: &StoredKey) -> WalletJoin {
+    fn join(&self, computer: &PublicKey) -> WalletJoin {
         WalletJoin {
             account: self.wallet.address(),
             wallet: self.wallet.address(),
-            identity: self.log.id().clone(),
+            genesis: self.log.id().genesis().expect("an id"),
             device_key: computer.clone(),
-            rotation_key: rot.public_key().fingerprint(),
-            seq: self.log.state().seq + 1,
+            encryption_key: enc(7),
+            sequence: self.log.state().vouched.map_or(0, |n| n + 1),
             deadline: DEADLINE,
-            chain_id: CHAIN,
+            contract: CONTRACT,
         }
     }
 
     fn check(&self, join: &WalletJoin, sig: &[u8]) -> Result<Admission, AccountError> {
         self.account
-            .admit_by_wallet(&self.log, join, sig, CHAIN, NOW)
+            .admit_by_wallet(&self.log, join, sig, &CONTRACT, NOW)
     }
 
     /// One entry signed by the current rotation key, with a fresh one next.
@@ -107,17 +110,22 @@ fn refused(r: WalletRefusal) -> Result<Admission, AccountError> {
     Err(AccountError::WalletJoin(r))
 }
 
-/// A new computer: its device key and the rotation key it brings.
-fn computer(w: &World) -> (StoredKey, StoredKey) {
-    (key(&w.store, "new"), key(&w.store, "new-rot"))
+/// A new computer's device key.
+fn computer(w: &World) -> StoredKey {
+    key(&w.store, "new")
+}
+
+/// An encryption key of the right shape.
+fn enc(n: u8) -> Vec<u8> {
+    [&[2, 4][..], &[n; 64]].concat()
 }
 
 #[test]
 fn the_owner_wallet_alone_lets_a_new_computer_in() {
     let w = world();
-    let (d, r) = computer(&w);
-    let join = w.join(&d.public_key(), &r);
-    let sig = w.wallet.sign_message(&join.message());
+    let d = computer(&w);
+    let join = w.join(&d.public_key());
+    let sig = w.wallet.sign_join(&join);
     let want = Admission {
         signer: KeyHolder::Wallet,
         notify_computers: true,
@@ -127,7 +135,7 @@ fn the_owner_wallet_alone_lets_a_new_computer_in() {
     // Up to and including the deadline's own second.
     let at_deadline = w
         .account
-        .admit_by_wallet(&w.log, &join, &sig, CHAIN, DEADLINE);
+        .admit_by_wallet(&w.log, &join, &sig, &CONTRACT, DEADLINE);
     assert_eq!(at_deadline, Ok(want));
     // A last byte of 0 or 1 is the same signature.
     let mut low_v = sig.clone();
@@ -137,86 +145,51 @@ fn the_owner_wallet_alone_lets_a_new_computer_in() {
 }
 
 #[test]
-fn the_message_says_every_field_on_its_own_line() {
+fn every_field_changes_what_the_wallet_signs() {
     let w = world();
-    let (d, r) = computer(&w);
-    let join = w.join(&d.public_key(), &r);
-    let text = String::from_utf8(join.message()).expect("text");
-    assert!(text.starts_with(WALLET_JOIN_HEADER));
-    assert!(WALLET_JOIN_HEADER.contains("draft"), "marked as not final");
-    let address = format!("0x{}", id_core::hex(&w.wallet.address()));
-    for line in [
-        format!("Account: {address}"),
-        format!("Wallet: {address}"),
-        format!("Identity: {}", w.log.id()),
-        format!("Computer key: p256 {}", id_core::hex(&d.public_key().bytes)),
-        format!("Rotation key: {}", r.public_key().fingerprint()),
-        format!("Position: {}", w.log.state().seq + 1),
-        format!("Valid until: {DEADLINE}"),
-        format!("Chain: {CHAIN}"),
-    ] {
-        assert!(text.lines().any(|l| l == line), "{line:?} in {text:?}");
-    }
-    // Every field changes the bytes signed.
+    let join = w.join(&computer(&w).public_key());
     let other = EthKey::generate().address();
-    let variants = [
-        WalletJoin {
-            account: other,
-            ..join.clone()
-        },
-        WalletJoin {
-            wallet: other,
-            ..join.clone()
-        },
-        WalletJoin {
-            device_key: r.public_key(),
-            ..join.clone()
-        },
-        WalletJoin {
-            rotation_key: d.public_key().fingerprint(),
-            ..join.clone()
-        },
-        WalletJoin {
-            seq: join.seq + 1,
-            ..join.clone()
-        },
-        WalletJoin {
-            deadline: join.deadline + 1,
-            ..join.clone()
-        },
-        WalletJoin {
-            chain_id: join.chain_id + 1,
-            ..join.clone()
-        },
+    let changes: [&dyn Fn(&mut WalletJoin); 8] = [
+        &|j| j.account = other,
+        &|j| j.wallet = other,
+        &|j| j.device_key = computer(&w).public_key(),
+        &|j| j.encryption_key = enc(8),
+        &|j| j.sequence += 1,
+        &|j| j.deadline += 1,
+        &|j| j.contract.chain_id += 1,
+        &|j| j.contract.address = other,
     ];
-    for v in variants {
-        assert_ne!(v.message(), join.message(), "{v:?}");
+    let mut seen = std::collections::BTreeSet::from([join.digest()]);
+    for change in changes {
+        let mut changed = join.clone();
+        change(&mut changed);
+        assert!(seen.insert(changed.digest()), "{changed:?}");
     }
 }
 
 #[test]
 fn another_wallet_is_refused() {
     let w = world();
-    let (d, r) = computer(&w);
+    let d = computer(&w);
     let thief = EthKey::generate();
     // A request that names another wallet, signed by it.
-    let mut join = w.join(&d.public_key(), &r);
+    let mut join = w.join(&d.public_key());
     join.wallet = thief.address();
-    let sig = thief.sign_message(&join.message());
+    let sig = thief.sign_join(&join);
     assert_eq!(w.check(&join, &sig), refused(WalletRefusal::WrongWallet));
     // A request that names the account's wallet, signed by another.
-    let join = w.join(&d.public_key(), &r);
-    let sig = thief.sign_message(&join.message());
+    let join = w.join(&d.public_key());
+    let sig = thief.sign_join(&join);
     assert_eq!(w.check(&join, &sig), refused(WalletRefusal::NotTheWallet));
 }
 
 #[test]
 fn a_wallet_the_log_no_longer_binds_is_refused() {
     let mut w = world();
-    let (d, r) = computer(&w);
+    let d = computer(&w);
     w.append(vec![Op::Unbind(id_eth::SCHEME.to_string())]);
-    let join = w.join(&d.public_key(), &r);
-    let sig = w.wallet.sign_message(&join.message());
+    let join = w.join(&d.public_key());
+    let sig = w.wallet.sign_join(&join);
     assert_eq!(w.check(&join, &sig), refused(WalletRefusal::WrongWallet));
 }
 
@@ -224,103 +197,150 @@ fn a_wallet_the_log_no_longer_binds_is_refused() {
 fn a_signature_for_another_account_is_refused() {
     let w = world();
     let v = world();
-    let (d, r) = computer(&w);
+    let d = computer(&w);
     // Signed by this wallet, naming another account's address.
-    let mut join = w.join(&d.public_key(), &r);
+    let mut join = w.join(&d.public_key());
     join.account = v.wallet.address();
-    let sig = w.wallet.sign_message(&join.message());
-    assert_eq!(w.check(&join, &sig), refused(WalletRefusal::WrongAccount));
-    // Naming another identity.
-    let mut join = w.join(&d.public_key(), &r);
-    join.identity = v.log.id().clone();
-    let sig = w.wallet.sign_message(&join.message());
+    let sig = w.wallet.sign_join(&join);
     assert_eq!(w.check(&join, &sig), refused(WalletRefusal::WrongAccount));
     // Another account's good signature, shown to this one.
-    let join = v.join(&d.public_key(), &r);
-    let sig = v.wallet.sign_message(&join.message());
+    let join = v.join(&d.public_key());
+    let sig = v.wallet.sign_join(&join);
     assert_eq!(
         v.check(&join, &sig).map(|a| a.signer),
         Ok(KeyHolder::Wallet)
     );
     assert_eq!(w.check(&join, &sig), refused(WalletRefusal::WrongAccount));
     // And the right request against another identity's log.
-    let join = w.join(&d.public_key(), &r);
-    let sig = w.wallet.sign_message(&join.message());
-    let other_log = w.account.admit_by_wallet(&v.log, &join, &sig, CHAIN, NOW);
+    let join = w.join(&d.public_key());
+    let sig = w.wallet.sign_join(&join);
+    let other_log = w
+        .account
+        .admit_by_wallet(&v.log, &join, &sig, &CONTRACT, NOW);
     assert_eq!(other_log, Err(AccountError::OtherIdentity));
 }
 
 #[test]
-fn a_swapped_device_or_rotation_key_is_refused() {
+fn a_word_for_another_identity_of_the_same_wallet_is_refused() {
     let w = world();
-    let (d, r) = computer(&w);
-    let (thief, thief_rot) = computer(&w);
-    let join = w.join(&d.public_key(), &r);
-    let sig = w.wallet.sign_message(&join.message());
-    let mut swapped = join.clone();
-    swapped.device_key = thief.public_key();
-    assert_eq!(
-        w.check(&swapped, &sig),
-        refused(WalletRefusal::NotTheWallet)
-    );
-    let mut swapped = join;
-    swapped.rotation_key = thief_rot.public_key().fingerprint();
-    assert_eq!(
-        w.check(&swapped, &sig),
-        refused(WalletRefusal::NotTheWallet)
-    );
+    let d = computer(&w);
+    let other = world();
+    let mut join = w.join(&d.public_key());
+    join.genesis = other.log.id().genesis().expect("an id");
+    let sig = w.wallet.sign_join(&join);
+    assert_eq!(w.check(&join, &sig), refused(WalletRefusal::WrongGenesis));
+    // Naming the right one afterwards is not what the wallet signed.
+    join.genesis = w.log.id().genesis().expect("an id");
+    assert_eq!(w.check(&join, &sig), refused(WalletRefusal::NotTheWallet));
 }
 
 #[test]
-fn a_spent_or_out_of_turn_position_is_refused() {
+fn a_swapped_device_or_encryption_key_is_refused() {
+    let w = world();
+    let join = w.join(&computer(&w).public_key());
+    let sig = w.wallet.sign_join(&join);
+    let mut swapped = join.clone();
+    swapped.device_key = computer(&w).public_key();
+    let not_the_wallet = refused(WalletRefusal::NotTheWallet);
+    assert_eq!(w.check(&swapped, &sig), not_the_wallet);
+    let mut swapped = join;
+    swapped.encryption_key = enc(8);
+    assert_eq!(w.check(&swapped, &sig), not_the_wallet);
+}
+
+#[test]
+fn an_encryption_key_of_no_known_kind_is_refused() {
+    let w = world();
+    let d = computer(&w).public_key();
+    let device_key_again = [&[2][..], &d.bytes].concat();
+    let mut compressed = enc(7);
+    compressed[1] = 2;
+    for bad in [
+        vec![],
+        enc(7)[1..].to_vec(),
+        enc(7)[..65].to_vec(),
+        [enc(7), vec![7]].concat(),
+        [&[1][..], &enc(7)[1..]].concat(),
+        compressed,
+        device_key_again,
+    ] {
+        let mut join = w.join(&d);
+        join.encryption_key = bad;
+        let sig = w.wallet.sign_join(&join);
+        assert_eq!(
+            w.check(&join, &sig),
+            refused(WalletRefusal::BadEncryptionKey)
+        );
+    }
+}
+
+#[test]
+fn a_number_not_above_the_last_is_refused() {
     let mut w = world();
-    let (d, r) = computer(&w);
-    let join = w.join(&d.public_key(), &r);
-    let sig = w.wallet.sign_message(&join.message());
-    assert!(w.check(&join, &sig).is_ok());
-    // Any entry that takes the position spends the signature.
-    let (other, _) = computer(&w);
-    w.append(vec![Op::add(other.public_key())]);
-    assert_eq!(w.check(&join, &sig), refused(WalletRefusal::WrongSequence));
-    // A position further on is out of turn.
-    let mut ahead = w.join(&d.public_key(), &r);
-    ahead.seq += 1;
-    let sig = w.wallet.sign_message(&ahead.message());
-    assert_eq!(w.check(&ahead, &sig), refused(WalletRefusal::WrongSequence));
-    let mut behind = w.join(&d.public_key(), &r);
-    behind.seq = 0;
-    let sig = w.wallet.sign_message(&behind.message());
-    assert_eq!(
-        w.check(&behind, &sig),
-        refused(WalletRefusal::WrongSequence)
-    );
+    let first = computer(&w);
+    let mut join = w.join(&first.public_key());
+    join.sequence = 4;
+    let sig = w.wallet.sign_join(&join);
+    // Another entry does not spend it, and numbers may be skipped.
+    w.append(vec![]);
+    let rot = key(&w.store, "new-rot");
+    let keys = JoiningKeys {
+        device: &first,
+        rotation: rot.public_key().fingerprint(),
+    };
+    let account = w.account.clone();
+    account
+        .join_by_wallet(&mut w.log, &join, &sig, &CONTRACT, NOW, &keys)
+        .expect("joined");
+    // Its own signature again, an older one never used, and the next.
+    let spent = refused(WalletRefusal::WrongSequence);
+    assert_eq!(w.check(&join, &sig), spent);
+    let mut next = w.join(&computer(&w).public_key());
+    for (sequence, fits) in [(0, false), (4, false), (5, true), (9, true)] {
+        next.sequence = sequence;
+        let got = w.check(&next, &w.wallet.sign_join(&next));
+        assert_eq!(got.is_ok(), fits, "{sequence}");
+        assert!(fits || got == spent, "{sequence}");
+    }
 }
 
 #[test]
 fn a_passed_deadline_is_refused() {
     let w = world();
-    let (d, r) = computer(&w);
-    let join = w.join(&d.public_key(), &r);
-    let sig = w.wallet.sign_message(&join.message());
+    let d = computer(&w);
+    let join = w.join(&d.public_key());
+    let sig = w.wallet.sign_join(&join);
     let late = w
         .account
-        .admit_by_wallet(&w.log, &join, &sig, CHAIN, DEADLINE + 1);
+        .admit_by_wallet(&w.log, &join, &sig, &CONTRACT, DEADLINE + 1);
     assert_eq!(late, refused(WalletRefusal::Expired));
 }
 
 #[test]
-fn a_signature_for_another_chain_is_refused() {
+fn a_signature_for_another_chain_or_contract_is_refused() {
     let w = world();
-    let (d, r) = computer(&w);
-    let join = w.join(&d.public_key(), &r);
-    let sig = w.wallet.sign_message(&join.message());
-    let elsewhere = w.account.admit_by_wallet(&w.log, &join, &sig, 1, NOW);
-    assert_eq!(elsewhere, refused(WalletRefusal::WrongChain));
-    // Naming the other chain does not help: the wallet signed this one.
-    let mut renamed = join;
-    renamed.chain_id = 1;
-    let moved = w.account.admit_by_wallet(&w.log, &renamed, &sig, 1, NOW);
-    assert_eq!(moved, refused(WalletRefusal::NotTheWallet));
+    let d = computer(&w);
+    let join = w.join(&d.public_key());
+    let sig = w.wallet.sign_join(&join);
+    let at =
+        |join: &WalletJoin, contract| w.account.admit_by_wallet(&w.log, join, &sig, contract, NOW);
+    let chain = AdmissionContract {
+        chain_id: 1,
+        ..CONTRACT
+    };
+    let address = AdmissionContract {
+        address: [1; 20],
+        ..CONTRACT
+    };
+    assert_eq!(at(&join, &chain), refused(WalletRefusal::WrongChain));
+    assert_eq!(at(&join, &address), refused(WalletRefusal::WrongContract));
+    // Naming the other one does not help: the wallet signed for this one.
+    for contract in [&chain, &address] {
+        let mut renamed = join.clone();
+        renamed.contract = *contract;
+        let moved = at(&renamed, contract);
+        assert_eq!(moved, refused(WalletRefusal::NotTheWallet));
+    }
 }
 
 /// The order of the secp256k1 group, big-endian.
@@ -346,9 +366,9 @@ fn flip_s(sig: &[u8]) -> Vec<u8> {
 #[test]
 fn a_malleable_or_malformed_signature_is_refused() {
     let w = world();
-    let (d, r) = computer(&w);
-    let join = w.join(&d.public_key(), &r);
-    let sig = w.wallet.sign_message(&join.message());
+    let d = computer(&w);
+    let join = w.join(&d.public_key());
+    let sig = w.wallet.sign_join(&join);
     assert_eq!(
         w.check(&join, &flip_s(&sig)),
         refused(WalletRefusal::MalleableSignature)
@@ -371,12 +391,12 @@ fn a_malleable_or_malformed_signature_is_refused() {
 #[test]
 fn a_contract_wallet_signature_is_refused_by_name() {
     let w = world();
-    let (d, r) = computer(&w);
-    let join = w.join(&d.public_key(), &r);
+    let d = computer(&w);
+    let join = w.join(&d.public_key());
     let contract = refused(WalletRefusal::ContractWallet);
     // A contract wallet's own format, longer than a key's signature.
     assert_eq!(w.check(&join, &[7u8; 200]), contract);
-    let mut longer = w.wallet.sign_message(&join.message());
+    let mut longer = w.wallet.sign_join(&join);
     longer.push(0);
     assert_eq!(w.check(&join, &longer), contract);
     // A signature wrapped for a contract wallet not deployed yet.
@@ -394,9 +414,9 @@ fn a_contract_wallet_signature_is_refused_by_name() {
 #[test]
 fn an_email_account_never_takes_a_wallet_signature() {
     let mut w = world();
-    let (d, r) = computer(&w);
-    let join = w.join(&d.public_key(), &r);
-    let sig = w.wallet.sign_message(&join.message());
+    let d = computer(&w);
+    let join = w.join(&d.public_key());
+    let sig = w.wallet.sign_join(&join);
     let by_email = Account::local(w.log.id().clone())
         .sign_in_with_email(Email::parse("ana@example.com").expect("email"))
         .expect("email");
@@ -411,49 +431,49 @@ fn an_email_account_never_takes_a_wallet_signature() {
             let account = account.with_strict_sign_in(strict).expect("strict");
             let wrong = Err(AccountError::WrongKind(AccountKind::Email));
             assert_eq!(account.admit(JoinWay::Wallet), wrong);
-            let got = account.admit_by_wallet(&w.log, &join, &sig, CHAIN, NOW);
+            let got = account.admit_by_wallet(&w.log, &join, &sig, &CONTRACT, NOW);
             assert_eq!(got, wrong);
         }
     }
     let local = Account::local(w.log.id().clone());
-    let got = local.admit_by_wallet(&w.log, &join, &sig, CHAIN, NOW);
+    let got = local.admit_by_wallet(&w.log, &join, &sig, &CONTRACT, NOW);
     assert_eq!(got, Err(AccountError::NotSignedIn));
 }
 
 #[test]
 fn a_removed_computer_does_not_come_back_on_the_wallet_alone() {
     let mut w = world();
-    let (d, r) = computer(&w);
+    let d = computer(&w);
     w.append(vec![Op::add(d.public_key())]);
     // While it is in, it needs no letting in.
-    let join = w.join(&d.public_key(), &r);
-    let sig = w.wallet.sign_message(&join.message());
+    let join = w.join(&d.public_key());
+    let sig = w.wallet.sign_join(&join);
     assert_eq!(w.check(&join, &sig), refused(WalletRefusal::AlreadyIn));
     // Once removed, the wallet cannot bring the same key back.
     w.append(vec![Op::RemoveKey(d.public_key())]);
-    let join = w.join(&d.public_key(), &r);
-    let sig = w.wallet.sign_message(&join.message());
+    let join = w.join(&d.public_key());
+    let sig = w.wallet.sign_join(&join);
     assert_eq!(
         w.check(&join, &sig),
         refused(WalletRefusal::RemovedComputer)
     );
     // A fresh key for the same computer comes in.
-    let (fresh, fresh_rot) = computer(&w);
-    let join = w.join(&fresh.public_key(), &fresh_rot);
-    let sig = w.wallet.sign_message(&join.message());
+    let fresh = computer(&w);
+    let join = w.join(&fresh.public_key());
+    let sig = w.wallet.sign_join(&join);
     assert!(w.check(&join, &sig).is_ok());
 }
 
 #[test]
 fn a_device_key_of_the_wrong_length_is_refused() {
     let w = world();
-    let (d, r) = computer(&w);
-    let mut join = w.join(&d.public_key(), &r);
+    let d = computer(&w);
+    let mut join = w.join(&d.public_key());
     join.device_key = PublicKey {
         alg: KeyAlg::Ed25519,
         bytes: d.public_key().bytes,
     };
-    let sig = w.wallet.sign_message(&join.message());
+    let sig = w.wallet.sign_join(&join);
     assert_eq!(w.check(&join, &sig), refused(WalletRefusal::BadDeviceKey));
 }
 
@@ -477,11 +497,16 @@ fn the_recovery_kit_still_outranks_the_wallet() {
 }
 
 /// Every reason, with its words and its code.
-const REFUSALS: [(WalletRefusal, &str, &str); 13] = [
+const REFUSALS: [(WalletRefusal, &str, &str); 16] = [
     (
         WalletRefusal::WrongAccount,
         "the wallet signed for another account",
         "wallet_join_wrong_account",
+    ),
+    (
+        WalletRefusal::WrongGenesis,
+        "the wallet signed for another identity",
+        "wallet_join_wrong_genesis",
     ),
     (
         WalletRefusal::WrongWallet,
@@ -494,13 +519,18 @@ const REFUSALS: [(WalletRefusal, &str, &str); 13] = [
         "wallet_join_wrong_chain",
     ),
     (
+        WalletRefusal::WrongContract,
+        "the wallet signed for another contract",
+        "wallet_join_wrong_contract",
+    ),
+    (
         WalletRefusal::Expired,
         "the wallet's signature has expired",
         "wallet_join_expired",
     ),
     (
         WalletRefusal::WrongSequence,
-        "the wallet's signature is spent or out of turn",
+        "the wallet's signature is spent",
         "wallet_join_wrong_sequence",
     ),
     (
@@ -517,6 +547,11 @@ const REFUSALS: [(WalletRefusal, &str, &str); 13] = [
         WalletRefusal::BadDeviceKey,
         "the computer's key is malformed",
         "wallet_join_bad_device_key",
+    ),
+    (
+        WalletRefusal::BadEncryptionKey,
+        "the computer's encryption key is malformed",
+        "wallet_join_bad_encryption_key",
     ),
     (
         WalletRefusal::OtherComputer,

@@ -9,15 +9,18 @@ mod common;
 use common::{key, wallet_state, Person, CHECKS};
 use iam_account::notice::{joins, verify_notice, Notice, NoticeError};
 use iam_account::{
-    devices, sign_out_entry, sign_out_next, Account, AccountError, AccountState, JoinWay,
-    KeyHolder, SignOutGuard, WalletJoin, WalletRefusal,
+    devices, sign_out_entry, sign_out_next, Account, AccountError, AccountState, AdmissionContract,
+    JoinWay, JoiningKeys, KeyHolder, SignOutGuard, WalletJoin, WalletRefusal,
 };
 use id_core::log::{Log, LogError, Op, Role, MAX_ENTRIES, RECOVERY_ENTRIES};
 use id_core::Signer;
 use id_eth::EthKey;
 use id_keys::StoredKey;
 
-const CHAIN: u64 = 8453;
+const CONTRACT: AdmissionContract = AdmissionContract {
+    chain_id: 8453,
+    address: [0xad; 20],
+};
 const NOW: u64 = 1_000_000;
 
 struct Newcomer {
@@ -27,6 +30,20 @@ struct Newcomer {
 
 fn newcomer(p: &Person) -> Newcomer {
     newcomer_named(p, "new")
+}
+
+impl Newcomer {
+    fn keys(&self) -> JoiningKeys<'_> {
+        JoiningKeys {
+            device: &self.device,
+            rotation: self.rotation.public_key().fingerprint(),
+        }
+    }
+}
+
+/// An encryption key of the right shape.
+fn enc() -> Vec<u8> {
+    [&[2, 4][..], &[7; 64]].concat()
 }
 
 /// A store takes each label once.
@@ -49,12 +66,12 @@ fn request(log: &Log, wallet: &EthKey, n: &Newcomer) -> WalletJoin {
     WalletJoin {
         account: wallet.address(),
         wallet: wallet.address(),
-        identity: log.id().clone(),
+        genesis: log.id().genesis().expect("an id"),
         device_key: n.device.public_key(),
-        rotation_key: n.rotation.public_key().fingerprint(),
-        seq: log.state().seq + 1,
+        encryption_key: enc(),
+        sequence: log.state().vouched.map_or(0, |n| n + 1),
         deadline: NOW + 600,
-        chain_id: CHAIN,
+        contract: CONTRACT,
     }
 }
 
@@ -63,11 +80,13 @@ fn one_wallet_signature_adds_the_computer_and_the_others_are_told() {
     let (mut p, wallet, account) = wallet_account();
     let n = newcomer(&p);
     let join = request(&p.log, &wallet, &n);
-    let sig = wallet.sign_message(&join.message());
+    let sig = wallet.sign_join(&join);
     let before = p.log.state().clone();
     let admission = account
-        .join_by_wallet(&mut p.log, &join, &sig, CHAIN, NOW, &n.device)
+        .join_by_wallet(&mut p.log, &join, &sig, &CONTRACT, NOW, &n.keys())
         .expect("joined");
+    let held = &p.log.state().keys[&n.device.public_key()];
+    assert_eq!(held.as_deref(), Some(&enc()[..]));
     assert_eq!(admission.signer, KeyHolder::Wallet);
     assert!(admission.notify_computers);
 
@@ -109,7 +128,7 @@ fn one_wallet_signature_adds_the_computer_and_the_others_are_told() {
     // The signature is spent.
     let again = back
         .account
-        .join_by_wallet(&mut p.log, &join, &sig, CHAIN, NOW, &n.device);
+        .join_by_wallet(&mut p.log, &join, &sig, &CONTRACT, NOW, &n.keys());
     let spent = AccountError::WalletJoin(WalletRefusal::WrongSequence);
     assert_eq!(again, Err(spent));
 }
@@ -128,18 +147,18 @@ fn a_refused_join_changes_nothing() {
     let (mut p, wallet, account) = wallet_account();
     let (n, other) = (newcomer(&p), newcomer_named(&p, "other"));
     let join = request(&p.log, &wallet, &n);
-    let sig = wallet.sign_message(&join.message());
+    let sig = wallet.sign_join(&join);
     let before = p.log.clone();
-    let refused = |log: &mut Log, sig: &[u8], now, k: &StoredKey, want| {
-        let got = account.join_by_wallet(log, &join, sig, CHAIN, now, k);
+    let refused = |log: &mut Log, sig: &[u8], now, k: &Newcomer, want| {
+        let got = account.join_by_wallet(log, &join, sig, &CONTRACT, now, &k.keys());
         assert_eq!(got, Err(AccountError::WalletJoin(want)));
         assert_eq!(log.entries(), before.entries());
     };
     let log = &mut p.log;
-    refused(log, &sig, NOW, &other.device, WalletRefusal::OtherComputer);
-    refused(log, &sig, NOW + 601, &n.device, WalletRefusal::Expired);
-    let forged = EthKey::generate().sign_message(&join.message());
-    refused(log, &forged, NOW, &n.device, WalletRefusal::NotTheWallet);
+    refused(log, &sig, NOW, &other, WalletRefusal::OtherComputer);
+    refused(log, &sig, NOW + 601, &n, WalletRefusal::Expired);
+    let forged = EthKey::generate().sign_join(&join);
+    refused(log, &forged, NOW, &n, WalletRefusal::NotTheWallet);
 }
 
 #[test]
@@ -147,10 +166,10 @@ fn a_clock_behind_the_log_still_writes_the_entry() {
     let (mut p, wallet, account) = wallet_account();
     let n = newcomer(&p);
     let join = request(&p.log, &wallet, &n);
-    let sig = wallet.sign_message(&join.message());
+    let sig = wallet.sign_join(&join);
     let at = p.log.state().at;
     account
-        .join_by_wallet(&mut p.log, &join, &sig, CHAIN, at - 1, &n.device)
+        .join_by_wallet(&mut p.log, &join, &sig, &CONTRACT, at - 1, &n.keys())
         .expect("joined");
     assert_eq!(p.log.state().at, at);
 }
@@ -161,9 +180,9 @@ fn a_deadline_before_the_logs_last_entry_has_passed() {
     let n = newcomer(&p);
     let mut join = request(&p.log, &wallet, &n);
     join.deadline = p.log.state().at - 1;
-    let sig = wallet.sign_message(&join.message());
+    let sig = wallet.sign_join(&join);
     let expired = AccountError::WalletJoin(WalletRefusal::Expired);
-    let got = account.join_by_wallet(&mut p.log, &join, &sig, CHAIN, 1, &n.device);
+    let got = account.join_by_wallet(&mut p.log, &join, &sig, &CONTRACT, 1, &n.keys());
     assert_eq!(got, Err(expired));
 }
 
@@ -175,8 +194,8 @@ fn the_kit_ends_the_wallets_way_in_and_the_account_stays() {
     p.by_kit(vec![]);
     let n = newcomer(&p);
     let join = request(&p.log, &wallet, &n);
-    let sig = wallet.sign_message(&join.message());
-    let got = account.join_by_wallet(&mut p.log, &join, &sig, CHAIN, NOW, &n.device);
+    let sig = wallet.sign_join(&join);
+    let got = account.join_by_wallet(&mut p.log, &join, &sig, &CONTRACT, NOW, &n.keys());
     let wrong = AccountError::WalletJoin(WalletRefusal::WrongWallet);
     assert_eq!(got, Err(wrong));
     // The last computer is not told that the wallet brings it back.
@@ -190,9 +209,9 @@ fn the_kit_ends_the_wallets_way_in_and_the_account_stays() {
     // Bound again, the wallet lets the computer in.
     p.bind_owner(&wallet);
     let join = request(&p.log, &wallet, &n);
-    let sig = wallet.sign_message(&join.message());
+    let sig = wallet.sign_join(&join);
     account
-        .join_by_wallet(&mut p.log, &join, &sig, CHAIN, NOW, &n.device)
+        .join_by_wallet(&mut p.log, &join, &sig, &CONTRACT, NOW, &n.keys())
         .expect("joined");
     let two = account.sign_out_guard_checked(&p.log, false);
     assert_eq!(two, Ok(SignOutGuard::Proceed));
@@ -221,8 +240,8 @@ fn a_wallet_bound_again_without_agreeing_is_refused() {
     p.bind(&wallet);
     let n = newcomer(&p);
     let join = request(&p.log, &wallet, &n);
-    let sig = wallet.sign_message(&join.message());
-    let got = account.join_by_wallet(&mut p.log, &join, &sig, CHAIN, NOW, &n.device);
+    let sig = wallet.sign_join(&join);
+    let got = account.join_by_wallet(&mut p.log, &join, &sig, &CONTRACT, NOW, &n.keys());
     let wrong = AccountError::WalletJoin(WalletRefusal::WrongWallet);
     assert_eq!(got, Err(wrong));
 }
@@ -235,8 +254,8 @@ fn the_last_entries_stay_the_recovery_kits() {
     }
     let n = newcomer(&p);
     let join = request(&p.log, &wallet, &n);
-    let sig = wallet.sign_message(&join.message());
-    let got = account.join_by_wallet(&mut p.log, &join, &sig, CHAIN, NOW, &n.device);
+    let sig = wallet.sign_join(&join);
+    let got = account.join_by_wallet(&mut p.log, &join, &sig, &CONTRACT, NOW, &n.keys());
     let kept = LogError::KeptForRecovery((MAX_ENTRIES - RECOVERY_ENTRIES) as u64);
     assert_eq!(got, Err(AccountError::Log(kept)));
 }
@@ -256,9 +275,9 @@ fn the_last_computer_that_signed_out_comes_back_on_the_wallet_with_new_keys() {
     // This test holds only a computer's keys it made, so the one the
     // account began with leaves and `first` is the last.
     let join = request(&p.log, &wallet, &first);
-    let sig = wallet.sign_message(&join.message());
+    let sig = wallet.sign_join(&join);
     account
-        .join_by_wallet(&mut p.log, &join, &sig, CHAIN, NOW, &first.device)
+        .join_by_wallet(&mut p.log, &join, &sig, &CONTRACT, NOW, &first.keys())
         .expect("joined");
     let began = devices(&p.log)[0].key.clone();
     let next = sign_out_next(p.log.state(), &p.rotation.public_key().fingerprint());
@@ -279,8 +298,8 @@ fn the_last_computer_that_signed_out_comes_back_on_the_wallet_with_new_keys() {
     };
     for (n, comes_in) in [(again, false), (newcomer_named(&p, "second"), true)] {
         let join = request(&p.log, &wallet, &n);
-        let sig = wallet.sign_message(&join.message());
-        let got = account.join_by_wallet(&mut p.log, &join, &sig, CHAIN, NOW, &n.device);
+        let sig = wallet.sign_join(&join);
+        let got = account.join_by_wallet(&mut p.log, &join, &sig, &CONTRACT, NOW, &n.keys());
         let removed = AccountError::WalletJoin(WalletRefusal::RemovedComputer);
         assert_eq!(got.err(), (!comes_in).then_some(removed));
     }
