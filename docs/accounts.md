@@ -142,7 +142,11 @@ email login and the account's other computers.
 ## Signing out
 
 Signing out removes this computer from the account, and the computer goes
-back to a local identity of its own (`sign_out_entry`). Before the button
+back to a local identity of its own (`sign_out_entry`). The entry is signed
+with the computer's own rotation key, and the computer also shows that it
+holds the device key being removed, so it can remove only itself. It leaves
+every other commitment as it was, the email login's key included, and the
+email login's key cannot sign it. Before the button
 is shown, the account works out whether the person could get back in
 (`Account::sign_out_guard`):
 

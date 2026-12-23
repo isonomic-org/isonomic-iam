@@ -4,7 +4,7 @@
 //! What an account is and how it is signed in to.
 
 use crate::{AccountError, AnchorStatus, ChainStatus, Network, Reach};
-use id_core::log::State;
+use id_core::log::{Log, State};
 use id_core::{Digest, PrincipalId};
 use id_eth::Address;
 use std::fmt;
@@ -389,21 +389,37 @@ impl Account {
     }
 
     /// "Manage it myself": an email account takes the email login out of
-    /// the account. `log` is the account's verified key log after the
-    /// recovery kit's entry that removed the managed key `key`
-    /// ([`crate::managed::remove_managed_entry`]); the change is refused
-    /// while the log still commits it. The email login then deletes its key
-    /// and the email address, so the account keeps its address, its
-    /// computers and the kit, and has no email, no managed key and no
-    /// strict sign-in. The email code no longer lets a computer in.
-    pub fn leave_managed(&self, log: &State, key: &Digest) -> Result<Self, AccountError> {
+    /// the account. `log` is the account's verified key log, and `key` the
+    /// fingerprint of the managed key that the recovery kit's entry
+    /// ([`crate::managed::remove_managed_entry`]) took out of it. The change
+    /// is refused unless `log` shows that removal
+    /// ([`crate::managed::removed_by_kit`]), so a digest the log never
+    /// committed, or a managed key handed over to a newer one, leaves the
+    /// account as it was. The email login then deletes its key and the
+    /// email address, so the account keeps its address, its computers and
+    /// the kit, and has no email, no managed key and no strict sign-in. The
+    /// email code no longer lets a computer in.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::NotSignedIn`] for a local identity,
+    /// [`AccountError::WrongKind`] for a wallet account,
+    /// [`AccountError::NotManaged`] when the account has no managed key,
+    /// [`AccountError::OtherIdentity`] when `log` is another identity's,
+    /// [`AccountError::StillManaged`] while `log` still commits `key`, and
+    /// [`AccountError::NotRemoved`] when `log` shows no entry of the
+    /// recovery kit that removed `key`.
+    pub fn leave_managed(&self, log: &Log, key: &Digest) -> Result<Self, AccountError> {
         self.need(AccountKind::Email)?;
         if !self.methods.managed_key {
             return Err(AccountError::NotManaged);
         }
-        self.same_identity(log)?;
-        if log.next.iter().any(|c| c.key == *key) {
+        self.same_identity(log.state())?;
+        if log.state().next.iter().any(|c| c.key == *key) {
             return Err(AccountError::StillManaged);
+        }
+        if !crate::managed::removed_by_kit(log, key) {
+            return Err(AccountError::NotRemoved);
         }
         let mut next = self.clone();
         next.methods.managed_key = false;

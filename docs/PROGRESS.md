@@ -6,13 +6,21 @@
   without the signing rotation key's. Signing out can no longer drop the
   email login's key or another computer's rotation key, and a recovery key
   is refused as the signer.
+- `sign_out_entry` takes the computer's device key as a signer and checks
+  that it can sign, so one computer cannot remove another's device key. It
+  also takes the managed key's fingerprint and refuses the managed key as
+  the signer. A rotation key the log does not commit is refused and
+  nothing changes.
 - With "Only this device" on, a fork already found still reads "Fork
   found" instead of "Checking paused".
 - `Account::leave_managed` ("Manage it myself"): once the recovery kit's
   entry has taken the managed key out of the log, the account has no email,
   no managed key and no strict sign-in. The email code then lets no
   computer in, and the sign-out guard asks for the kit first on the last
-  computer. Strict sign-in needs a managed key.
+  computer. Strict sign-in needs a managed key. It reads the key log and
+  needs the kit's entry that removed that very key
+  (`managed::removed_by_kit`), so a wrong fingerprint is refused
+  (`AccountError::NotRemoved`).
 - The test that keeps the earlier product name to frozen values matches it
   only as a whole name, so words such as "identity" after it are prose.
 

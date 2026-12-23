@@ -19,8 +19,8 @@
 //! else.
 
 use crate::AccountError;
-use id_core::log::{BindingCheck, Commitment, Log, Op, Role, State};
-use id_core::{Digest, PublicKey, Signer, Timestamp};
+use id_core::log::{BindingCheck, Commitment, Entry, Log, Op, Role, State};
+use id_core::{from_cbor, Digest, PublicKey, Signer, Timestamp};
 
 /// The managed key's commitment, by the fingerprint of its rotation key:
 /// a commitment under the role `device`, like a computer's.
@@ -256,4 +256,33 @@ pub fn remove_managed_entry<'a>(
     }
     log.append(Vec::new(), next, at, recovery_key, checks)
         .map_err(AccountError::Log)
+}
+
+/// True when the recovery kit took the managed key `key` out of the log
+/// and nothing has committed it again: the last entry that dropped `key`
+/// from the commitments was signed by a committed recovery key, `key` was
+/// committed under the role `device` before it, and the log commits it no
+/// more. A digest the log never committed, or one that a computer's own
+/// entry or a managed handover moved on from, gives false.
+pub fn removed_by_kit(log: &Log, key: &Digest) -> bool {
+    if committed(log.state(), key) {
+        return false;
+    }
+    let mut before: Vec<Commitment> = Vec::new();
+    let mut removed = false;
+    for signed in log.entries() {
+        // The log was verified when it was opened, so every entry decodes.
+        let Ok(entry) = from_cbor::<Entry>(signed.payload()) else {
+            return false;
+        };
+        let had = before.iter().any(|c| *c == managed(*key));
+        if had && !entry.next.iter().any(|c| c.key == *key) {
+            let signer = signed.signer().fingerprint();
+            removed = before
+                .iter()
+                .any(|c| c.key == signer && c.role == Role::Recovery);
+        }
+        before = entry.next;
+    }
+    removed
 }

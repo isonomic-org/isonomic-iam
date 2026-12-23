@@ -128,6 +128,9 @@ pub enum AccountError {
     NotManaged,
     /// The key log still commits the email login's managed key.
     StillManaged,
+    /// The key log shows no entry of the recovery kit that removed the
+    /// managed key.
+    NotRemoved,
     /// The change needs a recovery key.
     NotRecovery,
     /// The entry does not do what the step says, and only that.
@@ -162,6 +165,9 @@ impl fmt::Display for AccountError {
             AccountError::NotManaged => write!(f, "not the email login's key"),
             AccountError::StillManaged => {
                 write!(f, "the key log still commits the email login's key")
+            }
+            AccountError::NotRemoved => {
+                write!(f, "the recovery kit has not removed the email login's key")
             }
             AccountError::NotRecovery => write!(f, "needs a recovery key"),
             AccountError::BadEntry => write!(f, "the entry does more or less than the step"),

@@ -42,6 +42,7 @@ fn fp(k: &StoredKey) -> id_core::Digest {
 struct Email1 {
     store: Arc<dyn KeyStore>,
     log: Log,
+    dev1: StoredKey,
     rot: StoredKey,
     kit: StoredKey,
     m1: StoredKey,
@@ -62,6 +63,7 @@ fn email_account() -> Email1 {
     Email1 {
         store,
         log,
+        dev1: d1,
         rot: r2,
         kit,
         m1,
@@ -219,7 +221,7 @@ fn the_managed_key_adds_a_computer_once_and_commits_the_next() {
     // itself out later, leaving everyone else's commitments as they were.
     let mut after = a.log.state().next.clone();
     after.retain(|c| *c != dev(&r2));
-    let state = sign_out_entry(&mut a.log, &d2_key, after, 140, &r2, &[]).expect("out");
+    let state = sign_out_entry(&mut a.log, &d2, Some(fp(&m2)), after, 140, &r2, &[]).expect("out");
     assert!(!state.keys.contains_key(&d2_key));
     assert!(has_managed(state, &fp(&m2)));
 }
@@ -481,10 +483,10 @@ fn signing_out_waits_for_the_switch_though_the_entry_needs_no_network() {
     let off = Reach::default();
     assert_eq!(off.allow(Step::SignOut), Ok(()));
     let mut a = email_account();
-    let own = a.log.state().keys.keys().next().cloned().expect("key");
     let rec = Commitment::recovery(&a.kit.public_key());
     let next = vec![managed(fp(&a.m1)), rec];
-    let state = sign_out_entry(&mut a.log, &own, next, 120, &a.rot, &[]).expect("out");
+    let m1 = Some(fp(&a.m1));
+    let state = sign_out_entry(&mut a.log, &a.dev1, m1, next, 120, &a.rot, &[]).expect("out");
     assert!(state.keys.is_empty());
 }
 
@@ -514,14 +516,14 @@ fn the_chain_line_reads_checking_paused_once_the_network_is_live() {
 #[test]
 fn signing_out_leaves_every_other_commitment_as_it_was() {
     let mut a = email_account();
-    let own = a.log.state().keys.keys().next().cloned().expect("key");
+    let m1 = Some(fp(&a.m1));
     let rec = Commitment::recovery(&a.kit.public_key());
     let before = a.log.state().clone();
     // Dropping the email login's key, or the recovery kit's, is more than
     // signing out.
     for next in [vec![rec], vec![managed(fp(&a.m1))], Vec::new()] {
         assert_eq!(
-            sign_out_entry(&mut a.log, &own, next, 120, &a.rot, &[]),
+            sign_out_entry(&mut a.log, &a.dev1, m1, next, 120, &a.rot, &[]),
             Err(AccountError::BadEntry)
         );
     }
@@ -529,13 +531,13 @@ fn signing_out_leaves_every_other_commitment_as_it_was() {
     let extra = key(&a.store, "extra");
     let next = vec![managed(fp(&a.m1)), rec, dev(&extra)];
     assert_eq!(
-        sign_out_entry(&mut a.log, &own, next, 120, &a.rot, &[]),
+        sign_out_entry(&mut a.log, &a.dev1, m1, next, 120, &a.rot, &[]),
         Err(AccountError::BadEntry)
     );
     // The recovery kit is not this computer's rotation key.
     let next = vec![managed(fp(&a.m1)), dev(&a.rot)];
     assert_eq!(
-        sign_out_entry(&mut a.log, &own, next, 120, &a.kit, &[]),
+        sign_out_entry(&mut a.log, &a.dev1, m1, next, 120, &a.kit, &[]),
         Err(AccountError::BadEntry)
     );
     assert_eq!(a.log.state(), &before);
@@ -548,18 +550,19 @@ fn signing_out_keeps_the_other_computers_commitments() {
     let m2 = key(&a.store, "m2");
     let next = admission_next(a.log.state(), keys(&a.m1, &m2), fp(&r2));
     admit_entry(&mut a.log, j2, keys(&a.m1, &m2), next, 120, &a.m1, &[]).expect("in");
-    let first = devices(&a.log)[0].key.clone();
+    assert_eq!(devices(&a.log)[0].key, a.dev1.public_key());
+    let m2_fp = Some(fp(&m2));
     // The first computer signs out and tries to take the second one's
     // rotation key with it: refused.
     let rec = Commitment::recovery(&a.kit.public_key());
     let drops = vec![managed(fp(&m2)), rec];
     assert_eq!(
-        sign_out_entry(&mut a.log, &first, drops, 130, &a.rot, &[]),
+        sign_out_entry(&mut a.log, &a.dev1, m2_fp, drops, 130, &a.rot, &[]),
         Err(AccountError::BadEntry)
     );
     let mut next = a.log.state().next.clone();
     next.retain(|c| *c != dev(&a.rot));
-    let state = sign_out_entry(&mut a.log, &first, next, 130, &a.rot, &[]).expect("out");
+    let state = sign_out_entry(&mut a.log, &a.dev1, m2_fp, next, 130, &a.rot, &[]).expect("out");
     assert!(state.next.contains(&dev(&r2)));
     assert!(has_managed(state, &fp(&m2)));
 }
@@ -591,7 +594,7 @@ fn managing_the_account_oneself_ends_the_email_way_in() {
 
     // Refused while the log still commits the managed key.
     assert_eq!(
-        account.leave_managed(a.log.state(), &fp(&a.m1)),
+        account.leave_managed(&a.log, &fp(&a.m1)),
         Err(AccountError::StillManaged)
     );
     let kit2 = key(&a.store, "kit2");
@@ -600,12 +603,10 @@ fn managing_the_account_oneself_ends_the_email_way_in() {
 
     let other = signed_in(false);
     assert_eq!(
-        other.leave_managed(a.log.state(), &fp(&a.m1)),
+        other.leave_managed(&a.log, &fp(&a.m1)),
         Err(AccountError::OtherIdentity)
     );
-    let mine = account
-        .leave_managed(a.log.state(), &fp(&a.m1))
-        .expect("leave");
+    let mine = account.leave_managed(&a.log, &fp(&a.m1)).expect("leave");
     assert_eq!(mine.kind(), AccountKind::Email);
     assert_eq!(mine.id(), account.id());
     assert!(!mine.methods().managed_key);
@@ -632,12 +633,161 @@ fn managing_the_account_oneself_ends_the_email_way_in() {
     );
     // Nothing is left to leave, and no strict sign-in to set.
     assert_eq!(
-        mine.leave_managed(a.log.state(), &fp(&a.m1)),
+        mine.leave_managed(&a.log, &fp(&a.m1)),
         Err(AccountError::NotManaged)
     );
     assert_eq!(mine.set_strict(true), Err(AccountError::NotManaged));
     assert_eq!(
-        Account::local(a.log.id().clone()).leave_managed(a.log.state(), &fp(&a.m1)),
+        Account::local(a.log.id().clone()).leave_managed(&a.log, &fp(&a.m1)),
         Err(AccountError::NotSignedIn)
     );
+}
+
+#[test]
+fn leaving_needs_the_kit_to_have_removed_that_very_managed_key() {
+    let mut a = email_account();
+    let account = Account::local(a.log.id().clone())
+        .sign_in_with_email(email("ana@example.com"))
+        .expect("in");
+    let unrelated = key(&a.store, "unrelated");
+
+    // A digest the log never committed is refused while the real managed
+    // key is still committed.
+    assert!(has_managed(a.log.state(), &fp(&a.m1)));
+    assert_eq!(
+        account.leave_managed(&a.log, &fp(&unrelated)),
+        Err(AccountError::NotRemoved)
+    );
+
+    // A managed key handed over to the next one was not removed by the kit.
+    let (_, r2, j2) = joining(&a, "d2");
+    let m2 = key(&a.store, "m2");
+    let next = admission_next(a.log.state(), keys(&a.m1, &m2), fp(&r2));
+    admit_entry(&mut a.log, j2, keys(&a.m1, &m2), next, 120, &a.m1, &[]).expect("in");
+    assert_eq!(
+        account.leave_managed(&a.log, &fp(&a.m1)),
+        Err(AccountError::NotRemoved)
+    );
+
+    // Once the kit removes the current managed key, a wrong digest is
+    // still refused and the right one is accepted.
+    let kit2 = key(&a.store, "kit2");
+    let mut next = a.log.state().next.clone();
+    next.retain(|c| c.key != fp(&m2) && c.role == Role::Device);
+    next.push(Commitment::recovery(&kit2.public_key()));
+    remove_managed_entry(&mut a.log, fp(&m2), next, 130, &a.kit, &[]).expect("out");
+    for wrong in [fp(&unrelated), fp(&a.m1)] {
+        assert_eq!(
+            account.leave_managed(&a.log, &wrong),
+            Err(AccountError::NotRemoved)
+        );
+    }
+    let left = account.leave_managed(&a.log, &fp(&m2)).expect("leave");
+    assert!(!left.methods().managed_key);
+}
+
+#[test]
+fn the_managed_key_cannot_sign_a_computer_out() {
+    let mut a = email_account();
+    let rec = Commitment::recovery(&a.kit.public_key());
+    let before = a.log.state().clone();
+    // Signed by the managed key, the entry would drop the email login's
+    // commitment and keep the computer's rotation key: refused.
+    let next = vec![dev(&a.rot), rec];
+    assert_eq!(
+        sign_out_entry(&mut a.log, &a.dev1, Some(fp(&a.m1)), next, 120, &a.m1, &[]),
+        Err(AccountError::BadEntry)
+    );
+    // A managed key the log does not commit is out of date: refused.
+    let stale = key(&a.store, "stale");
+    let next = vec![managed(fp(&a.m1)), rec];
+    assert_eq!(
+        sign_out_entry(
+            &mut a.log,
+            &a.dev1,
+            Some(fp(&stale)),
+            next,
+            120,
+            &a.rot,
+            &[]
+        ),
+        Err(AccountError::NotManaged)
+    );
+    assert_eq!(a.log.state(), &before);
+    assert!(has_managed(a.log.state(), &fp(&a.m1)));
+}
+
+/// A signer that reports one key and signs with another.
+struct Claims<'a> {
+    key: id_core::PublicKey,
+    signs_with: &'a StoredKey,
+}
+
+impl Signer for Claims<'_> {
+    fn public_key(&self) -> id_core::PublicKey {
+        self.key.clone()
+    }
+    fn sign(&self, framed: &[u8]) -> Result<Vec<u8>, id_core::Error> {
+        self.signs_with.sign(framed)
+    }
+}
+
+#[test]
+fn one_computer_cannot_sign_another_out() {
+    let mut a = email_account();
+    let (d2, r2, j2) = joining(&a, "d2");
+    let m2 = key(&a.store, "m2");
+    let next = admission_next(a.log.state(), keys(&a.m1, &m2), fp(&r2));
+    admit_entry(&mut a.log, j2, keys(&a.m1, &m2), next, 120, &a.m1, &[]).expect("in");
+    let before = a.log.state().clone();
+
+    // The first computer names the second one's device key, which it does
+    // not hold, and signs with its own rotation key: refused, and the log
+    // is left as it was.
+    let other = Claims {
+        key: d2.public_key(),
+        signs_with: &a.dev1,
+    };
+    let mut next = a.log.state().next.clone();
+    next.retain(|c| *c != dev(&a.rot));
+    let m2_fp = Some(fp(&m2));
+    assert_eq!(
+        sign_out_entry(&mut a.log, &other, m2_fp, next, 130, &a.rot, &[]),
+        Err(AccountError::NotADevice)
+    );
+    assert_eq!(a.log.state(), &before);
+
+    // The second computer signs itself out with its own two keys.
+    let mut next = a.log.state().next.clone();
+    next.retain(|c| *c != dev(&r2));
+    let state = sign_out_entry(&mut a.log, &d2, m2_fp, next, 130, &r2, &[]).expect("out");
+    assert!(!state.keys.contains_key(&d2.public_key()));
+    assert!(state.keys.contains_key(&a.dev1.public_key()));
+    assert!(state.next.contains(&dev(&a.rot)));
+    assert!(has_managed(state, &fp(&m2)));
+}
+
+#[test]
+fn a_rotation_key_the_log_does_not_commit_changes_nothing() {
+    let mut a = email_account();
+    let spare = key(&a.store, "spare");
+    let rec = Commitment::recovery(&a.kit.public_key());
+    let before = a.log.state().clone();
+    let entries = a.log.entries().len();
+    let m1 = Some(fp(&a.m1));
+    let unchanged = a.log.state().next.clone();
+    for next in [
+        unchanged,
+        vec![rec],
+        vec![managed(fp(&a.m1)), rec],
+        Vec::new(),
+    ] {
+        assert_eq!(
+            sign_out_entry(&mut a.log, &a.dev1, m1, next, 120, &spare, &[]),
+            Err(AccountError::Log(LogError::NotCommitted(before.seq + 1)))
+        );
+    }
+    assert_eq!(a.log.state(), &before);
+    assert_eq!(a.log.entries().len(), entries);
+    assert_eq!(devices(&a.log).len(), 1);
 }
