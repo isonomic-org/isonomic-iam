@@ -349,9 +349,10 @@ export class SignInPage {
         const options = await this.d.privy.passkeyLoginOptions();
         const answer = await this.d.passkeys.get(options);
         const session = await this.d.privy.loginWithPasskey(options.challenge, answer);
-        // A passkey signs nothing for a wallet, so it lets a computer into an
-        // email account only.
-        if (!session.email) return this.walletProblem(TEXT.passkeyNeedsWallet);
+        // A passkey signs nothing for a wallet, and with one linked it does
+        // not say which account is meant, so it lets a computer in only
+        // where there is an email and no wallet of the person's own.
+        if (!session.email || session.ownWallet) return this.walletProblem(TEXT.passkeyNeedsWallet);
         this.confirm({ method: "email", session, email: session.email });
       } catch (e) {
         if (e instanceof PasskeyError && e.problem === "cancelled") {

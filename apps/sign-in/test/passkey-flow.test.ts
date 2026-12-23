@@ -179,6 +179,31 @@ describe("signing in with one", () => {
     assert.equal(w.privy.verifyCalls.length, 1);
   });
 
+  for (const own of [true, false]) {
+    it(`${own ? "refuses" : "allows"} an email person with ${own ? "their own" : "a Privy"} wallet`, async () => {
+      const wallet = own ? { connector_type: "injected" } : { connector_type: "embedded" };
+      w.privy.linked.set("did:privy:email:ada@example.com", [{ type: "wallet", ...wallet }]);
+      await approvedByEmail();
+      click("add-passkey");
+      await until("go-back");
+      await openAnother();
+      click("passkey");
+      await until(own ? "wallet-problem" : "confirm");
+      assert.equal(has("approve"), !own);
+    });
+  }
+
+  it("uses our domain when the service leaves it out", async () => {
+    w.privy.noDomain = true;
+    await approvedByEmail();
+    click("add-passkey");
+    await until("go-back");
+    assert.equal(w.device.made[0]!.rp.id, "test");
+    await openAnother();
+    click("passkey");
+    await until("confirm");
+  });
+
   it("makes no account for a passkey Privy does not know", async () => {
     await approvedByEmail();
     click("add-passkey");

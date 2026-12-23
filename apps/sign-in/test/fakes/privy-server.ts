@@ -51,6 +51,10 @@ export class FakePrivy {
   readonly passkeys = new Map<string, { user: string; publicKey: string }>();
   /** Another domain answered in place of the one asked for. */
   wrongDomain = false;
+  /** Leaves the domain out of its answers. */
+  noDomain = false;
+  /** Accounts linked to a user besides the one they signed in with. */
+  readonly linked = new Map<string, Record<string, unknown>[]>();
   /** Adds the next passkey, but answers with an error. */
   loseNextLink = false;
   private readonly challenges = new Set<string>();
@@ -98,7 +102,8 @@ export class FakePrivy {
     return c;
   }
 
-  private rpId(body: Record<string, unknown>): string {
+  private rpId(body: Record<string, unknown>): string | undefined {
+    if (this.noDomain) return undefined;
     return this.wrongDomain ? "elsewhere.test" : new URL(String(body.relying_party)).hostname;
   }
 
@@ -135,6 +140,7 @@ export class FakePrivy {
             userId.startsWith("did:privy:email:")
               ? { type: "email", address: userId.slice("did:privy:email:".length) }
               : { type: "wallet", address: userId.slice("did:privy:wallet:".length) },
+            ...(this.linked.get(userId) ?? []),
             ...[...this.passkeys]
               .filter(([, p]) => p.user === userId)
               .map(([id, p]) => ({ type: "passkey", credential_id: id, public_key: p.publicKey })),

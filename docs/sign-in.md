@@ -176,7 +176,8 @@ not offer one to a person who has one, or when no `passkeyDomain` is set.
   passkey** in place of an email code, then approves as before.
 - **What it cannot do.** It signs nothing for a wallet. With an external
   wallet, letting in a computer still needs the wallet's signature, so a
-  person whose account has no email is told to connect the wallet. The
+  person with a wallet of their own linked, or with no email, is told to
+  connect the wallet or sign in by email. The
   passkey is also no key of the account: it is not in the key log and does
   not replace the recovery kit.
 - **The domain.** A passkey works only for the domain it was made for. The

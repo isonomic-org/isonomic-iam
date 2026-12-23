@@ -125,8 +125,11 @@ export class Passkeys {
     });
   }
 
+  /** Our domain, whether the service left it out or named it. */
   private checked(asked: string | undefined): string {
-    if (!this.domain || asked !== this.domain) throw new PasskeyError("wrong_domain");
+    if (!this.domain || (asked !== undefined && asked !== this.domain)) {
+      throw new PasskeyError("wrong_domain");
+    }
     return this.domain;
   }
 

@@ -20,7 +20,7 @@ export const TEXT = {
   passkeyCancelled: "No passkey was used. Try again, or sign in another way.",
   passkeyRefused: "That passkey was not accepted. Sign in another way.",
   passkeyNeedsWallet:
-    "This passkey belongs to a wallet account, and only the wallet can let a computer in. Go back and connect the wallet.",
+    "A wallet is linked to this passkey's sign-in, and a passkey cannot sign for a wallet. Go back and connect the wallet, or use email for an email account.",
   passkeyTitle: "Add a passkey?",
   passkeyBody:
     "The computer is signed in. A passkey lets you sign in on this page next time with your fingerprint, face or passcode instead of an email code. You can skip this.",

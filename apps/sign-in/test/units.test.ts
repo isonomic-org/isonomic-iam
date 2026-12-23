@@ -320,7 +320,7 @@ describe("the relay over HTTP", () => {
 
 describe("Privy over HTTP", () => {
   const config = { privyAppId: "app", privyBaseUrl: "https://privy.test" };
-  const session = { userId: "u", accessToken: "t", hasPasskey: false };
+  const session = { userId: "u", accessToken: "t", ownWallet: false, hasPasskey: false };
   const problem = (status: number) =>
     new HttpPrivy(config, async () => new Response("{}", { status }))
       .deviceVerify(session, "C", "approve")

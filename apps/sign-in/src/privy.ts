@@ -16,6 +16,8 @@ export interface PrivySession {
   accessToken: string;
   /** The person's email address, if they sign in with one. */
   email?: string;
+  /** A wallet of the person's own is linked, one Privy holds no key for. */
+  ownWallet: boolean;
   /** The person already has a passkey. */
   hasPasskey: boolean;
 }
@@ -188,6 +190,8 @@ function session(r: Record<string, unknown>): PrivySession {
     userId: user.id,
     accessToken: token,
     ...(typeof email === "string" ? { email } : {}),
+    // Privy's own wallets say so; anything else counts as the person's.
+    ownWallet: linked.some((a) => /wallet/.test(String(a?.type)) && a?.connector_type !== "embedded"),
     hasPasskey: linked.some((a) => a?.type === "passkey"),
   };
 }
