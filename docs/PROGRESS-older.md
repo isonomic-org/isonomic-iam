@@ -2,6 +2,59 @@
 
 The older entries of `PROGRESS.md`, newest first.
 
+## 14 Dec 2026, the account crate documented
+
+- Every public item of `iam-account` has rustdoc, and the crate warns on a
+  missing one (`missing_docs`), which the clippy check turns into a
+  failure. Each function that can refuse lists its errors, and the crate
+  page has a table of where to look and an example that runs as a test.
+- `docs/accounts.md` explains accounts in product terms: local, email and
+  wallet accounts, adding a new computer, Strict sign-in, why the recovery
+  kit comes first, "Only this device", signing out and the chain line.
+
+## 14 Dec 2026, the vectors checked by a second implementation
+
+- `vectors/crosscheck.py` reads every line of `vectors/v1`, `vectors/kit`
+  and `vectors/stream` with code that shares nothing with the crates: its
+  own CBOR reader, signature checks, key-log rules, grant chain, phrase and
+  key derivation and row chain, written from `docs/spec.md` with the Python
+  standard library. A line it does not know, a missing line or a new
+  directory fails it.
+- `crates/id-check/tests/crosscheck.rs` runs it in `cargo test`, has it
+  change every line in turn to show each change is caught, and needs
+  `python3` on the path. No vector and no crate changed.
+
+## 14 Dec 2026, the managed key's entries made exact
+
+- `managed::admit_entry` takes the joining computer's device key and its
+  first rotation key (`Joining`). Its commitments must be exactly
+  `admission_next`: the current ones with the managed key handed on and the
+  new computer's rotation key added, so no other computer's commitment can
+  be dropped or added. The new computer can then sign itself out.
+- `commit_managed_entry` and `remove_managed_entry` likewise change only
+  the commitments their step is for. A computer's key passed as the managed
+  key is refused at sign-in, and at removal takes out that one commitment
+  only.
+- Signing out waits while "Only this device" is on; the entry itself still
+  needs no network. Both are documented and tested.
+
+## 14 Dec 2026, the account crate, new computers and the managed key
+
+- `Account::admit` says whether the email code, the recovery kit or an
+  approval from another computer lets a new computer in, and who signs it
+  in. The email code alone works for an email account with strict sign-in
+  off; strict sign-in and every wallet account need the kit or an approval.
+- `new_computers` gives the computers to show "A new computer signed in to
+  your account" for.
+- `KeyHolder`: the email login's key is a device key like a computer's,
+  and the recovery kit outranks both.
+- `managed`: the entry that commits the first managed key at email sign-in,
+  the admission the managed key signs (one new device key, the next managed
+  key, recovery commitments unchanged), and its removal, by a recovery key
+  only.
+- `Reach`: "Only this device" pauses chain checks and the email login; the
+  status line reads "Checking paused" once the network is live.
+
 ## 14 Dec 2026, the account crate, part 1
 
 - `iam-account`: local, email account or wallet account, with the email

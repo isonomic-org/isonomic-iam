@@ -285,6 +285,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "email-login-test"
+version = "0.0.0"
+dependencies = [
+ "iam-account",
+ "iam-email-login",
+ "id-core",
+ "id-keys",
+]
+
+[[package]]
 name = "ff"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -381,6 +391,19 @@ dependencies = [
  "id-eth",
  "id-recovery",
  "ring",
+]
+
+[[package]]
+name = "iam-email-login"
+version = "0.0.0"
+dependencies = [
+ "iam-account",
+ "id-core",
+ "id-eth",
+ "id-keys",
+ "ring",
+ "serde",
+ "serde_bytes",
 ]
 
 [[package]]

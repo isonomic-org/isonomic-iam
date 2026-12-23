@@ -1,5 +1,23 @@
 # Progress
 
+## 23 Dec 2026, the email login's computer side, and a test program
+
+- `iam-email-login`: signed requests and answers, a six-digit code (ten
+  minutes, five tries), the first sign-in, which keeps the identity and
+  commits the first managed key, signing in on another computer, the notice
+  the others show, and strict sign-in. It opens no connection: a `Service`
+  carries the bytes.
+- An entry the email login signed is accepted only if it lets this computer
+  in and changes nothing else. Requests that could do harm when sent twice
+  are refused the second time.
+- `email-login-test` runs the stand-in service as a program, for test
+  accounts on one computer. It listens there only, takes addresses under
+  `.test` and at `example.com` only, writes codes to a text file, and has
+  its accounts again after a restart. It uses the standard library for the
+  connection; no library crate depends on it.
+- Not built: changing or removing the email, closing the account, and a key
+  log sent in parts. No real email account before version 2 of the format.
+
 ## 23 Dec 2026, signing out near a log's end, and a found fork stays shown
 
 - In the entries kept for the recovery kit, `sign_out_entry` takes the kit's
@@ -305,58 +323,5 @@
 - The fuzz crate forbids `unsafe` as the workspace does.
 - Member crates take their licence from the workspace. No dependency was
   unused and no behaviour changes.
-
-## 14 Dec 2026, the account crate documented
-
-- Every public item of `iam-account` has rustdoc, and the crate warns on a
-  missing one (`missing_docs`), which the clippy check turns into a
-  failure. Each function that can refuse lists its errors, and the crate
-  page has a table of where to look and an example that runs as a test.
-- `docs/accounts.md` explains accounts in product terms: local, email and
-  wallet accounts, adding a new computer, Strict sign-in, why the recovery
-  kit comes first, "Only this device", signing out and the chain line.
-
-## 14 Dec 2026, the vectors checked by a second implementation
-
-- `vectors/crosscheck.py` reads every line of `vectors/v1`, `vectors/kit`
-  and `vectors/stream` with code that shares nothing with the crates: its
-  own CBOR reader, signature checks, key-log rules, grant chain, phrase and
-  key derivation and row chain, written from `docs/spec.md` with the Python
-  standard library. A line it does not know, a missing line or a new
-  directory fails it.
-- `crates/id-check/tests/crosscheck.rs` runs it in `cargo test`, has it
-  change every line in turn to show each change is caught, and needs
-  `python3` on the path. No vector and no crate changed.
-
-## 14 Dec 2026, the managed key's entries made exact
-
-- `managed::admit_entry` takes the joining computer's device key and its
-  first rotation key (`Joining`). Its commitments must be exactly
-  `admission_next`: the current ones with the managed key handed on and the
-  new computer's rotation key added, so no other computer's commitment can
-  be dropped or added. The new computer can then sign itself out.
-- `commit_managed_entry` and `remove_managed_entry` likewise change only
-  the commitments their step is for. A computer's key passed as the managed
-  key is refused at sign-in, and at removal takes out that one commitment
-  only.
-- Signing out waits while "Only this device" is on; the entry itself still
-  needs no network. Both are documented and tested.
-
-## 14 Dec 2026, the account crate, new computers and the managed key
-
-- `Account::admit` says whether the email code, the recovery kit or an
-  approval from another computer lets a new computer in, and who signs it
-  in. The email code alone works for an email account with strict sign-in
-  off; strict sign-in and every wallet account need the kit or an approval.
-- `new_computers` gives the computers to show "A new computer signed in to
-  your account" for.
-- `KeyHolder`: the email login's key is a device key like a computer's,
-  and the recovery kit outranks both.
-- `managed`: the entry that commits the first managed key at email sign-in,
-  the admission the managed key signs (one new device key, the next managed
-  key, recovery commitments unchanged), and its removal, by a recovery key
-  only.
-- `Reach`: "Only this device" pauses chain checks and the email login; the
-  status line reads "Checking paused" once the network is live.
 
 Older entries are in `PROGRESS-older.md`.
