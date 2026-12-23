@@ -4,8 +4,7 @@ Updated 14 Dec 2026.
 
 ## Summary
 
-Version 1 has been frozen since 15 Nov 2026. This section is the state in
-brief; the rest of the file has the detail.
+Version 1 has been frozen since 15 Nov 2026.
 
 **Done.** Key-log identities, grants, the check function with a cache of
 verified chains, the Ethereum binding, the Mac key store (tested on the Intel
@@ -14,7 +13,8 @@ recovery kit, signed approvals for "ask first", owners' consents to moving an
 agent, and streams with signed checkpoints, none of which changes version 1.
 The log refuses to grow past its longest replayable length and refuses keys
 of the wrong length, both under test. Eight fuzz targets have run ten
-minutes each with no failure. Issues 7, 8, 9, 14, 15 and 17 are closed.
+minutes each with no failure. Issues 7, 8, 9, 14, 15 and 17 are closed, and
+no pull request or issue is open in this repository.
 
 **Open.**
 
@@ -34,8 +34,7 @@ minutes each with no failure. Issues 7, 8, 9, 14, 15 and 17 are closed.
   new domains, organisations and per-device rotation keys are written up as
   exact bytes in `docs/spec-v2.md` with draft vectors under
   `vectors/v2-draft/`, on the branch `iam2-spec-v2`. It changes no code and
-  waits for the owner's approval with `needs-master`. Version 2 code waits
-  for that approval. No pull request is open for it yet.
+  waits for the owner's approval with `needs-master`.
 - **The managed key in version 2, proposed** on the branch
   `iam12-managed-key-spec`, which continues that proposal: how the email
   login's key is named in the log, the entry at email sign-in, the entry
@@ -68,8 +67,8 @@ minutes each with no failure. Issues 7, 8, 9, 14, 15 and 17 are closed.
   the account methods do not check the switch themselves, so the code
   that calls them asks the gate first, and a test caller that does so is
   run on every account path with the switch on, off, and turned off
-  again. The log does not yet name which commitment is the managed one
-  (proposed for version 2, above); the computer keeps its fingerprint.
+  again. The log does not yet name which commitment is the managed one (proposed for version 2, above); the
+  computer keeps its fingerprint.
 - **The signed notice of a new computer, built.** A signed record of a
   join, checked against the log (`docs/spec.md`). Each join is shown
   once, never to the computer that joined.
@@ -85,6 +84,9 @@ minutes each with no failure. Issues 7, 8, 9, 14, 15 and 17 are closed.
 - **Frozen formats.** The ID rule, key log, grant format and check function
   change only with the `needs-master` label. Never edit
   `vectors/v1/vectors.txt` by hand; a new format version gets `vectors/v2/`.
+  `vectors/crosscheck.py`, a second implementation in plain Python, checks
+  every line under `vectors/`; a new line or directory fails the tests
+  until it does.
 - **Names.** CI fails if the older product name appears anywhere, history
   included. The product is Isonomic IAM; the name it had before stays only
   in frozen wire values, listed in `crates/id-core/tests/names.rs`, which
@@ -93,15 +95,17 @@ minutes each with no failure. Issues 7, 8, 9, 14, 15 and 17 are closed.
   repository is written against (`9fe3a41`). Move it by hand, with the
   reason in the pull request.
 - **CI.** `main` is protected by org rulesets: pull requests only, merged
-  once green. CI runs on Linux only; macOS would need a manual or scheduled
-  run, and `ci.yml` has neither trigger. Builds use `--locked`, so a
-  manifest change needs its lockfile change, and every new package needs a
-  reviewed line in `docs/deps-allow.txt`. Source and doc files stay under
-  20 KB. Next to the shared checks, `cargo deny` checks advisories,
-  licences, sources and the same allow-list (`deny.toml`); the workspace
-  builds on its `rust-version`; and the docs build with warnings as errors.
-  RUSTSEC-2026-0387 (crypto-bigint 0.5) is ignored until k256 and p256 move
-  to 0.14.
+  once green. Pull requests and pushes to `main` run on Linux only; macOS
+  is added only on manual and scheduled runs, and `ci.yml` has neither
+  trigger. The Mac test below is ignored by default and CI runs `cargo test`
+  without `--ignored`, on any system; it is run by hand. Builds use
+  `--locked`, so a manifest change needs its lockfile change, and every new
+  package needs a reviewed line in `docs/deps-allow.txt`. Source and doc
+  files stay under 20 KB. Next to the shared checks, `cargo deny` checks
+  advisories, licences, sources and the same allow-list (`deny.toml`); the
+  workspace builds on its `rust-version`; and the docs build with warnings
+  as errors. RUSTSEC-2026-0387 (crypto-bigint 0.5) is ignored until k256
+  and p256 move to 0.14.
 - **Mac key store.** Its keychain test is ignored by default; run it by hand
   on a Mac with `cargo test -p id-keys --test macos -- --ignored
   --nocapture`. The secure chip is used only by a signed app with a keychain
@@ -222,9 +226,9 @@ Newest first; the kit decisions of 6 Dec 2026 are lettered.
 | User issues an agent ID; user → agent → subagent only narrows; widening, expired and revoked grants refused | Done, over real logs. |
 | Check denies by default; allow, deny or ask with a reason; vectors frozen | Done. Version 1 frozen: `vectors/v1/vectors.txt`. |
 | Ethereum key and address derived; two-way binding verifies offline; no chain call; allow-list | Done. |
-| Private keys stay in the key store; macOS store tested on the Intel Mac | Done. On the Intel Mac, P-256 and Ed25519 keys were made in the login keychain, signed, verified and destroyed. A test build may not use the secure chip, so P-256 fell back to the keychain, as designed. |
-| Timings on the Intel Mac; three-link grant chain under 1 ms | Done; see Timings. |
-| Decoders fuzzed for ten minutes | Done; see Fuzzing. |
+| Private keys stay in the key store; macOS store tested on the Intel Mac | Done. On the Intel Mac, P-256 and Ed25519 keys were made in the login keychain, signed, verified and destroyed. A test build may not use the secure chip, so P-256 fell back to the keychain, as designed. Rerun with `cargo test -p id-keys --test macos -- --ignored --nocapture`. |
+| Timings on the Intel Mac; three-link grant chain under 1 ms | Done. 256 µs for a first check and 7.2 µs from the cache on the Intel Mac. |
+| Decoders fuzzed for ten minutes | Done: eight targets, ten minutes each, no failure. See below. |
 | Requests filed with the engine, harness, SDK and one other component | Done: isonomic-capsule R7, and requests to the others, pinned to `d39a507`; updates to `b16468e` proposed on 9 Dec 2026. |
 
 ## Timings
@@ -251,10 +255,10 @@ Streams (`cargo test --release -p id-stream ten_thousand -- --nocapture`,
 Linux, arm64): chaining 10,000 rows takes 2.6 ms, signing one checkpoint
 26 µs, and verifying it over all 10,000 rows 2.6 ms.
 
-The Intel figures are from a second run on 15 Nov; the first, on a busy
-machine, took 1499 µs for a first chain check, over the target. That is why
-verified chains are cached: the broker verifies a chain once per session,
-and `ChainCache` makes every later check a few microseconds.
+The Intel figures are from a second run on 15 Nov. The first run, on a busy
+machine, took 1499 µs for a first chain check, over the target; that is why
+verified chains are cached: the broker verifies a chain once per session, and
+`ChainCache` makes every later check a few microseconds.
 
 ## Fuzzing
 
@@ -278,11 +282,7 @@ targets mostly test decoding and stop at the signature check. `grant_logic`
 signs each mutated grant again with its issuer's test key, so the narrowing,
 scope, budget and delegation rules are reached, and it asserts that the cached
 check always gives the plain check's answer. The key-log rules behind the
-signature check are covered by an integration test, not by fuzzing: on
-every CI run `crates/id-recovery/tests/key_log_model.rs` takes 32 logs
-through random appends, rotations, revocations and kit recoveries, faults
-included, and holds each to a plain model of the rules: the same verdicts
-and errors, state, next kit key, replayed prefixes and forks. `phrase`
+signature check are covered by the unit tests, not by fuzzing. `phrase`
 reads any text as a recovery phrase and checks that a phrase that parses
 gives a kit whose words parse back to it. `ownership` builds real agents'
 logs and signed consents, and holds `verify_ownership` to a plain model of
@@ -297,9 +297,6 @@ histories in `crates/id-core/tests/transfer_model.rs` on every CI run.
   commit to checkpoints, which would be a format change.
 - `Log::create` still accepts a person with no recovery commitment. Such an
   identity has no kit.
-- A rotation key that signed an earlier entry can be committed to again by
-  a later one. The log refuses only an entry that commits to its own signer
-  (rule 3); that owners use each key once is their practice, not a check.
 - The kit document that isonomic-sdk's `identity.kit_*` calls carry (the ID,
   the log, a fingerprint) is the engine's; this crate supplies the words and
   the keys.
@@ -311,6 +308,7 @@ histories in `crates/id-core/tests/transfer_model.rs` on every CI run.
   as before. A host that needs the owners' agreement calls
   `transfer::verify_ownership` and keeps its answer.
 - No account factory is pinned, so no smart-account address is bound.
-- `MacKeyStore` falls back to the login keychain in a test binary, which
-  has no keychain entitlement. The engine gets the secure chip once its
-  signed app carries that entitlement (isonomic-capsule R7).
+- `MacKeyStore` makes P-256 keys in the secure chip only for a program
+  signed with a keychain entitlement. A test binary is not, so it falls back
+  to the login keychain. The engine gets the chip once its signed app carries
+  that entitlement (isonomic-capsule R7).

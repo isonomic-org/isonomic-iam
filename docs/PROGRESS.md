@@ -2,7 +2,9 @@
 
 ## 14 Dec 2026, the key log held to a model
 
-- `crates/id-recovery/tests/key_log_model.rs`: 32 random lives of a key
+- `crates/id-recovery/tests/key_log_model.rs` (an integration test split
+  into `tests/key_log_model/{model,world,planner}.rs`, run on every CI
+  run, with a fixed seed): 32 random lives of a key
   log, each about 40 attempted entries (appends, rotations, revocations,
   recoveries from the kit, and faults), judged by a plain model that keeps
   numbers and knows no keys. The log accepts and refuses exactly what the
@@ -10,6 +12,12 @@
   owner, wallet, the kit's next key, every replayed prefix, and which role
   signed each side of a fork.
 - The log and the model agreed everywhere; no library code changed.
+- The key-log rules behind the signature check are covered by this
+  integration test, not by fuzzing.
+- Known limit: a rotation key that signed an earlier entry can be committed
+  to again by a later one. The log refuses only an entry that commits to
+  its own signer (rule 3); that owners use each key once is their
+  practice, not a check.
 
 ## 14 Dec 2026, the signed notice of a new computer
 
@@ -85,6 +93,18 @@
 - `docs/accounts.md` explains accounts in product terms: local, email and
   wallet accounts, adding a new computer, Strict sign-in, why the recovery
   kit comes first, "Only this device", signing out and the chain line.
+
+## 14 Dec 2026, the vectors checked by a second implementation
+
+- `vectors/crosscheck.py` reads every line of `vectors/v1`, `vectors/kit`
+  and `vectors/stream` with code that shares nothing with the crates: its
+  own CBOR reader, signature checks, key-log rules, grant chain, phrase and
+  key derivation and row chain, written from `docs/spec.md` with the Python
+  standard library. A line it does not know, a missing line or a new
+  directory fails it.
+- `crates/id-check/tests/crosscheck.rs` runs it in `cargo test`, has it
+  change every line in turn to show each change is caught, and needs
+  `python3` on the path. No vector and no crate changed.
 
 ## 14 Dec 2026, the managed key's entries made exact
 
