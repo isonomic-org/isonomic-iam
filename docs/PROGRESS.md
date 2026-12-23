@@ -6,6 +6,13 @@
   can override, and what a lost computer can and can't do, as the code has
   it today.
 
+## 23 Dec 2026, every stored record pinned
+
+- `iam-account/tests/records.rs` pins the stored form of every kind of key
+  log entry and change, an owner's consent and a new computer's notice, in
+  `tests/vectors/records.txt`. They are made from fixed seeds, so a change
+  of format fails the test even where the new bytes would read back.
+
 ## 23 Dec 2026, clearer names and helpers in the account crate's API
 
 - Added, nothing removed: `Email` reads through `FromStr` and `TryFrom`;
