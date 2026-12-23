@@ -363,10 +363,9 @@ when:
 7. It has not been used (`Approvals::is_used`).
 
 An approval is good for one use. Before it acts, the host records its ID as
-used in one insert-if-absent step; if the ID was already there, the approval
-is used and the host stops. It keeps the record until the approval or the
-chain expires, whichever is first. The approval covers reading the sources
-of derived data within the same request.
+used in one insert-if-absent step; if it was already there, the host stops.
+It keeps the record until the approval or the chain expires. The approval
+covers reading the sources of derived data within the same request.
 
 ### Sign-in notices
 
@@ -381,7 +380,7 @@ before it next reads the key log. It is in the envelope under the domain
 | `seq` | The position of the log entry that added the computer |
 | `entry` | That entry's ID |
 | `key` | The new computer's device key |
-| `way` | What it brought: 1 the email code, 2 the recovery kit, 3 an approval |
+| `way` | What it brought: 1 the email code, 2 the recovery kit, 3 an approval, 4 the wallet's signature, which no entry fits yet |
 
 The new computer or another in the account signs it with its device key.
 `verify_notice(log, notice)` checks it against the verified log held, in
@@ -416,8 +415,7 @@ is used only while:
 
 Only the signatures and the chain's own rules are remembered. Ownership,
 scope, budgets, membership, approval and derived data are decided afresh on
-every check. The cache holds at most 4096 chains and starts again from empty
-when full.
+every check. The cache holds at most 4096 chains and empties when full.
 
 ## Streams and checkpoints
 

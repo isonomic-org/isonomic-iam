@@ -19,7 +19,8 @@
 //! and every other computer of the account is told ([`Account::admit`],
 //! [`notice`]). With strict sign-in on, and always for a wallet
 //! account, it needs the recovery kit or an approval from a computer
-//! already in the account. The email login's key is one of the account's
+//! already in the account; a wallet account also takes its own wallet's
+//! signature, checked offline ([`Account::admit_by_wallet`]). The email login's key is one of the account's
 //! device keys, held in a secure enclave, so the recovery kit outranks it
 //! ([`KeyHolder`], [`managed`]). "Only this device" pauses the chain checks
 //! and every call to the email login ([`Reach`]).
@@ -48,6 +49,7 @@
 //! | --- | --- |
 //! | The account, its kind and its sign-in methods | [`Account`], [`AccountKind`], [`SignInMethods`], [`Method`], [`Email`] |
 //! | Letting a new computer in | [`Account::admit`], [`JoinRule`], [`JoinWay`], [`Admission`] |
+//! | The owner wallet's signature | [`Account::admit_by_wallet`], [`WalletJoin`], [`WalletRefusal`] |
 //! | Who outranks whom | [`KeyHolder`] |
 //! | The email login's key in the log | [`managed`] |
 //! | The computers in the account and the notice | [`devices`], [`Device`], [`NEW_COMPUTER_NOTICE`], [`notice::Shown`] |
@@ -96,6 +98,7 @@ pub mod managed;
 pub mod notice;
 mod reach;
 mod status;
+mod wallet_join;
 
 pub use account::{Account, AccountKind, Email, Method, SignInMethods, SignOutGuard};
 pub use devices::{devices, sign_out_entry, Device, NEW_COMPUTER_NOTICE};
@@ -103,6 +106,7 @@ pub use export::{AccountState, ExportError, EXPORT_FORMAT, EXPORT_VERSION, MAX_E
 pub use join::{Admission, JoinRule, JoinWay, KeyHolder};
 pub use reach::{Gate, Reach, Step};
 pub use status::{anchor_status, confirmed_len, Anchor, AnchorStatus, ChainStatus, Network};
+pub use wallet_join::{WalletJoin, WalletRefusal, WALLET_JOIN_HEADER};
 
 use std::fmt;
 
@@ -143,6 +147,8 @@ pub enum AccountError {
     BadEntry,
     /// "Only this device" is on; it is to be turned off first.
     OnlyThisDevice,
+    /// The owner wallet's signature did not let a computer in.
+    WalletJoin(WalletRefusal),
     /// The key log refused the entry.
     Log(id_core::log::LogError),
 }
@@ -169,6 +175,7 @@ impl AccountError {
             AccountError::NotRecovery => "needs_recovery_key",
             AccountError::BadEntry => "bad_entry",
             AccountError::OnlyThisDevice => "only_this_device",
+            AccountError::WalletJoin(r) => r.code(),
             AccountError::Log(e) => e.code(),
         }
     }
@@ -206,6 +213,7 @@ impl fmt::Display for AccountError {
                 write!(f, "the entry does not do exactly what the step asks")
             }
             AccountError::OnlyThisDevice => write!(f, "turn off \"Only this device\" first"),
+            AccountError::WalletJoin(r) => write!(f, "{r}"),
             AccountError::Log(e) => write!(f, "{e}"),
         }
     }

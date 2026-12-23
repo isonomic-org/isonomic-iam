@@ -1,5 +1,28 @@
 # Progress
 
+## 23 Dec 2026, a new computer let in by the owner wallet
+
+- `iam-account`: a wallet account's own wallet can let a new computer in
+  on one signature, checked offline (`Account::admit_by_wallet`,
+  `WalletJoin`, `JoinWay::Wallet`, `KeyHolder::Wallet`,
+  `JoinRule::WalletKitOrApproval`). The message names the account's and
+  the wallet's addresses as separate fields, the identity, the new device
+  key and its rotation key, the log's next position, a deadline and the
+  chain. Its format is a draft and not frozen (`docs/wallet-join.md`).
+- Email accounts, strict sign-in, the recovery kit and approvals keep
+  their rules; the kit outranks the wallet as it does every computer.
+- Refused with their own codes (`WalletRefusal`): another account,
+  wallet or chain, a passed deadline, a spent or out-of-turn position, a
+  computer already in or once removed, a malformed or high-`s` signature,
+  a signature not the wallet's, and contract wallets, which only the chain
+  can check.
+- `id-eth`: `recover_strict` refuses the high-`s` form of a signature.
+- Not built: writing the entry. Rule 2 of the frozen key log takes only a
+  committed rotation key's signature, which a wallet does not hold;
+  `docs/wallet-join.md` gives the smallest change that would let it in.
+  Sign-in notices know the wallet's way (`way` 4), which no entry fits yet.
+- No frozen format changed.
+
 ## 14 Dec 2026, every parser and decoder fuzzed
 
 - Six more fuzz targets: `records` (every record decoded

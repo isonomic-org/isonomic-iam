@@ -84,10 +84,16 @@ fn email(text: &str) -> Email {
 // ---------------------------------------------------------------------------
 // Who lets a new computer in
 
-const WAYS: [JoinWay; 3] = [JoinWay::EmailCode, JoinWay::RecoveryKit, JoinWay::Approval];
+const WAYS: [JoinWay; 4] = [
+    JoinWay::EmailCode,
+    JoinWay::RecoveryKit,
+    JoinWay::Approval,
+    JoinWay::Wallet,
+];
 
 /// The plain rule: the email code alone only for an email account with
-/// strict sign-in off; the kit and an approval for every account.
+/// strict sign-in off; the wallet's signature only for a wallet account;
+/// the kit and an approval for every account.
 fn expected_admission(
     kind: AccountKind,
     strict: bool,
@@ -100,6 +106,8 @@ fn expected_admission(
         (AccountKind::Wallet, JoinWay::EmailCode) => {
             Err(AccountError::WrongKind(AccountKind::Wallet))
         }
+        (AccountKind::Wallet, JoinWay::Wallet) => Ok(KeyHolder::Wallet),
+        (AccountKind::Email, JoinWay::Wallet) => Err(AccountError::WrongKind(AccountKind::Email)),
         (_, JoinWay::RecoveryKit) => Ok(KeyHolder::RecoveryKit),
         (_, JoinWay::Approval) => Ok(KeyHolder::Computer),
     }

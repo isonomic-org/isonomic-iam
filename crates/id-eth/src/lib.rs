@@ -69,6 +69,35 @@ pub fn recover(msg: &[u8], sig: &[u8]) -> Option<Address> {
     Some(address_of(&key))
 }
 
+/// Why [`recover_strict`] refused a signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SigError {
+    /// Not 65 bytes, a last byte other than 0, 1, 27 or 28, or no key
+    /// recovers from it.
+    Malformed,
+    /// Its `s` is in the upper half of the curve order. Anyone can turn a
+    /// signature into this second form without the key, so it is refused.
+    HighS,
+}
+
+/// The address that signed `msg` as a personal message, refusing the
+/// second, high-`s` form of a signature by name. Use it where a signature
+/// is checked once and must have exactly one form.
+///
+/// # Errors
+///
+/// [`SigError::HighS`] for a high-`s` signature, [`SigError::Malformed`]
+/// for anything else that does not recover.
+pub fn recover_strict(msg: &[u8], sig: &[u8]) -> Result<Address, SigError> {
+    let rs = sig.get(..64).filter(|_| sig.len() == 65);
+    let parsed = rs.and_then(|rs| Signature::from_slice(rs).ok());
+    let parsed = parsed.ok_or(SigError::Malformed)?;
+    if parsed.normalize_s().is_some() {
+        return Err(SigError::HighS);
+    }
+    recover(msg, sig).ok_or(SigError::Malformed)
+}
+
 /// The address a contract gets when a factory deploys it with a salt: the
 /// same on every chain, and computable before anything is deployed.
 pub fn create2(factory: &Address, salt: &[u8; 32], init_code_hash: &[u8; 32]) -> Address {

@@ -6,7 +6,7 @@
 use iam_account::managed::{admit_entry, commit_managed_entry, managed, remove_managed_entry};
 use iam_account::managed::{Handover, Joining};
 use iam_account::{
-    sign_out_entry, Account, AccountError, AccountKind, Email, JoinWay, Reach, Step,
+    sign_out_entry, Account, AccountError, AccountKind, Email, JoinWay, Reach, Step, WalletRefusal,
 };
 use id_core::log::{BindingCheck, Commitment, Kind, Log, LogError, Op};
 use id_core::{KeyAlg, Signer};
@@ -102,6 +102,12 @@ fn errors() -> Vec<(AccountError, &'static str, &'static str)> {
             "turn off \"Only this device\" first",
             "only_this_device",
         ),
+        // Each reason has its own code; tests/wallet_join.rs lists them all.
+        (
+            AccountError::WalletJoin(WalletRefusal::ContractWallet),
+            "a contract wallet cannot be checked offline",
+            "wallet_join_contract_wallet",
+        ),
         (
             AccountError::Log(LogError::NotCommitted(4)),
             "entry 4 is signed by a key the entry before it did not commit to",
@@ -155,11 +161,12 @@ fn variant(e: &AccountError) -> (&'static str, Option<u64>) {
         AccountError::NotRecovery => ("NotRecovery", None),
         AccountError::BadEntry => ("BadEntry", None),
         AccountError::OnlyThisDevice => ("OnlyThisDevice", None),
+        AccountError::WalletJoin(_) => ("WalletJoin", None),
         AccountError::Log(e) => ("Log", position(e)),
     }
 }
 
-const VARIANTS: usize = 16;
+const VARIANTS: usize = 17;
 
 fn position(e: &LogError) -> Option<u64> {
     match e {

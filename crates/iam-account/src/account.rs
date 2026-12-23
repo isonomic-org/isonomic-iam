@@ -423,7 +423,7 @@ impl Account {
         }
     }
 
-    fn same_identity(&self, log: &State) -> Result<(), AccountError> {
+    pub(crate) fn same_identity(&self, log: &State) -> Result<(), AccountError> {
         if log.id == self.id {
             Ok(())
         } else {

@@ -165,6 +165,9 @@ impl Join {
         match way {
             JoinWay::RecoveryKit => self.signed_by == Role::Recovery,
             JoinWay::EmailCode | JoinWay::Approval => self.signed_by == Role::Device,
+            // The key log takes no entry on a wallet's signature yet, so no
+            // entry in a log can have been made that way.
+            JoinWay::Wallet => false,
         }
     }
 }
@@ -250,6 +253,7 @@ mod way_code {
             JoinWay::EmailCode => 1,
             JoinWay::RecoveryKit => 2,
             JoinWay::Approval => 3,
+            JoinWay::Wallet => 4,
         })
     }
 
@@ -258,6 +262,7 @@ mod way_code {
             1 => Ok(JoinWay::EmailCode),
             2 => Ok(JoinWay::RecoveryKit),
             3 => Ok(JoinWay::Approval),
+            4 => Ok(JoinWay::Wallet),
             _ => Err(D::Error::custom("unknown way")),
         }
     }
