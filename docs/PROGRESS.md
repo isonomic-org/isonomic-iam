@@ -16,6 +16,16 @@
 - The test that keeps the earlier product name to frozen values matches it
   only as a whole name, so words such as "identity" after it are prose.
 
+## 14 Dec 2026, the account crate documented
+
+- Every public item of `iam-account` has rustdoc, and the crate warns on a
+  missing one (`missing_docs`), which the clippy check turns into a
+  failure. Each function that can refuse lists its errors, and the crate
+  page has a table of where to look and an example that runs as a test.
+- `docs/accounts.md` explains accounts in product terms: local, email and
+  wallet accounts, adding a new computer, Strict sign-in, why the recovery
+  kit comes first, "Only this device", signing out and the chain line.
+
 ## 14 Dec 2026, the managed key's entries made exact
 
 - `managed::admit_entry` takes the joining computer's device key and its
