@@ -9,7 +9,19 @@ import { recoverSigner } from "../src/admission.ts";
 import { TEXT } from "../src/messages.ts";
 import { FakeWallet } from "./fakes/wallet.ts";
 import { waitFor } from "./support.ts";
-import { alert, click, field, open, RETURN, signInByWallet, step, until, w, walletAccount } from "./world.ts";
+import {
+  alert,
+  CONTRACT,
+  click,
+  field,
+  open,
+  RETURN,
+  signInByWallet,
+  step,
+  until,
+  w,
+  walletAccount,
+} from "./world.ts";
 
 describe("wallet sign-in", () => {
   it("signs in, admits the key with one signature, and returns to the app", async () => {
@@ -31,6 +43,8 @@ describe("wallet sign-in", () => {
     assert.equal(signed!.admission.wallet, w.wallet.address);
     assert.equal(signed!.admission.sequence, 5n);
     assert.equal(signed!.admission.chainId, 31337n);
+    assert.equal(signed!.admission.contract, CONTRACT);
+    assert.deepEqual(signed!.admission.encryptionKey, w.computer.encryptionKey);
     assert.equal(signed!.admission.deadline, BigInt(w.clock.now + 600));
     assert.equal(recoverSigner(signed!.admission, signed!.signature), w.wallet.address);
     assert.deepEqual(

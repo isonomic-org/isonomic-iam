@@ -18,6 +18,7 @@ import { FakeWallet } from "./fakes/wallet.ts";
 import { waitFor } from "./support.ts";
 
 export const PAGE = "https://sign-in.test/";
+export const CONTRACT = normalizeAddress(`0x${"ad".repeat(20)}`);
 export const RETURN = "isonomic://sign-in/done";
 
 export interface World {
@@ -66,6 +67,7 @@ export async function open(url?: URL): Promise<void> {
     domain: "sign-in.test",
     relayUrl: "http://relay.invalid",
     chainId: 31337,
+    admissionContract: CONTRACT,
     returnUrl: RETURN,
     admissionSeconds: 600,
   };

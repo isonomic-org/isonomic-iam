@@ -46,10 +46,11 @@ fn the_page_and_this_crate_agree_on_the_request_a_computer_signs() {
     let pair = Ed25519KeyPair::from_seed_unchecked(&[1; 32]).expect("seed");
     let key = PublicKey::new(KeyAlg::Ed25519, pair.public_key().as_ref().to_vec()).expect("key");
     let message = format!(
-        "v=1\nuser_code={}\ncomputer={}\nalg=ed25519\nkey={}\nexpires={}",
+        "v=2\nuser_code={}\ncomputer={}\nalg=ed25519\nkey={}\nenc={}\nexpires={}",
         v["request_user_code"],
         v["request_computer"],
         hex(&key.bytes),
+        v["request_enc"],
         v["request_expires"],
     );
     let framed = frame("sign-in-request", message.as_bytes());

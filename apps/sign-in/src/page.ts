@@ -421,9 +421,11 @@ export class SignInPage {
       account: who.chosen.account,
       wallet: who.wallet,
       key: r.key,
+      encryptionKey: r.encryptionKey,
       sequence: who.chosen.nextSequence,
       deadline: BigInt(deadline),
       chainId: BigInt(this.d.config.chainId),
+      contract: this.d.config.admissionContract,
     };
     const signature = await this.d.wallet.signAdmission(admission);
     if (recoverSigner(admission, signature) !== who.wallet) throw new WalletError("failed");

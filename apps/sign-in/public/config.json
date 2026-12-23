@@ -4,6 +4,7 @@
   "domain": "localhost",
   "relayUrl": "http://localhost:8788",
   "chainId": 31337,
+  "admissionContract": "0x00000000000000000000000000000000000000ad",
   "returnUrl": "isonomic://sign-in/done",
   "admissionSeconds": 600
 }

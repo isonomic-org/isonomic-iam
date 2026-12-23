@@ -1,5 +1,13 @@
 # Progress
 
+## 23 Dec 2026, the sign-in page's admission
+
+- The page asks the wallet for the account contract's type, `Admission`, with
+  the chain and the contract in the domain. The domain's name and version are
+  not final, and `config.json` holds a placeholder contract.
+- The computer's request is version 2: it brings an encryption key, covered by
+  the device key's proof. A version 1 request is refused; no app makes one.
+
 ## 23 Dec 2026, the end of a key log is kept for the recovery kit
 
 - Key log rule 6: the last 64 of the 4096 entries a log can hold are signed

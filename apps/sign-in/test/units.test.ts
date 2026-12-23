@@ -67,29 +67,56 @@ describe("EIP-712", () => {
   });
 });
 
+const enc = (n: number) => new Uint8Array([2, 4, ...new Uint8Array(64).fill(n)]);
+
 describe("admission", () => {
   const account = normalizeAddress("0x1111111111111111111111111111111111111111");
+  const contract = normalizeAddress(`0x${"ad".repeat(20)}`);
   const base = (wallet: FakeWallet): Admission => ({
     account,
     wallet: wallet.address,
     key: { alg: "ed25519", bytes: new Uint8Array(32).fill(7) },
+    encryptionKey: enc(7),
     sequence: 3n,
     deadline: 1_900_000_000n,
     chainId: 31337n,
+    contract,
   });
 
   it("is marked not frozen", () => {
     assert.equal(ADMISSION_FROZEN, false);
-    assert.equal(typedData(base(new FakeWallet())).domain.version, "0-draft");
   });
 
-  it("carries account, wallet, key, sequence, deadline and chain id as separate fields", () => {
+  it("hashes as the key log does", () => {
+    // The same values and digest as in crates/id-eth/tests/vouch.rs.
+    const of = (n: string) => normalizeAddress(`0x${n.repeat(20)}`);
+    const a: Admission = {
+      account: of("11"),
+      wallet: of("22"),
+      key: { alg: "ed25519", bytes: new Uint8Array(32).fill(0x33) },
+      encryptionKey: enc(0x44),
+      sequence: 5n,
+      deadline: 1_800_000_000n,
+      chainId: 31337n,
+      contract: of("55"),
+    };
+    assert.equal(
+      bytesToHex(admissionHash(a)),
+      "1b07eb3fabd858b3cfab306b955f8e344acb316eee3d6d7f6b28b41b4b10f00b",
+    );
+  });
+
+  it("names the chain and the contract in the domain and the rest in the message", () => {
     const w = new FakeWallet();
     const m = typedData(base(w)).message;
-    assert.deepEqual(Object.keys(m), ["account", "wallet", "key", "sequence", "deadline", "chainId"]);
+    assert.deepEqual(Object.keys(m), ["account", "wallet", "key", "encryptionKey", "sequence", "deadline"]);
     assert.equal(m.account, account);
     assert.equal(m.wallet, w.address);
     assert.equal(m.key, `0x01${"07".repeat(32)}`);
+    assert.equal(m.encryptionKey, `0x0204${"07".repeat(64)}`);
+    const d = typedData(base(w)).domain;
+    assert.equal(d.chainId, "31337");
+    assert.equal(d.verifyingContract, contract);
   });
 
   it("commits to every field", () => {
@@ -103,6 +130,8 @@ describe("admission", () => {
       { ...a, sequence: 4n },
       { ...a, deadline: a.deadline + 1n },
       { ...a, chainId: 1n },
+      { ...a, contract: account },
+      { ...a, encryptionKey: enc(8) },
     ];
     for (const c of changed) assert.notEqual(bytesToHex(admissionHash(c)), h);
   });
@@ -142,18 +171,26 @@ describe("what the page and id-core agree on", () => {
     const userCode = get("request_user_code");
     const computer = get("request_computer");
     const expires = Number(get("request_expires"));
-    const framed = frame(REQUEST_DOMAIN, requestMessage({ userCode, computer, key, expires }));
+    const encryptionKey = hexToBytes(get("request_enc"));
+    const framed = frame(REQUEST_DOMAIN, requestMessage({ userCode, computer, key, encryptionKey, expires }));
     assert.equal(bytesToHex(framed), get("request_framed"));
     const link = FakeComputer.link(`https://sign-in.test/?user_code=${userCode}`, {
-      v: 1,
+      v: 2,
       user_code: userCode,
       computer,
       alg: key.alg,
       key: toBase64Url(key.bytes),
+      enc: toBase64Url(encryptionKey),
       expires,
       proof: toBase64Url(hexToBytes(get("request_proof"))),
     });
-    assert.deepEqual(await readRequest(link, expires - 1), { userCode, computer, key, expires });
+    assert.deepEqual(await readRequest(link, expires - 1), {
+      userCode,
+      computer,
+      key,
+      encryptionKey,
+      expires,
+    });
   });
 });
 
@@ -179,6 +216,7 @@ describe("the computer's request", () => {
       assert.equal(r.userCode, "QWER-7788");
       assert.equal(r.computer, "Work laptop");
       assert.deepEqual(r.key.bytes, c.publicKey);
+      assert.deepEqual(r.encryptionKey, c.encryptionKey);
     });
   }
 
@@ -188,6 +226,28 @@ describe("the computer's request", () => {
     const req = await c.request(2000);
     req.key = (await other.request(2000)).key;
     assert.equal(await problem(FakeComputer.link(`${page}?user_code=QWER-7788`, req)), "bad_proof");
+  });
+
+  it("refuses another encryption key put in the request, or none of a known kind", async () => {
+    const c = await make("p256");
+    const link = (req: Record<string, unknown>) => FakeComputer.link(`${page}?user_code=QWER-7788`, req);
+    const req = await c.request(2000);
+    const other = await (await make("p256")).request(2000);
+    assert.equal(await problem(link({ ...req, enc: other.enc })), "bad_proof");
+    const { enc: _, ...without } = req;
+    assert.equal(await problem(link(without)), "malformed");
+    assert.equal(await problem(link({ ...req, v: 1 })), "malformed");
+    for (const bad of [
+      enc(7).subarray(1),
+      enc(7).subarray(0, 65),
+      new Uint8Array([1, ...enc(7).subarray(1)]),
+    ]) {
+      c.encryptionKey = new Uint8Array(bad);
+      assert.equal(await problem(link(await c.request(2000))), "malformed");
+    }
+    // The device key again.
+    c.encryptionKey = new Uint8Array([2, ...c.publicKey]);
+    assert.equal(await problem(link(await c.request(2000))), "malformed");
   });
 
   it("tells a browser that lacks the check from a changed link", async () => {
@@ -244,6 +304,7 @@ describe("config", () => {
       { ...good, privyAppId: "" },
       { ...good, relayUrl: "ftp://x" },
       { ...good, chainId: 0 },
+      { ...good, admissionContract: "0x12" },
       { ...good, returnUrl: "javascript:alert(1)" },
       null,
     ]) {
@@ -284,9 +345,11 @@ describe("the relay over HTTP", () => {
       account,
       wallet,
       key: { alg: "ed25519", bytes: new Uint8Array(32) },
+      encryptionKey: enc(1),
       sequence: 1n,
       deadline: 2n,
       chainId: 3n,
+      contract: account,
     };
     await new HttpRelay("https://relay.test", reply(202, {}, seen)).submit({ admission, signature: "0xab" });
     const sent = JSON.parse(String(seen[0]!.init!.body));
