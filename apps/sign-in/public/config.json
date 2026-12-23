@@ -6,5 +6,6 @@
   "chainId": 31337,
   "admissionContract": "0x00000000000000000000000000000000000000ad",
   "returnUrl": "isonomic://sign-in/done",
-  "admissionSeconds": 600
+  "admissionSeconds": 600,
+  "passkeyDomain": "localhost"
 }

@@ -83,10 +83,10 @@ fn a_log_that_went_on_after_the_account_was_made_round_trips() {
     // The wallet was bound, unbound and another bound: the account is at
     // the one the log binds now.
     let mut p = Person::new();
-    p.bind(&EthKey::generate());
+    p.bind_owner(&EthKey::generate());
     p.unbind();
     let wallet = EthKey::generate();
-    p.bind(&wallet);
+    p.bind_owner(&wallet);
     let account = p.local().connect_wallet(p.log.state()).expect("connect");
     assert_eq!(account.wallet_address(), Some(wallet.address()));
     round_trip(&p.state(account));
@@ -128,7 +128,7 @@ fn an_export_holds_the_documented_fields_and_no_secret() {
     let next = vec![Commitment::device(&keys[1].public_key()), kit];
     let add = Op::add(keys[0].public_key());
     let mut log = Log::create(Kind::Person, None, vec![add], next, 100, &keys[0]).expect("create");
-    let bind = vec![Op::Bind(wallet.bind(log.id()))];
+    let bind = vec![Op::Bind(wallet.bind_owner(log.id()))];
     let next = vec![Commitment::device(&keys[2].public_key()), kit];
     log.append(bind, next, 110, &keys[1], CHECKS).expect("bind");
     let account = iam_account::Account::local(log.id().clone());
@@ -186,8 +186,8 @@ fn export_refuses_settings_that_do_not_fit_the_log() {
     let account = state.account.unlink_wallet(p.log.state()).expect("unlink");
     round_trip(&p.state(account));
 
-    // A wallet account whose log binds another wallet now.
-    let (mut p, state) = wallet_state();
+    // An email account whose log binds another wallet now, no owner.
+    let (mut p, state) = email_state();
     p.bind(&EthKey::generate());
     assert_eq!(
         p.state(state.account).export(),

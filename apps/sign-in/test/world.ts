@@ -9,8 +9,10 @@ import { afterEach, beforeEach } from "node:test";
 import { normalizeAddress } from "../src/address.ts";
 import { type Config, TEST_PRIVY_APP_ID } from "../src/config.ts";
 import { SignInPage } from "../src/page.ts";
+import { Passkeys } from "../src/passkey.ts";
 import { HttpPrivy } from "../src/privy.ts";
 import { Wallet } from "../src/wallet.ts";
+import { FakeAuthenticator } from "./fakes/authenticator.ts";
 import { FakeComputer } from "./fakes/computer.ts";
 import { type Clock, FakePrivy } from "./fakes/privy-server.ts";
 import { FakeRelay } from "./fakes/relay.ts";
@@ -27,6 +29,9 @@ export interface World {
   relay: FakeRelay;
   wallet: FakeWallet;
   computer: FakeComputer;
+  /** The device's passkeys. Off unless a test turns it on. */
+  device: FakeAuthenticator;
+  passkeyDomain: string | undefined;
   root: HTMLElement;
   opened: string[];
   visible: boolean;
@@ -48,6 +53,8 @@ beforeEach(async () => {
     relay: new FakeRelay(),
     wallet: new FakeWallet(),
     computer,
+    device: new FakeAuthenticator(),
+    passkeyDomain: undefined,
     root,
     opened: [],
     visible: true,
@@ -70,6 +77,7 @@ export async function open(url?: URL): Promise<void> {
     admissionContract: CONTRACT,
     returnUrl: RETURN,
     admissionSeconds: 600,
+    ...(w.passkeyDomain ? { passkeyDomain: w.passkeyDomain } : {}),
   };
   await new SignInPage({
     root: w.root,
@@ -78,6 +86,7 @@ export async function open(url?: URL): Promise<void> {
     privy: new HttpPrivy(config),
     wallet: new Wallet(w.wallet),
     relay: w.relay,
+    passkeys: new Passkeys(w.device, w.passkeyDomain, w.device),
     now: () => w.clock.now,
     openLink: (href) => w.opened.push(href),
     pageVisible: () => w.visible,

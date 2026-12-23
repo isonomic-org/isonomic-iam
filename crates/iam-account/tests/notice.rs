@@ -128,7 +128,7 @@ fn bytes_that_are_not_a_notice_are_malformed() {
     let mut raw = RawNotice::of(signed.notice());
     raw.v = notice::VERSION + 1;
     assert_eq!(SignedNotice::from_envelope(raw.seal(&d2)), malformed);
-    for way in [0, 4, 9, 255] {
+    for way in [0, 5, 9, 255] {
         let mut raw = RawNotice::of(signed.notice());
         raw.way = way;
         assert_eq!(

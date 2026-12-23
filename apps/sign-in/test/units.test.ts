@@ -306,6 +306,9 @@ describe("config", () => {
       { ...good, chainId: 0 },
       { ...good, admissionContract: "0x12" },
       { ...good, returnUrl: "javascript:alert(1)" },
+      { ...good, passkeyDomain: "elsewhere.test" },
+      { ...good, domain: "notlocalhost" },
+      { ...good, passkeyDomain: "" },
       null,
     ]) {
       assert.throws(() => parseConfig(bad), ConfigError);
@@ -380,7 +383,7 @@ describe("the relay over HTTP", () => {
 
 describe("Privy over HTTP", () => {
   const config = { privyAppId: "app", privyBaseUrl: "https://privy.test" };
-  const session = { userId: "u", accessToken: "t" };
+  const session = { userId: "u", accessToken: "t", ownWallet: false, hasPasskey: false };
   const problem = (status: number) =>
     new HttpPrivy(config, async () => new Response("{}", { status }))
       .deviceVerify(session, "C", "approve")
@@ -409,5 +412,11 @@ describe("Privy over HTTP", () => {
     // Neither says anything about the code.
     assert.equal(await problem(408), "unavailable");
     assert.equal(await problem(429), "unavailable");
+  });
+
+  it("reads a connection dropped during the answer as a lost answer", async () => {
+    const cut = new ReadableStream({ pull: (c) => c.error(new TypeError("dropped")) });
+    const privy = new HttpPrivy(config, async () => new Response(cut, { status: 200 }));
+    await assert.rejects(privy.deviceVerify(session, "C", "approve"), { problem: "unavailable" });
   });
 });

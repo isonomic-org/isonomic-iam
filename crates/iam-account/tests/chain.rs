@@ -198,7 +198,7 @@ fn a_computer_signs_out_offline_by_removing_its_own_key() {
     let rec = Commitment::recovery(&w.kit.public_key());
     let next = vec![Commitment::device(&w.r1.public_key()), rec];
     let own = w.d2.public_key();
-    let state = sign_out_entry(&mut w.log, &own, next, 130, &w.r2, &[]).expect("out");
+    let state = sign_out_entry(&mut w.log, &w.d2, next, 130, &w.r2, &[]).expect("out");
     assert!(!state.keys.contains_key(&own));
     assert_eq!(state.seq, 3);
     assert_eq!(devices(&w.log).len(), 1);
@@ -208,13 +208,12 @@ fn a_computer_signs_out_offline_by_removing_its_own_key() {
     let next = vec![Commitment::device(&spare.public_key()), rec];
     let before = w.log.state().clone();
     assert_eq!(
-        sign_out_entry(&mut w.log, &own, next.clone(), 140, &w.r1, &[]),
+        sign_out_entry(&mut w.log, &w.d2, next.clone(), 140, &w.r1, &[]),
         Err(AccountError::NotADevice)
     );
     // A rotation key that is not committed is refused by the log.
-    let own = w.d1b.public_key();
     assert_eq!(
-        sign_out_entry(&mut w.log, &own, next, 140, &spare, &[]),
+        sign_out_entry(&mut w.log, &w.d1b, next, 140, &spare, &[]),
         Err(AccountError::Log(LogError::NotCommitted(4)))
     );
     assert_eq!(w.log.state(), &before);

@@ -133,8 +133,7 @@ impl World {
     pub fn sign_out(&mut self, device: &StoredKey, rotation: &StoredKey, at: u64) {
         let mut next = self.log.state().next.clone();
         next.retain(|c| c.key != fp(rotation));
-        sign_out_entry(&mut self.log, &device.public_key(), next, at, rotation, &[])
-            .expect("sign out");
+        sign_out_entry(&mut self.log, device, next, at, rotation, &[]).expect("sign out");
     }
 
     /// The digest of the entry at `seq`.
@@ -196,6 +195,7 @@ impl RawNotice {
                 JoinWay::EmailCode => 1,
                 JoinWay::RecoveryKit => 2,
                 JoinWay::Approval => 3,
+                JoinWay::Wallet => 4,
             },
         }
     }

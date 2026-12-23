@@ -12,7 +12,7 @@
 //! line already in it is a change of format.
 
 use iam_account::notice::{self, Notice, SignedNotice};
-use iam_account::JoinWay;
+use iam_account::{Account, JoinWay, WalletJoin};
 use id_core::log::{self, BindingCheck, Commitment, Entry, Genesis, Kind, Log, Op};
 use id_core::transfer::{self, Consent, SignedConsent};
 use id_core::{from_cbor, to_cbor, PrincipalId, Signed, Signer};
@@ -81,6 +81,7 @@ impl Writer {
             ops,
             next,
             at: 100 + 10 * seq,
+            vouch: None,
         };
         let payload = to_cbor(&entry).expect("encode");
         let signed = Signed::seal(log::DOMAIN, payload, signer).expect("seal");
@@ -113,6 +114,34 @@ fn person() -> Log {
         w.push(None, vec![op], next(n + 1), &key(n));
     }
     w.log()
+}
+
+/// A person whose owner wallet let a second computer in.
+fn wallet_joined() -> Log {
+    let first = Op::add(key(61).public_key());
+    let mut w = Writer::start(Kind::Person, None, &key(61), first, next(62));
+    let wallet = EthKey::from_seed(&[9; 32]);
+    let owner = wallet.bind_owner(w.log().id());
+    w.push(None, vec![Op::Bind(owner)], next(63), &key(62));
+    let mut log = w.log();
+    let account = Account::local(log.id().clone())
+        .connect_wallet(log.state())
+        .expect("wallet account");
+    let join = WalletJoin {
+        account: wallet.address(),
+        wallet: wallet.address(),
+        identity: log.id().clone(),
+        device_key: key(64).public_key(),
+        rotation_key: key(65).public_key().fingerprint(),
+        seq: 2,
+        deadline: 900,
+        chain_id: 8453,
+    };
+    let sig = wallet.sign_message(&join.message());
+    account
+        .join_by_wallet(&mut log, &join, &sig, 8453, 120, &key(64))
+        .expect("join");
+    log
 }
 
 /// An app that moves from one owner to another.
@@ -160,7 +189,7 @@ fn records() -> Vec<(String, Vec<u8>)> {
     // is put in by hand, since this log has no such join.
     let joined = key(2).public_key();
     let by_code = Notice::of(&person, &joined, JoinWay::EmailCode).expect("notice");
-    for (name, way) in WAYS {
+    for (name, way) in WAYS.into_iter().filter(|(_, w)| *w != JoinWay::Wallet) {
         let notice = Notice {
             way,
             ..by_code.clone()
@@ -168,13 +197,22 @@ fn records() -> Vec<(String, Vec<u8>)> {
         let signed = notice.sign(&key(2)).expect("sign");
         put(format!("notice.{name}"), signed.to_bytes().expect("bytes"));
     }
+
+    let joined = wallet_joined();
+    for (n, entry) in joined.entries().iter().enumerate() {
+        put(format!("log.joined.{n}"), entry.to_bytes().expect("bytes"));
+    }
+    let by_wallet = Notice::of(&joined, &key(64).public_key(), JoinWay::Wallet).expect("notice");
+    let signed = by_wallet.sign(&key(64)).expect("sign");
+    put("notice.wallet".into(), signed.to_bytes().expect("bytes"));
     out
 }
 
-const WAYS: [(&str, JoinWay); 3] = [
+const WAYS: [(&str, JoinWay); 4] = [
     ("email-code", JoinWay::EmailCode),
     ("recovery-kit", JoinWay::RecoveryKit),
     ("approval", JoinWay::Approval),
+    ("wallet", JoinWay::Wallet),
 ];
 
 fn frozen() -> Vec<(String, Vec<u8>)> {
