@@ -119,9 +119,12 @@ fn kinds(log: &Log, r: &mut Reader<'_>) {
         Err(AccountError::OtherIdentity)
     );
     let strict = by_email
-        .set_strict(r.byte() & 1 == 1)
+        .with_strict_sign_in(r.byte() & 1 == 1)
         .expect("an email account");
-    assert_eq!(strict.admit(JoinWay::EmailCode).is_ok(), !strict.strict());
+    assert_eq!(
+        strict.admit(JoinWay::EmailCode).is_ok(),
+        !strict.strict_sign_in()
+    );
     let _ = strict.sign_out_guard(state.keys.len(), r.byte() & 1 == 1);
 }
 
@@ -144,7 +147,7 @@ fn step(log: &mut Log, r: &mut Reader<'_>) {
         0 => {
             let login = subject.fingerprint();
             let mut next = without(&[signed_by]);
-            next.extend([Commitment::device(&other), managed::managed(login)]);
+            next.extend([Commitment::device(&other), managed::commitment(login)]);
             let next = if exact { next } else { commitments(r) };
             managed::commit_managed_entry(log, login, next, at, signer, &checks)
                 .cloned()

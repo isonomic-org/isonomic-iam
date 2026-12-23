@@ -3,7 +3,9 @@
 
 //! The words and codes of every account refusal, and the fixed words the account shows.
 
-use iam_account::managed::{admit_entry, commit_managed_entry, managed, remove_managed_entry};
+use iam_account::managed::{
+    admit_entry, commit_managed_entry, commitment as managed, remove_managed_entry,
+};
 use iam_account::managed::{Handover, Joining};
 use iam_account::{
     sign_out_entry, Account, AccountError, AccountKind, Email, JoinWay, Reach, Step, WalletRefusal,
@@ -377,7 +379,7 @@ fn sign_in_and_kind_refusals_have_their_words() {
         "already_signed_in",
     );
     assert_refusal(
-        local.set_strict(true),
+        local.with_strict_sign_in(true),
         "not signed in to an account",
         "not_signed_in",
     );
@@ -457,7 +459,7 @@ fn joining_and_reach_refusals_have_their_words() {
         .local()
         .sign_in_with_email(email("ana@example.com"))
         .expect("sign in");
-    let strict = account.set_strict(true).expect("strict");
+    let strict = account.with_strict_sign_in(true).expect("strict");
     assert_refusal(
         strict.admit(JoinWay::EmailCode),
         "the recovery kit or an approval from another computer is needed",

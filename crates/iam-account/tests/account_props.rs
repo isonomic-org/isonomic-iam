@@ -114,7 +114,7 @@ fn expected_admission(
 }
 
 fn check_join(account: &Account) {
-    let (kind, strict) = (account.kind(), account.strict());
+    let (kind, strict) = (account.kind(), account.strict_sign_in());
     assert_eq!(account.join_rule(), JoinRule::of(kind, strict));
     if let Ok(rule) = account.join_rule() {
         assert_eq!(rule.refusal().is_some(), !rule.admits(JoinWay::EmailCode));
@@ -153,10 +153,10 @@ fn the_join_rule_over_every_kind_switch_and_way() {
         check_join(account);
     }
     for strict in [false, true] {
-        let account = mail.set_strict(strict).expect("strict");
+        let account = mail.with_strict_sign_in(strict).expect("strict");
         check_join(&account);
         let linked = account.link_wallet(p.log.state()).expect("link");
-        assert_eq!(linked.strict(), strict, "linking keeps the switch");
+        assert_eq!(linked.strict_sign_in(), strict, "linking keeps the switch");
         check_join(&linked);
     }
     for kind in [AccountKind::Local, AccountKind::Email, AccountKind::Wallet] {
@@ -190,7 +190,7 @@ impl Model {
         assert_eq!(account.methods().email, self.email);
         assert_eq!(account.methods().wallet, self.wallet);
         assert_eq!(account.methods().managed_key, self.managed);
-        assert_eq!(account.strict(), self.strict);
+        assert_eq!(account.strict_sign_in(), self.strict);
         let own = (self.kind == AccountKind::Wallet)
             .then_some(self.wallet)
             .flatten();
@@ -298,7 +298,7 @@ fn run(account: &Account, op: &Change, log: &id_core::log::State) -> Result<Acco
         Change::AddEmail(e) => account.add_email(e),
         Change::NewEmail(e) => account.change_email(e),
         Change::RemoveEmail => account.remove_email(),
-        Change::Strict(on) => account.set_strict(on),
+        Change::Strict(on) => account.with_strict_sign_in(on),
     }
 }
 

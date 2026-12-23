@@ -50,7 +50,7 @@ fn a_local_identity_round_trips() {
 #[test]
 fn an_email_account_round_trips_with_every_setting() {
     let (_, state) = email_state();
-    assert!(state.account.strict() && state.managed_key.is_some());
+    assert!(state.account.strict_sign_in() && state.managed_key.is_some());
     assert!(state.account.methods().wallet.is_some());
     round_trip(&state);
 
@@ -234,7 +234,7 @@ fn exports_match_the_vectors_file() {
                 state.account.methods().email,
                 Some(email("Ana@example.com"))
             );
-            assert!(state.account.strict() && state.reach.only_this_device);
+            assert!(state.account.strict_sign_in() && state.reach.only_this_device);
             assert!(state.account.methods().wallet.is_some());
             assert!(state.managed_key.is_some());
             assert_eq!(state.log.state().seq, 2);

@@ -7,7 +7,7 @@
 #![allow(dead_code)]
 
 use iam_account::managed::{
-    admission_next, admit_entry, commit_managed_entry, managed, Handover, Joining,
+    admission_next, admit_entry, commit_managed_entry, commitment as managed, Handover, Joining,
 };
 use iam_account::notice::{self, Notice, SignedNotice};
 use iam_account::{sign_out_entry, JoinWay};

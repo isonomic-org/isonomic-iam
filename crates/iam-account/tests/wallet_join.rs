@@ -404,7 +404,7 @@ fn an_email_account_never_takes_a_wallet_signature() {
     let linked = by_email.link_wallet(w.log.state()).expect("link");
     for strict in [false, true] {
         for account in [&by_email, &linked] {
-            let account = account.set_strict(strict).expect("strict");
+            let account = account.with_strict_sign_in(strict).expect("strict");
             let wrong = Err(AccountError::WrongKind(AccountKind::Email));
             assert_eq!(account.admit(JoinWay::Wallet), wrong);
             let got = account.admit_by_wallet(&w.log, &join, &sig, CHAIN, NOW);

@@ -88,7 +88,7 @@ approve another computer.
 
 ## Strict sign-in
 
-A switch on an email account, **off by default** (`Account::set_strict`).
+A switch on an email account, **off by default** (`Account::with_strict_sign_in`).
 
 - **Off:** the email code alone signs a new computer in. Whoever can read
   the person's email can add a computer, and every other computer is told.

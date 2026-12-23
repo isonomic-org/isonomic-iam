@@ -79,6 +79,7 @@ fn address_text(address: &Address) -> String {
 impl WalletJoin {
     /// The exact bytes the wallet signs as a personal message: plain text,
     /// one field a line, so the wallet shows the person what they agree to.
+    #[must_use]
     pub fn message(&self) -> Vec<u8> {
         let alg = match self.device_key.alg {
             id_core::KeyAlg::Ed25519 => "ed25519",
@@ -135,6 +136,7 @@ pub enum WalletRefusal {
 
 impl WalletRefusal {
     /// A short name that never changes, as [`AccountError::code`].
+    #[must_use]
     pub fn code(self) -> &'static str {
         match self {
             WalletRefusal::WrongAccount => "wallet_join_wrong_account",
