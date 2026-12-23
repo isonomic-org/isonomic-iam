@@ -7,8 +7,8 @@
   wallet's signature when no other computer is left.
 - That entry's format is still a draft. A key log takes it only in a build
   with the feature `wallet-join-draft` of `id-core`; a normal build refuses
-  it, and CI checks that. The program takes signatures for a test chain
-  only.
+  it, and CI checks that. The program keeps a wallet account's log only
+  when its wallet signed for a test chain.
 - Signing out of the only computer and coming back is tested from beginning
   to end, by email code and by wallet, without a recovery kit.
 

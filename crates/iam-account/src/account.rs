@@ -5,7 +5,7 @@
 
 use crate::{AccountError, AnchorStatus, ChainStatus, Network, Reach};
 use id_core::log::State;
-use id_core::{Digest, PrincipalId};
+use id_core::{Digest, PrincipalId, WALLET_JOIN_DRAFT};
 use id_eth::Address;
 use std::fmt;
 use std::str::FromStr;
@@ -546,7 +546,7 @@ impl Account {
             return Ok(SignOutGuard::Proceed);
         }
         Ok(match self.kind {
-            AccountKind::Wallet => SignOutGuard::WarnWalletBringsBack,
+            AccountKind::Wallet if WALLET_JOIN_DRAFT => SignOutGuard::WarnWalletBringsBack,
             AccountKind::Email if !self.strict => SignOutGuard::WarnEmailBringsBack,
             _ => SignOutGuard::SaveKitFirst,
         })

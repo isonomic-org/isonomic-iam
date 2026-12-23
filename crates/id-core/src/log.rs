@@ -370,18 +370,18 @@ impl State {
     /// so in a normal build: the format is a draft, for test builds with the
     /// feature `wallet-join-draft`.
     fn vouched(&self, entry: &Entry, signer: &PublicKey, checks: &[&dyn BindingCheck]) -> bool {
-        let read = cfg!(feature = "wallet-join-draft");
-        let new = entry.newcomer(&self.next, signer).filter(|_| read);
-        new.is_some_and(|new| {
-            let binding = self.bindings.get(&new.vouch.scheme);
-            let check = checks.iter().find(|c| c.scheme() == new.vouch.scheme);
-            self.owners.contains(&new.vouch.scheme)
-                && !self.keys.contains_key(new.key)
-                && entry.at <= new.vouch.deadline
-                && binding
-                    .zip(check)
-                    .is_some_and(|(b, c)| c.vouches(&self.id, b, &new))
-        })
+        let new = entry.newcomer(&self.next, signer);
+        crate::WALLET_JOIN_DRAFT
+            && new.is_some_and(|new| {
+                let binding = self.bindings.get(&new.vouch.scheme);
+                let check = checks.iter().find(|c| c.scheme() == new.vouch.scheme);
+                self.owners.contains(&new.vouch.scheme)
+                    && !self.keys.contains_key(new.key)
+                    && entry.at <= new.vouch.deadline
+                    && binding
+                        .zip(check)
+                        .is_some_and(|(b, c)| c.vouches(&self.id, b, &new))
+            })
     }
 
     fn run(&mut self, entry: Entry, checks: &[&dyn BindingCheck]) -> Result<(), LogError> {

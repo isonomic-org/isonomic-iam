@@ -7,6 +7,7 @@
 use crate::WalletJoin;
 use crate::{Account, AccountError, AccountKind};
 use id_core::log::Role;
+use id_core::WALLET_JOIN_DRAFT;
 
 /// Who can change the account: a holder of one of its rotation keys, or a
 /// wallet account's own wallet, whose signature lets a computer in.
@@ -98,13 +99,14 @@ impl JoinRule {
         }
     }
 
-    /// True when `way` gets a new computer in under this rule.
+    /// True when `way` gets a new computer in under this rule. The wallet
+    /// does in test builds only ([`WALLET_JOIN_DRAFT`]).
     #[must_use]
     pub fn admits(self, way: JoinWay) -> bool {
         match way {
             JoinWay::RecoveryKit | JoinWay::Approval => true,
             JoinWay::EmailCode => self == JoinRule::EmailCodeAlone,
-            JoinWay::Wallet => self == JoinRule::WalletKitOrApproval,
+            JoinWay::Wallet => WALLET_JOIN_DRAFT && self == JoinRule::WalletKitOrApproval,
         }
     }
 
@@ -160,12 +162,15 @@ impl Account {
     /// code where it is not enough: [`AccountError::NeedsKitOrApproval`]
     /// from an email account with strict sign-in on, and
     /// [`AccountError::WrongKind`] from a wallet account. For the wallet's
-    /// signature, [`AccountError::WrongKind`] from an email account.
+    /// signature, [`AccountError::WrongKind`] from an email account, and
+    /// [`AccountError::NeedsKitOrApproval`] from a wallet account in a
+    /// normal build ([`WALLET_JOIN_DRAFT`]).
     pub fn admit(&self, way: JoinWay) -> Result<Admission, AccountError> {
         let rule = self.join_rule()?;
         if !rule.admits(way) {
             return Err(match (self.kind(), way) {
-                (AccountKind::Email, JoinWay::EmailCode) => AccountError::NeedsKitOrApproval,
+                (AccountKind::Email, JoinWay::EmailCode)
+                | (AccountKind::Wallet, JoinWay::Wallet) => AccountError::NeedsKitOrApproval,
                 (kind, _) => AccountError::WrongKind(kind),
             });
         }

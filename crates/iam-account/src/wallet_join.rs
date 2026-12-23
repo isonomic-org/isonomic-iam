@@ -168,7 +168,8 @@ impl Account {
     ///
     /// [`AccountError::NotSignedIn`] for a local identity,
     /// [`AccountError::WrongKind`] for an email account, strict sign-in on
-    /// or off, [`AccountError::OtherIdentity`] when `log` is another
+    /// or off, [`AccountError::NeedsKitOrApproval`] in a normal build
+    /// ([`id_core::WALLET_JOIN_DRAFT`]), [`AccountError::OtherIdentity`] when `log` is another
     /// identity's, and [`AccountError::WalletJoin`] with the reason
     /// otherwise. The checks run in the order of [`WalletRefusal`]'s
     /// variants; [`WalletRefusal::OtherComputer`] is only given by

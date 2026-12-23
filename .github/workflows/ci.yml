@@ -121,7 +121,11 @@ jobs:
       # Every other job turns on all features, test builds' too. A normal
       # build must refuse the entry whose format is a draft.
       - name: A normal build takes no draft entry
-        run: cargo test -p id-core --test wallet_switch --locked
+        run: |
+          cargo test -p id-core --test wallet_switch --locked
+          cargo test -p iam-bench --test wallet_way --locked
+          features="$(cargo tree -e normal,features -i id-core --locked)"
+          if grep wallet-join-draft <<<"$features"; then exit 1; fi
 
   docs:
     name: docs
