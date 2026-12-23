@@ -165,6 +165,7 @@ is shown, the account works out whether the person could get back in
 | Last computer, no kit, wallet account | A warning: the wallet brings the account back. If the log no longer has it as the owner, the kit is to be saved first (`Account::sign_out_guard_checked`). |
 | Last computer, no kit, email account with Strict sign-in off | A warning: signing in by email brings the account back. |
 | Last computer, no kit, email account with Strict sign-in on | The kit is to be saved first. Nothing else would bring the account back. |
+| Last computer, no kit, a log with no room left for another computer's entry | The same, for every account (`Account::sign_out_guard_checked`). |
 
 ## The chain line
 

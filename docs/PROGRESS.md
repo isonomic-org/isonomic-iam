@@ -15,7 +15,11 @@
 - Only a wallet that agreed to it when it was bound can do this
   (`EthKey::bind_owner`), so a wallet linked to an email account cannot.
   Only a person's log has one, and any entry the recovery kit signs ends it
-  until it is bound again. `sign_out_guard_checked` reads that from the log.
+  until it is bound again. `sign_out_guard_checked` reads that from the log,
+  and whether the log has room for a way back.
+- An owner wallet that is not the account's is seen by every computer
+  (`Account::wrong_owner`) and ends with the computer that is removed
+  (`Account::remove_computer`).
 - `id-eth`: `recover_strict` refuses high-`s` signatures.
 
 ## 23 Dec 2026, the end of a key log is kept for the recovery kit

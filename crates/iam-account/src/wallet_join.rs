@@ -23,7 +23,7 @@
 //! key log rule 2 takes in place of a rotation key.
 
 use crate::{Account, AccountError, Admission, JoinWay, SignOutGuard};
-use id_core::log::{Entry, Log, Op, Vouch};
+use id_core::log::{Entry, Log, Op, Vouch, MAX_ENTRIES, RECOVERY_ENTRIES};
 use id_core::{from_cbor, PublicKey, Signer, Timestamp};
 use id_eth::{EthBinding, SigError};
 pub use id_eth::{WalletJoin, WALLET_JOIN_HEADER};
@@ -139,7 +139,10 @@ impl Account {
     /// As [`Account::sign_out_guard`], with the computers counted in `log`
     /// and, for a wallet account, a look at whether its wallet can bring it
     /// back: where the log no longer has it as the owner, nothing but the
-    /// recovery kit does, so the kit is to be saved first.
+    /// recovery kit does, so the kit is to be saved first. The same holds
+    /// for either kind once the log is so long that, after this computer's
+    /// sign-out, the next entry is one of the last, which only the recovery
+    /// kit may sign.
     ///
     /// # Errors
     ///
@@ -155,8 +158,12 @@ impl Account {
         self.same_identity(state)?;
         let owner = id_eth::owner_address(state);
         let back = owner.is_some() && owner == self.wallet_address();
+        // The sign-out takes the next position and the way back the one after.
+        let kits = (MAX_ENTRIES - RECOVERY_ENTRIES) as u64;
+        let room = state.seq.saturating_add(2) < kits;
         Ok(match guard {
-            SignOutGuard::WarnWalletBringsBack if !back => SignOutGuard::SaveKitFirst,
+            SignOutGuard::WarnWalletBringsBack if !back || !room => SignOutGuard::SaveKitFirst,
+            SignOutGuard::WarnEmailBringsBack if !room => SignOutGuard::SaveKitFirst,
             other => other,
         })
     }

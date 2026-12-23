@@ -51,6 +51,7 @@
 //! | The account, its kind and its sign-in methods | [`Account`], [`AccountKind`], [`SignInMethods`], [`Method`], [`Email`] |
 //! | Letting a new computer in | [`Account::admit`], [`JoinRule`], [`JoinWay`], [`Admission`] |
 //! | The owner wallet's signature | [`Account::join_by_wallet`], [`Account::admit_by_wallet`], [`WalletJoin`], [`WalletRefusal`] |
+//! | An owner wallet that is not the account's | [`Account::wrong_owner`], [`Account::remove_computer`], [`WRONG_OWNER_NOTICE`] |
 //! | Who outranks whom | [`KeyHolder`] |
 //! | The email login's key in the log | [`managed`] |
 //! | The computers in the account and the notice | [`devices`], [`Device`], [`NEW_COMPUTER_NOTICE`], [`notice::Shown`] |
@@ -97,6 +98,7 @@ mod export;
 mod join;
 pub mod managed;
 pub mod notice;
+mod owner;
 mod reach;
 mod status;
 mod wallet_join;
@@ -105,6 +107,7 @@ pub use account::{Account, AccountKind, Email, Method, SignInMethods, SignOutGua
 pub use devices::{devices, sign_out_entry, sign_out_next, Device, NEW_COMPUTER_NOTICE};
 pub use export::{AccountState, ExportError, EXPORT_FORMAT, EXPORT_VERSION, MAX_EXPORT_BYTES};
 pub use join::{Admission, JoinRule, JoinWay, KeyHolder};
+pub use owner::WRONG_OWNER_NOTICE;
 pub use reach::{Gate, Reach, Step};
 pub use status::{anchor_status, confirmed_len, Anchor, AnchorStatus, ChainStatus, Network};
 pub use wallet_join::{WalletJoin, WalletRefusal, WALLET_JOIN_HEADER};

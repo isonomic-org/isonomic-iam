@@ -96,6 +96,11 @@ email login keeps, because the address is in no log. The email login says
 so the next time it is asked; until then the address is what the computer
 shows, as it was before the export.
 
+A log can have an owner wallet that is not the account's, since any computer
+in the account can bind one. An account in that state is written and read
+like any other, and `Account::wrong_owner` names the wallet; the computer
+asks it after an import (`docs/wallet-join.md`).
+
 Writing an export applies the same checks, so what is written is what
 reads back. An email account whose log has stopped binding its wallet is
 exported after the wallet is unlinked.

@@ -164,5 +164,28 @@ log holds already and no new signature from the wallet. Show the person the
 address first: it has to be their wallet. Unbinding the wallet, or binding
 one without the last line, ends the owner too.
 
+### An owner that is not the account's
+
+A wallet bound by a computer stays bound after that computer is removed, and
+the log does not say which computer bound it. So the account decides: a
+wallet account's only rightful owner is the wallet it lives at, and an email
+account has none.
+
+- **Every computer sees it.** `Account::wrong_owner` gives the log's owner
+  wallet when it is not the account's. A computer asks after reading new
+  entries and after an import, and shows "A wallet that is not this
+  account's can add computers" (`WRONG_OWNER_NOTICE`).
+- **Removing a computer ends it.** `Account::remove_computer` gives the
+  changes for the entry: the computer's key goes, and with it such a wallet.
+  `Account::end_wrong_owner` gives the second part alone.
+- **The account's own wallet comes back** from its earlier binding in the
+  log, with no new signature: as the owner for a wallet account, unless the
+  kit or an unbinding had ended it before, and as one more key for an email
+  account. Without such a binding, the wallet is only unbound.
+
+### No way back
+
 Until it is bound again, only the kit or another computer brings the account
-back, and `Account::sign_out_guard_checked` says so.
+back, and `Account::sign_out_guard_checked` says so. It says the same once
+the log is so long that the entry after the sign-out is one only the kit
+may sign.

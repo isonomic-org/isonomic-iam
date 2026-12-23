@@ -217,7 +217,9 @@ impl Wire {
     ) -> Result<Account, AccountError> {
         let mut account = local.sign_in_with_email(email.ok_or(AccountError::NoEmail)?)?;
         if self.wallet.is_some() {
-            account = account.link_wallet(state)?;
+            // As an owner too: another computer can bind it so later, and
+            // `Account::wrong_owner` reports it.
+            account = account.with_linked(state)?;
         }
         account.with_strict_sign_in(self.strict)
     }
@@ -271,6 +273,10 @@ impl AccountState {
     /// the log does not prove or the account's own steps would not allow.
     /// What it cannot prove is that the email address is the one the
     /// email login keeps; the email login says so when it is next asked.
+    ///
+    /// The log may have an owner wallet that is not the account's. That is
+    /// a state a real account can be in, so it is read, and the caller asks
+    /// [`Account::wrong_owner`] after an import as after any other read.
     pub fn import(bytes: &[u8], checks: &[&dyn BindingCheck]) -> Result<Self, ExportError> {
         if bytes.len() > MAX_EXPORT_BYTES {
             return Err(ExportError::TooLarge);

@@ -217,11 +217,9 @@ fn settings_the_log_does_not_bear_out_are_refused() {
     let fingerprint = Some(Value::Bytes(vec![9; 32]));
     let mk = with(&good, "mk", fingerprint.clone());
     assert_eq!(refused(&mk), ExportError::ManagedKey);
-    // Called an email account, its owner wallet would be a linked one:
-    // refused.
+    // Called an email account, it has no managed key.
     let as_email = with(&good, "kind", text("email"));
-    let owner = ExportError::Settings(AccountError::OwnerWallet);
-    assert_eq!(refused(&as_email), owner);
+    assert_eq!(refused(&as_email), ExportError::Inconsistent);
 
     // An email account: the address in its kept form, the managed key
     // marked, the wallet the log's, the fingerprint a commitment.

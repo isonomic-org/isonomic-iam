@@ -401,8 +401,14 @@ impl Account {
     /// [`AccountError::OwnerWallet`] when it binds one as the owner.
     pub fn link_wallet(&self, log: &State) -> Result<Self, AccountError> {
         self.need(AccountKind::Email)?;
-        let wallet = self.bound_wallet(log)?;
+        self.bound_wallet(log)?;
         self.no_owner(log)?;
+        self.with_linked(log)
+    }
+
+    /// An email account with the wallet `log` binds linked, an owner or not.
+    pub(crate) fn with_linked(&self, log: &State) -> Result<Self, AccountError> {
+        let wallet = self.bound_wallet(log)?;
         let mut next = self.clone();
         next.methods.wallet = Some(wallet);
         Ok(next)
