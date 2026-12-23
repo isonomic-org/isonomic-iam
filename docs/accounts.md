@@ -63,7 +63,8 @@ Which of them an account accepts (`Account::admit`):
 
 Whichever way is used, every computer already in the account shows
 **"A new computer signed in to your account"** as soon as it reads the
-change (`new_computers`, `NEW_COMPUTER_NOTICE`). When the email login
+change, or when it is sent a signed notice of it first, and only once for
+each sign-in (`notice::Shown`, `NEW_COMPUTER_NOTICE`). When the email login
 signed the computer in, it also sends an email saying so. A sign-in the
 person did not make is therefore seen, and the recovery kit can undo it.
 
@@ -76,7 +77,7 @@ approve another computer.
 
 ## Strict sign-in
 
-A switch on an email account, **off by default** (`Account::set_strict`).
+A switch on an email account, **off by default** (`Account::with_strict_sign_in`).
 
 - **Off:** the email code alone signs a new computer in. Whoever can read
   the person's email can add a computer, and every other computer is told.
@@ -153,11 +154,12 @@ is shown, the account works out whether the person could get back in
 | Last computer, no kit, email account with Strict sign-in off | A warning: signing in by email brings the account back. |
 | Last computer, no kit, email account with Strict sign-in on | The kit is to be saved first. Nothing else would bring the account back. |
 
-A computer that signed itself out may sign in by email again later, with
-the same device key; the account's other computers show it as a new
-computer, as for any sign-in. A computer taken out of the account any other
-way, by the recovery kit or by another computer, is not let back in by
-email (`managed::admit_entry`).
+The computer proves it holds the device key it takes out, so it can sign out
+only itself. A device key taken out of an account stays out
+(`managed::admit_entry`): a computer that signs in by email again later does
+so with new keys, and the account's other computers show it as a new
+computer. They also show every computer that is taken out (`review`), since
+the log does not say which computer signed the removal.
 
 ## The chain line
 

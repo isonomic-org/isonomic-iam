@@ -24,11 +24,18 @@ use id_core::{from_cbor, Digest, PublicKey, Signed, Signer, Timestamp};
 
 /// The managed key's commitment, by the fingerprint of its rotation key:
 /// a commitment under the role `device`, like a computer's.
-pub fn managed(key: Digest) -> Commitment {
+#[must_use]
+pub fn commitment(key: Digest) -> Commitment {
     Commitment {
         key,
         role: Role::Device,
     }
+}
+
+/// The managed key's commitment, by the fingerprint of its rotation key.
+#[deprecated(note = "use `managed::commitment`")]
+pub fn managed(key: Digest) -> Commitment {
+    commitment(key)
 }
 
 pub(crate) fn role_of(state: &State, key: &Digest) -> Option<Role> {
@@ -48,7 +55,7 @@ pub(crate) fn role_in(next: &[Commitment], key: &Digest) -> Option<Role> {
 /// any other role.
 fn commits_once(next: &[Commitment], key: Digest) -> bool {
     let mut found = next.iter().filter(|c| c.key == key);
-    found.next() == Some(&managed(key)) && found.next().is_none()
+    found.next() == Some(&commitment(key)) && found.next().is_none()
 }
 
 /// The commitments in `next` under `role`, sorted.
@@ -58,7 +65,7 @@ fn of_role(next: &[Commitment], role: Role) -> Vec<Commitment> {
     out
 }
 
-fn sorted(next: &[Commitment]) -> Vec<Commitment> {
+pub(crate) fn sorted(next: &[Commitment]) -> Vec<Commitment> {
     let mut out = next.to_vec();
     out.sort();
     out
@@ -71,6 +78,7 @@ fn committed(state: &State, key: &Digest) -> bool {
 /// True when the log's current commitments include `key` as a managed key.
 /// The log cannot tell a managed key from a computer's rotation key, so
 /// `key` is the fingerprint the email login reported.
+#[must_use]
 pub fn has_managed(state: &State, key: &Digest) -> bool {
     role_of(state, key) == Some(Role::Device)
 }
@@ -157,6 +165,7 @@ pub struct Joining {
 /// The commitments after an admission: the current ones, with the managed
 /// key `keys.now` swapped for `keys.then` and the joining computer's first
 /// rotation key added. Every other commitment stays as it was.
+#[must_use]
 pub fn admission_next(state: &State, keys: Handover, rotation: Digest) -> Vec<Commitment> {
     let mut next: Vec<Commitment> = state
         .next
@@ -164,7 +173,7 @@ pub fn admission_next(state: &State, keys: Handover, rotation: Digest) -> Vec<Co
         .filter(|c| c.key != keys.now)
         .copied()
         .collect();
-    next.push(managed(keys.then));
+    next.push(commitment(keys.then));
     next.push(Commitment {
         key: rotation,
         role: Role::Device,
@@ -183,47 +192,16 @@ pub(crate) fn decoded(log: &Log) -> Vec<(Entry, &Signed)> {
         .collect()
 }
 
-/// True when `entry`, read after `prev`, is a computer signing itself out
-/// as [`crate::sign_out_entry`] writes it: it removes `key` and does
-/// nothing else, it is signed by a rotation key committed under the role
-/// `device`, and its commitments are exactly the ones before without the
-/// signing key's.
-fn signs_itself_out(prev: &Entry, entry: &Entry, signed: &Signed, key: &PublicKey) -> bool {
-    let signer = signed.signer().fingerprint();
-    if role_in(&prev.next, &signer) != Some(Role::Device)
-        || entry.ops != [Op::RemoveKey(key.clone())]
-    {
-        return false;
-    }
-    let kept: Vec<Commitment> = prev
-        .next
-        .iter()
-        .filter(|c| c.key != signer)
-        .copied()
-        .collect();
-    sorted(&kept) == sorted(&entry.next)
-}
-
-/// True when an entry before position `end` took `key` out of the account
-/// other than by the computer signing itself out: the recovery kit removed
-/// it, another computer did, or the entry did more than a sign-out. Such a
-/// computer stays out for good. A computer that only ever signed itself out
-/// may come back.
+/// True when an entry before position `end` took `key` out of the account.
+/// The log does not say which computer signed a removal, so every removal
+/// counts: a device key taken out stays out.
 pub(crate) fn taken_out_before(entries: &[(Entry, &Signed)], key: &PublicKey, end: u64) -> bool {
-    entries.iter().enumerate().any(|(i, (entry, signed))| {
-        if entry.seq >= end
-            || !entry
+    entries.iter().any(|(entry, _)| {
+        entry.seq < end
+            && entry
                 .ops
                 .iter()
                 .any(|op| matches!(op, Op::RemoveKey(k) if k == key))
-        {
-            return false;
-        }
-        let prev = i
-            .checked_sub(1)
-            .map(|j| &entries[j].0)
-            .filter(|p| p.seq + 1 == entry.seq);
-        !prev.is_some_and(|p| signs_itself_out(p, entry, signed, key))
     })
 }
 
@@ -234,12 +212,11 @@ pub(crate) fn taken_out_before(entries: &[(Entry, &Signed)], key: &PublicKey, en
 /// in any order, so every other computer's commitment and the recovery
 /// commitments stay as they were. `managed_key` must be `keys.now`.
 ///
-/// A computer that signed itself out ([`crate::sign_out_entry`]) and kept
-/// its device key may come back this way, as
-/// [`crate::SignOutGuard::WarnEmailBringsBack`] promises. A device key that
-/// was ever taken out any other way (by the recovery kit, by another
-/// computer, or by an entry that did more than a sign-out) is refused: a
-/// computer removed from the account does not come back by email.
+/// A device key that was ever taken out of the account is refused, whoever
+/// took it out: a computer removed from the account does not come back
+/// unnoticed. A computer that signed itself out made new keys for its local
+/// identity, and signs in by email again with those, as
+/// [`crate::SignOutGuard::WarnEmailBringsBack`] says.
 ///
 /// Whether the email code alone is enough is [`crate::Account::admit`]'s
 /// answer, checked before this is called.
@@ -249,10 +226,9 @@ pub(crate) fn taken_out_before(entries: &[(Entry, &Signed)], key: &PublicKey, en
 /// [`AccountError::NotManaged`] when `managed_key` is not `keys.now`, or the
 /// log does not commit `keys.now` under the role `device`.
 /// [`AccountError::BadEntry`] when the computer's device key is already in
-/// the account or was taken out of it other than by signing itself out,
-/// when `keys.then` or the computer's rotation key is already
-/// committed or the two are the same key, or when `next` is not
-/// [`admission_next`]'s commitments. [`AccountError::Log`] when the key log
+/// the account or was ever taken out of it, when `keys.then` or the
+/// computer's rotation key is already committed or the two are the same
+/// key, or when `next` is not [`admission_next`]'s commitments. [`AccountError::Log`] when the key log
 /// refuses the entry.
 pub fn admit_entry<'a>(
     log: &'a mut Log,
@@ -283,6 +259,26 @@ pub fn admit_entry<'a>(
         .map_err(AccountError::Log)
 }
 
+/// [`admit_entry`] with the commitments worked out here, so they cannot be
+/// passed wrong: the entry commits exactly [`admission_next`]'s, in that
+/// order. Use [`admit_entry`] only when the order of the commitments is
+/// fixed elsewhere.
+///
+/// # Errors
+///
+/// As [`admit_entry`]'s, except that the commitments are never the cause.
+pub fn admit_computer<'a>(
+    log: &'a mut Log,
+    joining: Joining,
+    keys: Handover,
+    at: Timestamp,
+    managed_key: &dyn Signer,
+    checks: &[&dyn BindingCheck],
+) -> Result<&'a State, AccountError> {
+    let next = admission_next(log.state(), keys, joining.rotation);
+    admit_entry(log, joining, keys, next, at, managed_key, checks)
+}
+
 /// The recovery kit takes the email login's key out of the account: one
 /// entry, signed by a recovery key, whose commitments leave out the managed
 /// key. Only the kit can; a computer's rotation key is refused here, and
@@ -290,9 +286,10 @@ pub fn admit_entry<'a>(
 ///
 /// Every other device commitment must stay; the kit may replace its own
 /// recovery commitments in the same entry, and must leave at least one, so
-/// the kit, or the one replacing it, can still sign the entry after. If a computer's rotation
-/// fingerprint is passed by mistake, that one commitment is all that goes:
-/// the computer stays in the account and the managed key stays committed.
+/// the kit, or the one replacing it, can still sign the entry after. If a
+/// computer's rotation fingerprint is passed by mistake, that one
+/// commitment is all that goes: the computer stays in the account and the
+/// managed key stays committed.
 ///
 /// # Errors
 ///
@@ -341,51 +338,28 @@ mod tests {
     fn removals_are_placed_by_seq_not_by_list_position() {
         let store: Arc<dyn KeyStore> = Arc::new(MemoryKeyStore::new());
         let k = |l: &str| StoredKey::generate(store.clone(), KeyAlg::Ed25519, l).expect("key");
-        let (d1, d2, r0, r1, r2, r3, kit) = (
-            k("d1"),
-            k("d2"),
-            k("r0"),
-            k("r1"),
-            k("r2"),
-            k("r3"),
-            k("kit"),
-        );
+        let (d1, d2, r0, r1, r2, kit) = (k("d1"), k("d2"), k("r0"), k("r1"), k("r2"), k("kit"));
         let dev = |s: &StoredKey| Commitment::device(&s.public_key());
         let rec = Commitment::recovery(&kit.public_key());
         let ops = vec![Op::add(d1.public_key())];
         let mut log =
             Log::create(Kind::Person, None, ops, vec![dev(&r0), rec], 0, &d1).expect("new");
-        // seq 1: d2 joins with r2; seq 2: d2 signs itself out; seq 3: d1
-        // removes d2's key again by hand (not a sign-out: r1 stays).
+        // seq 1: d2 joins; seq 2: d2 is taken out.
         let ops = vec![Op::add(d2.public_key())];
         log.append(ops, vec![dev(&r1), dev(&r2), rec], 1, &r0, &[])
             .expect("join");
         let ops = vec![Op::RemoveKey(d2.public_key())];
         log.append(ops, vec![dev(&r1), rec], 2, &r2, &[])
             .expect("out");
-        let ops = vec![Op::add(d2.public_key())];
-        log.append(ops, vec![dev(&r3), rec], 3, &r1, &[])
-            .expect("back");
-        let ops = vec![Op::RemoveKey(d2.public_key())];
-        log.append(ops, vec![dev(&r1), rec], 4, &r3, &[])
-            .expect("removed");
 
         let mut entries = decoded(&log);
-        assert!(entries
-            .iter()
-            .enumerate()
-            .all(|(i, (e, _))| e.seq == i as u64));
         let d2 = d2.public_key();
-        assert!(!taken_out_before(&entries, &d2, 4));
-        assert!(taken_out_before(&entries, &d2, 5));
+        assert!(!taken_out_before(&entries, &d2, 2));
+        assert!(taken_out_before(&entries, &d2, 3));
         // With the first entry missing from the list, the answers stay the
         // same: each entry is placed by its own seq.
         entries.remove(0);
-        assert!(!taken_out_before(&entries, &d2, 4));
-        assert!(taken_out_before(&entries, &d2, 5));
-        // An entry whose predecessor is missing cannot be read as a
-        // sign-out, so it counts as a removal.
-        entries.remove(0);
+        assert!(!taken_out_before(&entries, &d2, 2));
         assert!(taken_out_before(&entries, &d2, 3));
     }
 }

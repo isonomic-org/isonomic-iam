@@ -3,11 +3,15 @@
 
 //! The computers in an account, read from its key log, and signing out.
 
-use crate::managed::role_of;
+use crate::managed::{role_of, sorted};
 use crate::AccountError;
 use id_core::log::{BindingCheck, Commitment, Entry, Log, LogError, Op, Role, State};
-use id_core::{from_cbor, PublicKey, Signer, Timestamp};
+use id_core::{frame, from_cbor, Digest, PublicKey, Signer, Timestamp};
 use std::collections::BTreeMap;
+
+/// The domain of the short proof that the caller holds the device key it
+/// signs out.
+const SIGN_OUT_PROOF: &str = "iam-account/sign-out-device";
 
 /// A device key of the account: one computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +27,7 @@ pub struct Device {
 /// The account's current device keys, oldest first, with the entry that
 /// added each. Names are the engine's; the log carries none. A key that
 /// was removed and added again counts from the entry that added it last.
+#[must_use]
 pub fn devices(log: &Log) -> Vec<Device> {
     let mut added: BTreeMap<PublicKey, (u64, Timestamp)> = BTreeMap::new();
     for signed in log.entries() {
@@ -56,24 +61,24 @@ pub fn devices(log: &Log) -> Vec<Device> {
     out
 }
 
-/// What every computer already in the account shows when a new one joins.
+/// What every computer already in the account shows when a new one joins,
+/// once per join: [`crate::notice::Shown`] says when.
 pub const NEW_COMPUTER_NOTICE: &str = "A new computer signed in to your account";
 
-/// The computers in `now` that were not in `seen`: the ones to show
-/// [`NEW_COMPUTER_NOTICE`] for, oldest first. `seen` is the list this
-/// computer last showed; `now` is [`devices`] of the log just read.
+/// The commitments after this computer signs out: the current ones without
+/// its own rotation key `rotation`, which signs the entry and commits no
+/// successor. Every other commitment stays as it was. This is the `next`
+/// [`sign_out_entry`] takes.
 ///
-/// A computer is the same one only if both its key and the entry that
-/// added it match. A key that was removed and added again by a later entry
-/// is shown as new, even when `seen` still lists it from before.
-pub fn new_computers(seen: &[Device], now: &[Device]) -> Vec<Device> {
-    now.iter()
-        .filter(|d| {
-            !seen
-                .iter()
-                .any(|s| s.key == d.key && s.added_in == d.added_in)
-        })
-        .cloned()
+/// It checks nothing: a fingerprint the log does not commit leaves the
+/// commitments as they are, and the log then refuses the entry.
+#[must_use]
+pub fn sign_out_next(state: &State, rotation: &Digest) -> Vec<Commitment> {
+    state
+        .next
+        .iter()
+        .filter(|c| c.key != *rotation)
+        .copied()
         .collect()
 }
 
@@ -85,32 +90,44 @@ pub fn new_computers(seen: &[Device], now: &[Device]) -> Vec<Device> {
 /// account's other computers.
 ///
 /// `next` is the account's commitments after the entry: exactly the current
-/// ones without the signing key's, in any order. Every other computer's,
-/// the email login's and the recovery commitments stay as they were. The
-/// signing key must be committed under the role `device`; a recovery key
-/// does not sign a computer out. The computer then goes back to a local
-/// identity of its own. Nothing changes if the entry is refused.
+/// ones without the signing key's, in any order ([`sign_out_next`] gives
+/// them). Every other computer's, the email login's and the recovery
+/// commitments stay as they were.
+///
+/// `device_key` signs a proof that the caller holds it, so a computer
+/// takes out only itself: neither another computer nor the email login
+/// holds its device key. `rotation_key` must be committed under the role
+/// `device`; a recovery key does not sign a computer out. The log does not
+/// say which computer a rotation key belongs to, so the caller passes its
+/// own, and the account's other computers show the removal
+/// ([`crate::Concern::ComputerRemoved`]).
+///
+/// The computer then goes back to a local identity of its own, with new
+/// keys: a device key taken out of an account does not come back to it.
+/// Nothing changes if the entry is refused.
 ///
 /// # Errors
 ///
-/// [`AccountError::NotADevice`] when `own_key` is not a current device key
-/// of the account; [`AccountError::BadEntry`] when `rotation_key` is a
+/// [`AccountError::NotADevice`] when `device_key` is not a current device key
+/// of the account, or cannot sign; [`AccountError::BadEntry`] when `rotation_key` is a
 /// recovery key or `next` drops or adds any other commitment; and
 /// [`AccountError::Log`] when the key log refuses the entry, for instance
 /// because `rotation_key` is not committed.
 pub fn sign_out_entry<'a>(
     log: &'a mut Log,
-    own_key: &PublicKey,
+    device_key: &dyn Signer,
     next: Vec<Commitment>,
     at: Timestamp,
     rotation_key: &dyn Signer,
     checks: &[&dyn BindingCheck],
 ) -> Result<&'a State, AccountError> {
     let state = log.state();
-    if !state.keys.contains_key(own_key) {
+    let own_key = device_key.public_key();
+    if !state.keys.contains_key(&own_key) {
         return Err(AccountError::NotADevice);
     }
     let signer = rotation_key.public_key().fingerprint();
+    holds(device_key, &state.head, &signer)?;
     match role_of(state, &signer) {
         Some(Role::Device) => {}
         Some(Role::Recovery) => return Err(AccountError::BadEntry),
@@ -119,15 +136,25 @@ pub fn sign_out_entry<'a>(
             return Err(AccountError::Log(LogError::NotCommitted(n)));
         }
     }
-    let mut kept = state.next.clone();
-    kept.retain(|c| c.key != signer);
-    kept.sort();
-    let mut shown = next.clone();
-    shown.sort();
-    if shown != kept {
+    if sorted(&next) != sorted(&sign_out_next(state, &signer)) {
         return Err(AccountError::BadEntry);
     }
-    let ops = vec![Op::RemoveKey(own_key.clone())];
+    let ops = vec![Op::RemoveKey(own_key)];
     log.append(ops, next, at, rotation_key, checks)
         .map_err(AccountError::Log)
+}
+
+/// Checks that `device_key` holds the private half of the key it reports:
+/// it signs the log's head and the rotation key's fingerprint, and the
+/// signature is checked against that public key.
+fn holds(device_key: &dyn Signer, head: &Digest, rotation: &Digest) -> Result<(), AccountError> {
+    let mut msg = head.as_bytes().to_vec();
+    msg.extend_from_slice(rotation.as_bytes());
+    let key = device_key.public_key();
+    let sig = device_key
+        .sign(&frame(SIGN_OUT_PROOF, &msg))
+        .map_err(|_| AccountError::NotADevice)?;
+    key.verify(SIGN_OUT_PROOF, &msg, &sig)
+        .map_err(|_| AccountError::NotADevice)?;
+    Ok(())
 }

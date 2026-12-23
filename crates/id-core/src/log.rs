@@ -21,15 +21,17 @@
 //! [`Directory`] remembers what it has accepted and refuses a log that is
 //! not a continuation of it.
 
-use crate::{
-    from_cbor, to_cbor, Digest, Error, KeyResolver, PrincipalId, PublicKey, Signed, Signer,
-    Timestamp,
-};
+use crate::{from_cbor, to_cbor, Digest, Error, PrincipalId, PublicKey, Signed, Signer, Timestamp};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
+
+mod error;
+pub use error::LogError;
+
+mod directory;
+pub use directory::Directory;
 
 /// The signing and hashing domain of log entries.
 pub const DOMAIN: &str = "log";
@@ -37,6 +39,11 @@ pub const DOMAIN: &str = "log";
 pub const VERSION: u8 = 1;
 /// The longest log [`replay`] accepts.
 pub const MAX_ENTRIES: usize = 4096;
+/// How many entries at the end of the longest log only a recovery key may
+/// sign, so that the recovery kit always has room to act.
+pub const RECOVERY_ENTRIES: usize = 64;
+/// The first position only a recovery key may sign at.
+const FIRST_RECOVERY_ENTRY: u64 = (MAX_ENTRIES - RECOVERY_ENTRIES) as u64;
 
 /// What kind of principal a log belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,89 +185,6 @@ pub struct Entry {
     pub at: Timestamp,
 }
 
-/// Why a log was refused. Numbers are entry positions, from zero.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LogError {
-    Empty,
-    TooLong,
-    /// The entry does not decode, has the wrong version or position, adds a
-    /// key whose length does not match its scheme, or is too large to be
-    /// encoded.
-    Malformed(u64),
-    BadSignature(u64),
-    /// The entry does not follow the one before it.
-    BrokenChain(u64),
-    /// The first entry is not signed by a key it adds.
-    GenesisSigner,
-    /// The signer was not committed to by the previous entry.
-    NotCommitted(u64),
-    /// The entry commits again to the rotation key that signed it.
-    Reused(u64),
-    /// A device rotation key tried to change the recovery commitments.
-    RecoveryChanged(u64),
-    /// A binding has no checker, its proof does not verify, or it is in the
-    /// first entry.
-    Binding(u64),
-    /// The key store refused to sign.
-    Signing,
-    /// The log shown is not a continuation of the one accepted before. It
-    /// parts ways at entry `at`; `by_recovery` says whether the competing
-    /// entry was signed by a recovery key. A person decides what to do.
-    Fork {
-        at: u64,
-        by_recovery: bool,
-    },
-}
-
-impl fmt::Display for LogError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            LogError::Empty => write!(f, "the log has no entries"),
-            LogError::TooLong => write!(f, "the log has more than {MAX_ENTRIES} entries"),
-            LogError::Malformed(n) => write!(
-                f,
-                "entry {n} is malformed: it does not decode, has the wrong version or \
-                 position, adds a key of the wrong length, or is too large"
-            ),
-            LogError::BadSignature(n) => write!(f, "the signature of entry {n} does not verify"),
-            LogError::BrokenChain(n) => {
-                write!(f, "entry {n} does not follow the entry before it")
-            }
-            LogError::GenesisSigner => {
-                write!(f, "the first entry is not signed by a key it adds")
-            }
-            LogError::NotCommitted(n) => write!(
-                f,
-                "entry {n} is signed by a key the entry before it did not commit to"
-            ),
-            LogError::Reused(n) => write!(
-                f,
-                "entry {n} commits again to the rotation key that signed it"
-            ),
-            LogError::RecoveryChanged(n) => write!(
-                f,
-                "entry {n} changes the recovery keys but is signed by a device key"
-            ),
-            LogError::Binding(n) => write!(
-                f,
-                "entry {n} has a binding that has no checker, does not verify, or is in the \
-                 first entry"
-            ),
-            LogError::Signing => write!(f, "the key store refused to sign the entry"),
-            LogError::Fork { at, by_recovery } => {
-                let role = if *by_recovery { "recovery" } else { "device" };
-                write!(
-                    f,
-                    "the log parts ways with the one accepted before at entry {at}, \
-                     with an entry signed by a {role} key"
-                )
-            }
-        }
-    }
-}
-
-impl std::error::Error for LogError {}
-
 /// What a verified log says about its identity right now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
@@ -343,6 +267,9 @@ impl State {
         }
         if role == Role::Device && recovery_keys(&entry.next) != recovery_keys(&self.next) {
             return Err(LogError::RecoveryChanged(n));
+        }
+        if role == Role::Device && n >= FIRST_RECOVERY_ENTRY {
+            return Err(LogError::KeptForRecovery(n));
         }
         self.head = signed.id(DOMAIN);
         self.seq = n;
@@ -494,70 +421,4 @@ impl Log {
     pub fn id(&self) -> &PrincipalId {
         &self.state.id
     }
-}
-
-/// The logs a verifier has accepted, one per identity.
-#[derive(Clone, Debug, Default)]
-pub struct Directory {
-    known: BTreeMap<PrincipalId, (Vec<Digest>, State)>,
-    version: u64,
-}
-
-impl Directory {
-    /// Verifies a log and remembers it. A longer continuation of a known log
-    /// replaces it; an older copy changes nothing; a log that parts ways
-    /// with the known one is refused as a [`LogError::Fork`].
-    pub fn accept(
-        &mut self,
-        log: &[Signed],
-        checks: &[&dyn BindingCheck],
-    ) -> Result<&State, LogError> {
-        let state = replay(log, checks)?;
-        let shown: Vec<Digest> = log.iter().map(|e| e.id(DOMAIN)).collect();
-        let id = state.id.clone();
-        let newer = match self.known.get(&id) {
-            None => true,
-            Some((seen, _)) => {
-                let same = seen.iter().zip(&shown).take_while(|(a, b)| a == b).count();
-                if same < seen.len() && same < shown.len() {
-                    let by_recovery = signer_role(log, same) == Some(Role::Recovery);
-                    return Err(LogError::Fork {
-                        at: same as u64,
-                        by_recovery,
-                    });
-                }
-                shown.len() > seen.len()
-            }
-        };
-        if newer {
-            self.known.insert(id.clone(), (shown, state));
-            self.version += 1;
-        }
-        Ok(&self.known[&id].1)
-    }
-
-    /// Goes up by one every time an accepted log changes what the directory
-    /// knows. Caches of verified grants compare it to notice key changes.
-    pub fn version(&self) -> u64 {
-        self.version
-    }
-
-    /// The last accepted state of an identity.
-    pub fn state(&self, id: &PrincipalId) -> Option<&State> {
-        self.known.get(id).map(|(_, state)| state)
-    }
-}
-
-impl KeyResolver for Directory {
-    fn is_current_key(&self, principal: &PrincipalId, key: &PublicKey, _at: Timestamp) -> bool {
-        self.state(principal)
-            .is_some_and(|state| state.keys.contains_key(key))
-    }
-}
-
-/// The role under which entry `i` of a verified log was signed.
-fn signer_role(log: &[Signed], i: usize) -> Option<Role> {
-    let before: Entry = from_cbor(log.get(i.checked_sub(1)?)?.payload()).ok()?;
-    let signer = log.get(i)?.signer().fingerprint();
-    committed_role(&before.next, &signer)
 }

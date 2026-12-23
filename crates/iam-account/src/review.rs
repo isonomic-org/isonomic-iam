@@ -10,13 +10,14 @@
 //! entry (one computer in, one computer out, a managed key committed or
 //! handed on). So when a computer reads entries written elsewhere, it
 //! checks them against those shapes and tells the person about any that
-//! goes further, with the recovery kit as the way to undo it.
+//! goes further, and about every computer taken out, with the recovery kit
+//! as the way to undo it.
 //!
 //! Nothing here refuses a log; the log's own rules decide that. A concern
 //! is something to show.
 
 use crate::managed::{decoded, role_in, taken_out_before};
-use id_core::log::{Log, Op, Role, MAX_ENTRIES};
+use id_core::log::{Log, Op, Role, MAX_ENTRIES, RECOVERY_ENTRIES};
 use id_core::{PublicKey, Timestamp};
 use std::collections::BTreeSet;
 
@@ -24,8 +25,8 @@ use std::collections::BTreeSet;
 /// is a concern, in seconds.
 pub const CLOCK_SLACK: Timestamp = 24 * 60 * 60;
 
-/// When this few entries are left before the log's longest length, the
-/// account says so.
+/// When this few entries are left before the ones kept for the recovery
+/// kit, the account says so.
 pub const ROOM_WARNING: usize = 64;
 
 /// Something in an entry, or in the log as a whole, that none of the
@@ -40,6 +41,13 @@ pub enum Concern {
     },
     /// A device-role key committed more than two new rotation keys.
     CommitmentsAdded {
+        /// The entry's position.
+        at: u64,
+    },
+    /// A device-role key removed another computer. A computer signing
+    /// itself out looks the same: the log does not say whose rotation key
+    /// signed, so the person is told of both.
+    ComputerRemoved {
         /// The entry's position.
         at: u64,
     },
@@ -59,10 +67,8 @@ pub enum Concern {
         /// The entry's position.
         at: u64,
     },
-    /// A device key taken out earlier, other than by that computer signing
-    /// itself out, was added again. A computer that signed itself out and
-    /// comes back by email raises none; the other computers still show it
-    /// as a new computer.
+    /// A device key taken out earlier was added again. A computer that
+    /// signed itself out comes back with a new key, so no step does this.
     KeyBack {
         /// The entry's position.
         at: u64,
@@ -78,9 +84,10 @@ pub enum Concern {
         /// The entry's position.
         at: u64,
     },
-    /// The log is close to its longest length; `left` more entries fit.
+    /// The log is close to its longest length; `left` more entries fit
+    /// before the last ones, which only a recovery key signs.
     NearlyFull {
-        /// How many more entries fit.
+        /// How many more entries fit before the ones kept for the kit.
         left: usize,
     },
 }
@@ -89,9 +96,9 @@ impl Concern {
     /// The words the account page shows.
     pub fn label(&self) -> &'static str {
         match self {
-            Concern::CommitmentDropped { .. } | Concern::ThisComputerRemoved { .. } => {
-                "A computer was taken out of your account"
-            }
+            Concern::CommitmentDropped { .. }
+            | Concern::ComputerRemoved { .. }
+            | Concern::ThisComputerRemoved { .. } => "A computer was taken out of your account",
             Concern::CommitmentsAdded { .. }
             | Concern::KeysAdded { .. }
             | Concern::KeyBack { .. } => "Your account's keys changed in an unusual way",
@@ -151,8 +158,11 @@ pub fn review(log: &Log, from: usize, own: Option<&PublicKey>, now: Timestamp) -
                 if after.difference(&before).count() > 2 {
                     out.push(Concern::CommitmentsAdded { at });
                 }
-                if removed.len() > 1 {
-                    out.push(Concern::KeysRemoved { at });
+                match removed.as_slice() {
+                    [] => {}
+                    [one] if own == Some(*one) => {}
+                    [_] => out.push(Concern::ComputerRemoved { at }),
+                    _ => out.push(Concern::KeysRemoved { at }),
                 }
                 if added.len() > 1 {
                     out.push(Concern::KeysAdded { at });
@@ -171,7 +181,7 @@ pub fn review(log: &Log, from: usize, own: Option<&PublicKey>, now: Timestamp) -
             out.push(Concern::FromTheFuture { at });
         }
     }
-    let left = MAX_ENTRIES.saturating_sub(log.entries().len());
+    let left = (MAX_ENTRIES - RECOVERY_ENTRIES).saturating_sub(log.entries().len());
     if left <= ROOM_WARNING {
         out.push(Concern::NearlyFull { left });
     }
