@@ -11,7 +11,7 @@ use id_core::log::{
     DOMAIN, VERSION,
 };
 use id_core::{to_cbor, Digest, KeyAlg, PrincipalId, PublicKey, Signed, Signer};
-use id_eth::{EthBinding, EthKey, WalletJoin, SCHEME};
+use id_eth::{AdmissionContract, EthBinding, EthKey, WalletJoin, SCHEME};
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
 use serde_bytes::ByteBuf;
 use std::sync::{Arc, OnceLock};
@@ -254,8 +254,12 @@ pub fn build_log(r: &mut Reader<'_>, steps: usize) -> Option<Built> {
 /// first made to add that device and to commit to one key more than before.
 fn vouch_for(entry: &mut Entry, state: &State, device: &PublicKey, by: u8, fit: bool) {
     let rotation = key(by >> 3).public_key();
+    let enc = vec![by; usize::from(by & 7)];
     if fit {
-        entry.ops = vec![Op::add(device.clone())];
+        entry.ops = vec![Op::AddKey {
+            key: device.clone(),
+            enc: Some(ByteBuf::from(enc.clone())),
+        }];
         entry.next = state.next.clone();
         entry.next.push(Commitment::device(&rotation));
     }
@@ -263,19 +267,25 @@ fn vouch_for(entry: &mut Entry, state: &State, device: &PublicKey, by: u8, fit: 
     let join = WalletJoin {
         account: wallet.address(),
         wallet: wallet.address(),
-        identity: state.id.clone(),
+        genesis: state.id.genesis().expect("a log's id"),
         device_key: device.clone(),
-        rotation_key: rotation.fingerprint(),
-        seq: state.seq + 1,
+        encryption_key: enc,
+        // One the log took before, now and then.
+        sequence: state.vouched.unwrap_or(0) + u64::from(by & 3),
         deadline: state.at + 128,
-        chain_id: 1,
+        contract: AdmissionContract {
+            chain_id: 1,
+            address: [1; 20],
+        },
     };
     entry.vouch = Some(Vouch {
         scheme: SCHEME.to_string(),
         account: join.account.to_vec(),
+        sequence: join.sequence,
         deadline: join.deadline,
-        chain_id: join.chain_id,
-        proof: wallet.sign_message(&join.message()),
+        chain_id: join.contract.chain_id,
+        contract: join.contract.address.to_vec(),
+        proof: wallet.sign_join(&join),
     });
 }
 

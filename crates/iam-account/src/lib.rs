@@ -126,7 +126,7 @@ pub use request::{
 };
 pub use review::{review, Concern, CLOCK_SLACK, ROOM_WARNING};
 pub use status::{anchor_status, confirmed_len, Anchor, AnchorStatus, ChainStatus, Network};
-pub use wallet_join::{WalletJoin, WalletRefusal, WALLET_JOIN_HEADER};
+pub use wallet_join::{AdmissionContract, JoiningKeys, WalletJoin, WalletRefusal};
 
 use std::fmt;
 

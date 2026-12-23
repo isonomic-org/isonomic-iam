@@ -53,11 +53,12 @@ A new computer gets into an account in one of four ways (`JoinWay`):
 2. **The recovery kit.** The person types the 24 words on the new computer.
 3. **An approval** signed by a computer already in the account.
 4. **The owner wallet's signature**, for a wallet account: the wallet
-   signs one message naming the account, the wallet, the new computer's
-   key, the log's next position, a deadline and the chain, and the
-   computer checks it offline (`Account::admit_by_wallet`). A contract
+   signs one admission naming the account, the wallet, the identity,
+   the new computer's keys, a number that only goes up, a deadline, the chain and the
+   contract, and the computer checks it offline
+   (`Account::admit_by_wallet`). The contract takes the same one. A contract
    wallet cannot be checked offline and is refused. `docs/wallet-join.md`
-   has the message, which is a draft, and every refusal.
+   has the format, which is a draft, and every refusal.
 
 Which of them an account accepts (`Account::admit`):
 
