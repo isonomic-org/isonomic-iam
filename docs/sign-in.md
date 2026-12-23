@@ -173,6 +173,11 @@ linked, since it could not sign them in here, or when no `passkeyDomain` is set.
 
 - **It never makes an account.** It is added to the person already signed in
   (`passkeys/link`), and signing in with one Privy does not know is refused.
+- **When it does not work out.** The page says what it knows: after a lost
+  answer the passkey may have been added, and it keeps saying so until it is
+  settled. One Privy refused is reported to the browser, where it can be, so
+  the device stops offering it. If the sign-in on the page has ended, the page
+  says so and goes on to the app.
 - **What it does.** On a later sign-in the person picks **Sign in with a
   passkey** in place of an email code, then approves as before.
 - **What it cannot do.** It signs nothing for a wallet. With an external

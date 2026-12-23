@@ -166,7 +166,11 @@ export class HttpPrivy implements PrivyAuth {
     // timeout does not make a good code bad.
     if ([400, 404, 409, 410, 422].includes(res.status)) throw new PrivyError(on4xx, res.status);
     if (!res.ok) throw new PrivyError("unavailable", res.status);
-    const text = await res.text();
+    // The connection can drop while the answer is read: that is a lost
+    // answer like any other.
+    const text = await res.text().catch(() => {
+      throw new PrivyError("unavailable", res.status);
+    });
     if (!text) return {};
     try {
       const v: unknown = JSON.parse(text);

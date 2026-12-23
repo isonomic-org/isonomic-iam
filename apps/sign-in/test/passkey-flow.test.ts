@@ -147,6 +147,53 @@ describe("adding one", () => {
     assert.equal(w.device.held.length, 1);
     assert.equal(w.privy.passkeys.size, 1);
   });
+
+  it("still says it may have been added when the prompt after a lost answer was closed", async () => {
+    await approvedByEmail();
+    w.privy.loseNextLink = true;
+    click("add-passkey");
+    await waitFor(() => assert.equal(alert(), TEXT.passkeyUnknown));
+    w.device.cancelNext = true;
+    click("add-passkey");
+    await waitFor(() => assert.equal(w.device.cancelNext, false));
+    await waitFor(() => assert.ok(has("add-passkey") && !w.root.hasAttribute("aria-busy")));
+    assert.equal(alert(), TEXT.passkeyUnknown);
+    assert.equal(w.device.held.length, 1, "the one that was taken stays");
+  });
+
+  it("puts a refused one away and says so", async () => {
+    await approvedByEmail();
+    w.privy.refuseNextLink = true;
+    click("add-passkey");
+    await waitFor(() => assert.equal(alert(), TEXT.passkeyUnusable));
+    assert.equal(w.device.made.length, 1);
+    assert.equal(w.device.held.length, 0);
+    click("add-passkey");
+    await until("go-back");
+    assert.equal(w.privy.passkeys.size, 1);
+    assert.equal(w.device.held.length, 1);
+  });
+
+  it("goes on to the app when the sign-in here has ended", async () => {
+    await approvedByEmail();
+    w.privy.endSessions();
+    click("add-passkey");
+    await until("go-back");
+    assert.equal(alert(), TEXT.passkeyOver);
+    assert.deepEqual(w.opened, [RETURN]);
+    assert.equal(w.device.held.length, 0);
+  });
+
+  it("does not say none was added when the sign-in ended after a lost answer", async () => {
+    await approvedByEmail();
+    w.privy.loseNextLink = true;
+    click("add-passkey");
+    await waitFor(() => assert.equal(alert(), TEXT.passkeyUnknown));
+    w.privy.endSessions();
+    click("add-passkey");
+    await until("go-back");
+    assert.equal(alert(), TEXT.passkeyOverUnknown);
+  });
 });
 
 describe("signing in with one", () => {

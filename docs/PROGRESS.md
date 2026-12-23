@@ -8,6 +8,8 @@
   their own is not offered one.
 - Every passkey is bound to `passkeyDomain`, our root domain; an answer that
   names another domain is refused.
+- A passkey Privy refused is reported to the browser as unknown, an ended
+  sign-in goes on to the app, and a lost answer is never called "not added".
 - Privy's server API lists an optional `public_key` for each passkey. Whether
   it is always there needs a live app id; `docs/sign-in.md` has the plan for
   both cases.

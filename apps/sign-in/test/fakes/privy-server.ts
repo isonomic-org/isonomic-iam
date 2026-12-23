@@ -57,6 +57,8 @@ export class FakePrivy {
   readonly linked = new Map<string, Record<string, unknown>[]>();
   /** Adds the next passkey, but answers with an error. */
   loseNextLink = false;
+  /** Refuses the next passkey. */
+  refuseNextLink = false;
   private readonly challenges = new Set<string>();
   private readonly tokens = new Map<string, string>(); // token -> user id
   private readonly nonces = new Set<string>();
@@ -232,7 +234,10 @@ export class FakePrivy {
       case "/api/v1/passkeys/link": {
         if (!user) return send(401, { error: "unauthorized" });
         const a = body.authenticator_response as PasskeyAnswer;
-        if (!this.spend(a)) return send(400, { error: "challenge" });
+        if (!this.spend(a) || this.refuseNextLink) {
+          this.refuseNextLink = false;
+          return send(400, { error: "challenge" });
+        }
         this.passkeys.set(a.id, { user, publicKey: String(a.response.public_key) });
         if (this.loseNextLink) {
           this.loseNextLink = false;

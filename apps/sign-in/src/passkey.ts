@@ -52,13 +52,21 @@ export interface PasskeyAnswer {
 
 export type Credentials = Pick<CredentialsContainer, "create" | "get">;
 
+/** Newer browsers can be told that a passkey will never work, so that the
+ * device stops offering it (`PublicKeyCredential`). */
+export interface Signals {
+  signalUnknownCredential?: (o: { rpId: string; credentialId: string }) => Promise<void>;
+}
+
 export class Passkeys {
   private readonly credentials: Credentials | undefined;
   /** The domain every passkey is bound to. */
   readonly domain: string | undefined;
-  constructor(credentials: Credentials | undefined, domain: string | undefined) {
+  private readonly signals: Signals | undefined;
+  constructor(credentials: Credentials | undefined, domain: string | undefined, signals?: Signals) {
     this.credentials = credentials;
     this.domain = domain;
+    this.signals = signals;
   }
 
   /** The browser can make passkeys and a domain is set for them. */
@@ -123,6 +131,17 @@ export class Passkeys {
       signature: b64(r.signature),
       ...(r.userHandle ? { user_handle: b64(r.userHandle) } : {}),
     });
+  }
+
+  /** Tells the device that nobody knows this passkey. Not every browser can,
+   * and none says whether the device removed it. */
+  async forget(made: PasskeyAnswer): Promise<void> {
+    if (!this.domain) return;
+    try {
+      await this.signals?.signalUnknownCredential?.({ rpId: this.domain, credentialId: made.id });
+    } catch {
+      // The person is told to look for it either way.
+    }
   }
 
   /** Our domain, whether the service left it out or named it. */

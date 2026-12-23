@@ -3,7 +3,7 @@
 
 import { type Config, loadConfig } from "./config.ts";
 import { SignInPage } from "./page.ts";
-import { Passkeys } from "./passkey.ts";
+import { Passkeys, type Signals } from "./passkey.ts";
 import { HttpPrivy } from "./privy.ts";
 import { HttpRelay } from "./relay.ts";
 import { type Eip1193Provider, Wallet } from "./wallet.ts";
@@ -27,6 +27,7 @@ async function main(): Promise<void> {
     passkeys: new Passkeys(
       "PublicKeyCredential" in window ? navigator.credentials : undefined,
       config.passkeyDomain,
+      (window as unknown as { PublicKeyCredential?: Signals }).PublicKeyCredential,
     ),
     relay: new HttpRelay(config.relayUrl),
     now: () => Math.floor(Date.now() / 1000),

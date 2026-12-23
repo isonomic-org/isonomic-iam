@@ -84,7 +84,7 @@ export async function open(url?: URL): Promise<void> {
     privy: new HttpPrivy(config),
     wallet: new Wallet(w.wallet),
     relay: w.relay,
-    passkeys: new Passkeys(w.device, w.passkeyDomain),
+    passkeys: new Passkeys(w.device, w.passkeyDomain, w.device),
     now: () => w.clock.now,
     openLink: (href) => w.opened.push(href),
     pageVisible: () => w.visible,

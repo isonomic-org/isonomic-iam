@@ -4,12 +4,13 @@
 // The sign-in page: one request from one computer, one person signing in,
 // one explicit Approve or Deny, then back to the app.
 
+import { AddPasskey } from "./add-passkey.ts";
 import { type Address, checksumAddress } from "./address.ts";
 import { type Admission, recoverSigner, type SignedAdmission } from "./admission.ts";
 import { type Config, isTestConfig } from "./config.ts";
 import { h } from "./dom.ts";
 import { TEXT } from "./messages.ts";
-import { type PasskeyAnswer, PasskeyError, type Passkeys } from "./passkey.ts";
+import { PasskeyError, type Passkeys } from "./passkey.ts";
 import { type PrivyAuth, PrivyError, type PrivySession, type VerifyAction } from "./privy.ts";
 import { type AccountChoice, type Relay, RelayError } from "./relay.ts";
 import { fingerprint, RequestError, readRequest, type SignInRequest, shortFingerprint } from "./request.ts";
@@ -56,12 +57,12 @@ export class SignInPage {
   private handed: { signed: SignedAdmission; taken: boolean } | null = null;
   /** An approval was sent to Privy and its answer was lost. */
   private approveUnknown = false;
-  /** A passkey the device made whose way to Privy was lost. */
-  private madePasskey: PasskeyAnswer | null = null;
+  private readonly adding: AddPasskey;
 
   private readonly d: PageDeps;
   constructor(deps: PageDeps) {
     this.d = deps;
+    this.adding = new AddPasskey(deps.privy, deps.passkeys);
   }
 
   async start(): Promise<void> {
@@ -289,14 +290,18 @@ export class SignInPage {
     );
   }
 
-  private async finished(): Promise<void> {
-    this.show("done", h("h1", {}, TEXT.doneTitle), h("p", {}, TEXT.doneBody));
+  /** The computer is signed in: back to the app. `note` says what else the
+   * person should know. */
+  private async finished(note?: string): Promise<void> {
+    const said = () => note && h("p", { role: "alert" }, note);
+    this.show("done", h("h1", {}, TEXT.doneTitle), said(), h("p", {}, TEXT.doneBody));
     this.d.openLink(this.d.config.returnUrl);
     await this.d.wait(LINK_WAIT_MS);
     if (!this.d.pageVisible()) return;
     this.show(
       "go-back",
       h("h1", {}, TEXT.doneTitle),
+      said(),
       h("p", {}, TEXT.goBack),
       h("a", { href: this.d.config.returnUrl, "data-action": "open-app" }, TEXT.openApp),
     );
@@ -362,30 +367,9 @@ export class SignInPage {
   }
 
   private async addPasskey(session: PrivySession): Promise<void> {
-    const { privy, passkeys } = this.d;
-    const link = async () => {
-      this.madePasskey ??= await passkeys.create(await privy.passkeyLinkOptions(session));
-      await privy.linkPasskey(session, this.madePasskey);
-    };
-    // After a lost answer the same passkey is sent again. If that is refused,
-    // it was taken the first time or is no longer good: asking anew tells
-    // which, since the device refuses to make a second one.
-    const resent = this.madePasskey !== null;
-    try {
-      await link().catch((e) => {
-        if (!resent || !(e instanceof PrivyError && e.problem === "passkey_refused")) throw e;
-        this.madePasskey = null;
-        return link();
-      });
-    } catch (e) {
-      // The device holds one for this person already, so there is one to use.
-      if (!(e instanceof PasskeyError && e.problem === "exists")) {
-        const lost = e instanceof PrivyError && e.problem === "unavailable" && this.madePasskey !== null;
-        if (!lost) this.madePasskey = null;
-        return this.offerPasskey(session, lost ? TEXT.passkeyUnknown : TEXT.passkeyNotAdded);
-      }
-    }
-    await this.finished();
+    const r = await this.adding.add(session);
+    if (r.end === "again") return this.offerPasskey(session, r.text);
+    await this.finished(r.end === "over" ? r.text : undefined);
   }
 
   private walletStart(): Promise<void> {

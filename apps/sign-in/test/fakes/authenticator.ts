@@ -5,7 +5,7 @@
 // interface, bound to the domain they were made for.
 
 import { createHash, generateKeyPairSync, type KeyObject, sign } from "node:crypto";
-import type { Credentials } from "../../src/passkey.ts";
+import type { Credentials, Signals } from "../../src/passkey.ts";
 
 interface Held {
   id: Buffer;
@@ -17,7 +17,7 @@ interface Held {
 const buffer = (b: Uint8Array): ArrayBuffer => Uint8Array.from(b).buffer;
 const bytes = (s: BufferSource): Buffer => Buffer.from(s as Uint8Array);
 
-export class FakeAuthenticator implements Credentials {
+export class FakeAuthenticator implements Credentials, Signals {
   readonly held: Held[] = [];
   /** The options of every passkey made. */
   readonly made: PublicKeyCredentialCreationOptions[] = [];
@@ -61,6 +61,11 @@ export class FakeAuthenticator implements Credentials {
       signature: buffer(sign("sha256", signed, held.key)),
       userHandle: buffer(held.user),
     });
+  }
+
+  async signalUnknownCredential(o: { rpId: string; credentialId: string }): Promise<void> {
+    const at = this.held.findIndex((h) => h.rpId === o.rpId && h.id.toString("base64url") === o.credentialId);
+    if (at >= 0) this.held.splice(at, 1);
   }
 
   private prompt(): void {

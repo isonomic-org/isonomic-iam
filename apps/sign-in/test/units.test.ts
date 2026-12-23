@@ -350,4 +350,10 @@ describe("Privy over HTTP", () => {
     assert.equal(await problem(408), "unavailable");
     assert.equal(await problem(429), "unavailable");
   });
+
+  it("reads a connection dropped during the answer as a lost answer", async () => {
+    const cut = new ReadableStream({ pull: (c) => c.error(new TypeError("dropped")) });
+    const privy = new HttpPrivy(config, async () => new Response(cut, { status: 200 }));
+    await assert.rejects(privy.deviceVerify(session, "C", "approve"), { problem: "unavailable" });
+  });
 });
