@@ -10,8 +10,8 @@
 
 use iam_account::managed::{self, Handover, Joining};
 use iam_account::{
-    anchor_status, confirmed_len, devices, new_computers, sign_out_entry, Account, AccountError,
-    AccountKind, Anchor, AnchorStatus, Email, JoinWay,
+    anchor_status, confirmed_len, devices, sign_out_entry, Account, AccountError, AccountKind,
+    Anchor, AnchorStatus, Email, JoinWay,
 };
 use id_core::log::{replay, Commitment, Entry, Log, Op, Role, State, DOMAIN};
 use id_core::{from_cbor, Digest, Signer};
@@ -43,8 +43,6 @@ fn read(log: &Log, r: &mut Reader<'_>) {
         let adds = |op: &Op| matches!(op, Op::AddKey { key, .. } if *key == computer.key);
         assert!(entry.ops.iter().any(adds));
     }
-    assert!(new_computers(&computers, &computers).is_empty());
-    assert_eq!(new_computers(&[], &computers), computers);
 
     assert_eq!(anchor_status(log, None), AnchorStatus::NotAnchored);
     assert_eq!(confirmed_len(log, None), 0);

@@ -1,6 +1,6 @@
 # Fuzzing
 
-Fourteen targets, each built to never panic on any input. Between them they
+Fifteen targets, each built to never panic on any input. Between them they
 reach every parser and decoder in the workspace.
 
 Reading bytes and text:
@@ -28,6 +28,7 @@ test keys and so reach the rules behind it:
 | `grant_logic` | Length-prefixed grant bodies | Each body is signed again by its issuer's test key. Also asserts the cached check always equals the plain one. |
 | `ownership` | Bytes read as a program | Builds an agent's log and owners' consents. `verify_ownership` must match a plain model, and a subset of the consents never verifies where the whole set does not. |
 | `stream` | Length-prefixed rows | Chains the rows and signs a checkpoint. They verify from row 0 and from every earlier head; one changed byte, a dropped row or an added row never verifies. |
+| `notice` | Any bytes | Decoding a sign-in notice; whatever decodes encodes back to the same notice with the same ID. The same bytes are also read as a notice's fields and signed with one of a small account's own keys, so every refusal after the signature is reached; checking never panics, and a notice that verifies agrees with the log. |
 
 "Length-prefixed" means the input is cut into parts by a two-byte big-endian
 length before each part. `src/lib.rs` holds what the targets share: the test
