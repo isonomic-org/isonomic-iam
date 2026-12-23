@@ -231,8 +231,15 @@ fn a_computer_in_a_wallet_account_approves_a_new_one() {
     let mut after = second.log.state().next.clone();
     after.retain(|c| *c != dev(&third.rotation));
     let own = third.device.public_key();
-    let state =
-        sign_out_entry(&mut second.log, &own, after, 1030, &third.rotation, &[]).expect("out");
+    let state = sign_out_entry(
+        &mut second.log,
+        &third.device,
+        after,
+        1030,
+        &third.rotation,
+        &[],
+    )
+    .expect("out");
     assert!(!state.keys.contains_key(&own));
 }
 
@@ -414,8 +421,7 @@ fn an_approval_is_good_once() {
     // The new computer signs out at once; the approval is still in time.
     let mut after = h.log.state().next.clone();
     after.retain(|c| *c != dev(&n.rotation));
-    let own = n.device.public_key();
-    sign_out_entry(&mut h.log, &own, after, 1002, &n.rotation, &[]).expect("out");
+    sign_out_entry(&mut h.log, &n.device, after, 1002, &n.rotation, &[]).expect("out");
     let before = snapshot(&h.log);
     let r = h.approve(&mut pending, 1003);
     assert_eq!(r, Err(AccountError::Join(JoinRefused::Closed)));
