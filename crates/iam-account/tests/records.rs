@@ -133,7 +133,6 @@ fn wallet_joined() -> Log {
         identity: log.id().clone(),
         device_key: key(64).public_key(),
         rotation_key: key(65).public_key().fingerprint(),
-        encryption_key: vec![66; 32],
         seq: 2,
         deadline: 900,
         chain_id: 8453,

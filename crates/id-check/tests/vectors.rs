@@ -193,7 +193,6 @@ fn write() -> String {
         identity: joined.id().clone(),
         device_key: device.public_key(),
         rotation_key: w4.public_key().fingerprint(),
-        encryption_key: vec![37; 32],
         seq: 2,
         deadline: 900,
         chain_id: 8453,
@@ -206,14 +205,7 @@ fn write() -> String {
         proof: owner.sign_message(&join.message()),
     };
     joined
-        .append_vouched(
-            join.rotation_key,
-            Some(vec![37; 32]),
-            vouch,
-            300,
-            &device,
-            &checks,
-        )
+        .append_vouched(join.rotation_key, vouch, 300, &device, &checks)
         .expect("join");
 
     let mut out = String::new();

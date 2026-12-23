@@ -6,9 +6,9 @@
 //!
 //! The wallet signs a plain-text message ([`WalletJoin::message`]) that
 //! names the account's address, the wallet's address, the identity, the new
-//! computer's device key, the rotation key and the encryption key it brings,
-//! the position of the entry that will add it, a deadline and the chain. A
-//! signature for one account, computer, position, chain or time is worth nothing for
+//! computer's device key and the rotation key it brings, the position of
+//! the entry that will add it, a deadline and the chain. A signature for
+//! one account, computer, position, chain or time is worth nothing for
 //! another. [`Account::admit_by_wallet`] checks it.
 //!
 //! **The message format is a draft and not frozen.** Its first lines say
@@ -278,16 +278,8 @@ impl Account {
         };
         // The log's time never goes backwards, even where this clock is slow.
         let at = now.max(log.state().at);
-        let enc = Some(join.encryption_key.clone()).filter(|e| !e.is_empty());
-        log.append_vouched(
-            join.rotation_key,
-            enc,
-            vouch,
-            at,
-            device_key,
-            &[&EthBinding],
-        )
-        .map_err(AccountError::Log)?;
+        log.append_vouched(join.rotation_key, vouch, at, device_key, &[&EthBinding])
+            .map_err(AccountError::Log)?;
         Ok(admission)
     }
 }

@@ -52,7 +52,6 @@ fn request(log: &Log, wallet: &EthKey, n: &Newcomer) -> WalletJoin {
         identity: log.id().clone(),
         device_key: n.device.public_key(),
         rotation_key: n.rotation.public_key().fingerprint(),
-        encryption_key: vec![7; 32],
         seq: log.state().seq + 1,
         deadline: NOW + 600,
         chain_id: CHAIN,
@@ -69,8 +68,6 @@ fn one_wallet_signature_adds_the_computer_and_the_others_are_told() {
     let admission = account
         .join_by_wallet(&mut p.log, &join, &sig, CHAIN, NOW, &n.device)
         .expect("joined");
-    let enc = &p.log.state().keys[&n.device.public_key()];
-    assert_eq!(enc.as_deref(), Some(&[7; 32][..]));
     assert_eq!(admission.signer, KeyHolder::Wallet);
     assert!(admission.notify_computers);
 

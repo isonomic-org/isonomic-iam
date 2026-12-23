@@ -254,12 +254,8 @@ pub fn build_log(r: &mut Reader<'_>, steps: usize) -> Option<Built> {
 /// first made to add that device and to commit to one key more than before.
 fn vouch_for(entry: &mut Entry, state: &State, device: &PublicKey, by: u8, fit: bool) {
     let rotation = key(by >> 3).public_key();
-    let enc = (by & 1 == 1).then(|| vec![by; 32]);
     if fit {
-        entry.ops = vec![Op::AddKey {
-            key: device.clone(),
-            enc: enc.clone().map(ByteBuf::from),
-        }];
+        entry.ops = vec![Op::add(device.clone())];
         entry.next = state.next.clone();
         entry.next.push(Commitment::device(&rotation));
     }
@@ -270,7 +266,6 @@ fn vouch_for(entry: &mut Entry, state: &State, device: &PublicKey, by: u8, fit: 
         identity: state.id.clone(),
         device_key: device.clone(),
         rotation_key: rotation.fingerprint(),
-        encryption_key: enc.unwrap_or_default(),
         seq: state.seq + 1,
         deadline: state.at + 128,
         chain_id: 1,

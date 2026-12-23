@@ -172,8 +172,6 @@ pub struct Newcomer<'a> {
     pub key: &'a PublicKey,
     /// The rotation key the entry commits to for the device.
     pub rotation: &'a Digest,
-    /// The encryption key the entry adds with it, never empty.
-    pub enc: Option<&'a [u8]>,
     /// The entry's position.
     pub seq: u64,
     /// The word itself.
@@ -243,20 +241,17 @@ impl Entry {
     /// commits to what `before` held, in that order, then to one key more
     /// under the role `device`.
     fn newcomer(&self, before: &[Commitment], signer: &PublicKey) -> Option<Newcomer<'_>> {
-        let [Op::AddKey { key, enc }] = self.ops.as_slice() else {
+        let [Op::AddKey { key, .. }] = self.ops.as_slice() else {
             return None;
         };
         let (new, kept) = self.next.split_last()?;
-        let enc = enc.as_ref().map(|e| e.as_slice());
         let fits = key == signer
-            && enc != Some(&[])
             && kept == before
             && new.role == Role::Device
             && before.iter().all(|c| c.key != new.key);
         Some(Newcomer {
             key,
             rotation: &new.key,
-            enc,
             seq: self.seq,
             vouch: self.vouch.as_ref().filter(|_| fits)?,
         })
@@ -506,20 +501,17 @@ impl Log {
 
     /// Adds the entry that lets a new device in on the word of an outside
     /// account this log binds. `device_key` signs it and is what it adds;
-    /// `rotation` is its rotation key's fingerprint, `enc` its encryption key.
+    /// `rotation` is the fingerprint of the rotation key the device brings.
     /// Nothing changes if the entry is refused.
     pub fn append_vouched(
         &mut self,
         rotation: Digest,
-        enc: Option<Vec<u8>>,
         vouch: Vouch,
         at: Timestamp,
         device_key: &dyn Signer,
         checks: &[&dyn BindingCheck],
     ) -> Result<&State, LogError> {
-        let key = device_key.public_key();
-        let enc = enc.map(ByteBuf::from);
-        let ops = vec![Op::AddKey { key, enc }];
+        let ops = vec![Op::add(device_key.public_key())];
         let mut next = self.state.next.clone();
         next.push(Commitment {
             key: rotation,

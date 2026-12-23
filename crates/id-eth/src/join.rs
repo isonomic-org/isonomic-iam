@@ -29,10 +29,6 @@ pub struct WalletJoin {
     /// The fingerprint of the rotation key the new computer brings, which
     /// the entry commits to under the device role.
     pub rotation_key: Digest,
-    /// The new computer's encryption key, to which others seal keys for it,
-    /// as the entry carries it beside the device key. Empty when it brings
-    /// none.
-    pub encryption_key: Vec<u8>,
     /// The position the entry that adds the computer will have: the length
     /// of the key log when the wallet signs. Once any entry takes that
     /// position, the signature is spent.
@@ -56,14 +52,9 @@ impl WalletJoin {
             id_core::KeyAlg::Ed25519 => "ed25519",
             id_core::KeyAlg::P256 => "p256",
         };
-        let enc = match self.encryption_key.as_slice() {
-            [] => "none".to_string(),
-            key => hex(key),
-        };
         format!(
             "{WALLET_JOIN_HEADER}\nAccount: {}\nWallet: {}\nIdentity: {}\n\
-             Computer key: {alg} {}\nRotation key: {}\n\
-             Encryption key: {enc}\nPosition: {}\n\
+             Computer key: {alg} {}\nRotation key: {}\nPosition: {}\n\
              Valid until: {}\nChain: {}",
             address_text(&self.account),
             address_text(&self.wallet),
@@ -94,7 +85,6 @@ pub(crate) fn signed_for(id: &PrincipalId, binding: &Binding, new: &Newcomer<'_>
         identity: id.clone(),
         device_key: new.key.clone(),
         rotation_key: *new.rotation,
-        encryption_key: new.enc.unwrap_or_default().to_vec(),
         seq: new.seq,
         deadline: vouch.deadline,
         chain_id: vouch.chain_id,

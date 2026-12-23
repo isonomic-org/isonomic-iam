@@ -161,8 +161,6 @@ class Log:
         need(len(body["ops"]) == 1 and set(body["ops"][0]) == {"add"}, "rule 2: one add alone")
         need(key_of(body["ops"][0]["add"]["k"]) == env.key, "rule 2: signed by the key it adds")
         need(env.key not in self.keys, "rule 2: a new device")
-        enc = body["ops"][0]["add"].get("e")
-        need(enc != b"", "rule 2: an encryption key is not empty")
         need(nxt[:-1] == self.next and nxt[-1][1] == "device", "rule 2: one more commitment")
         need(nxt[-1][0] not in [k for k, _ in self.next], "rule 2: a new rotation key")
         need(body["at"] <= word["exp"] and len(word["a"]) == 20, "rule 2: deadline and account")
@@ -171,8 +169,7 @@ class Log:
             "Add a computer to your Isonomic Account", "Format: draft 1, not final",
             f"Account: 0x{word['a'].hex()}", f"Wallet: 0x{self.eth['a'].hex()}",
             f"Identity: {self.id}", f"Computer key: {env.key[0]} {env.key[1].hex()}",
-            f"Rotation key: {nxt[-1][0].hex()}",
-            f"Encryption key: {'none' if enc is None else enc.hex()}", f"Position: {n}",
+            f"Rotation key: {nxt[-1][0].hex()}", f"Position: {n}",
             f"Valid until: {word['exp']}", f"Chain: {word['c']}"))
         need(eth_recover(message.encode(), word["p"]) == self.eth["a"], "rule 2: the wallet's word")
 
