@@ -46,7 +46,7 @@ fn start(folder: &Path) -> LocalService {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
     let port = listener.local_addr().expect("address").port();
     let mut login = TestLogin::open(folder, now()).expect("open");
-    std::thread::spawn(move || serve(&listener, &mut login, &mut std::io::sink()));
+    std::thread::spawn(move || serve(listener, &mut login, &mut std::io::sink()));
     LocalService::new(port)
 }
 
@@ -231,7 +231,7 @@ fn what_is_no_request_is_dropped_and_the_next_one_answered() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
     let to = listener.local_addr().expect("address");
     let mut login = TestLogin::open(&dir.0, now()).expect("open");
-    std::thread::spawn(move || serve(&listener, &mut login, &mut std::io::sink()));
+    std::thread::spawn(move || serve(listener, &mut login, &mut std::io::sink()));
 
     let too_long = u32::try_from(MAX_BYTES + 1).expect("small").to_be_bytes();
     let web = b"POST / HTTP/1.1\r\nHost: localhost\r\n\r\n";
@@ -244,12 +244,32 @@ fn what_is_no_request_is_dropped_and_the_next_one_answered() {
         let _ = stream.read_to_end(&mut answer);
         assert!(answer.is_empty());
     }
+    // One that says nothing holds nobody up.
+    let _idle = TcpStream::connect(to).expect("connect");
+    let started = std::time::Instant::now();
     // A message that is no signed request gets the refusal.
     let mut service = LocalService::new(to.port());
     let answer = service.call(b"hello").expect("an answer");
     let answer = iam_email_login::Reply::decode(&answer).expect("decodes");
     let why = iam_email_login::Answer::Refused(Refusal::BadRequest);
     assert_eq!(answer, why);
+    assert!(started.elapsed().as_secs() < 4);
+}
+
+#[test]
+fn a_clock_that_was_ahead_once_shuts_nobody_out() {
+    let dir = Dir::new();
+    let day = 86_400;
+    let device = key(&store(), "d");
+    let client = Client::new(&device, Reach::default());
+    let email = Email::parse("ana@home.test").expect("email");
+    let mut ahead = MockService::new(now() + day);
+    client
+        .begin(&mut ahead, &email, now() + day)
+        .expect("begin");
+    std::fs::create_dir_all(&dir.0).expect("folder");
+    std::fs::write(dir.0.join(STATE), ahead.save().expect("save")).expect("write");
+    first_sign_in(&mut direct(&dir.0), &dir.0, "ana@home.test");
 }
 
 #[test]

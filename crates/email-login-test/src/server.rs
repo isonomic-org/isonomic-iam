@@ -9,8 +9,9 @@ use iam_email_login::mock::{Mail, MailKind, MockService};
 use iam_email_login::Service;
 use id_core::Timestamp;
 use std::io::{self, ErrorKind, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
+use std::sync::mpsc::{channel, Sender};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The stand-in email login with a folder to keep its accounts in.
@@ -94,46 +95,53 @@ fn now() -> Timestamp {
     since.map(|d| d.as_secs()).unwrap_or_default()
 }
 
-/// Takes one connection from `listener` and answers the one request on it.
-/// A connection that fails or sends no request is dropped.
+type Asked = (Vec<u8>, TcpStream);
+
+/// Hands each connection's request to `to`. Every connection is read on
+/// its own, so one that sends nothing holds up no other.
+fn accept(listener: &TcpListener, to: &Sender<io::Result<Asked>>) {
+    loop {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let to = to.clone();
+                std::thread::spawn(move || {
+                    // One that fails or sends no request is dropped.
+                    if let Ok(request) = frame::read(&mut stream) {
+                        let _ = to.send(Ok((request, stream)));
+                    }
+                });
+            }
+            Err(e) => match e.kind() {
+                ErrorKind::ConnectionAborted
+                | ErrorKind::ConnectionReset
+                | ErrorKind::Interrupted => {}
+                _ => {
+                    let _ = to.send(Err(e));
+                    return;
+                }
+            },
+        }
+    }
+}
+
+/// Answers the requests that come to `listener`, one at a time, until
+/// something fails. The listener is not closed then before the program
+/// ends.
 ///
 /// # Errors
 ///
 /// When no connection can be taken any more, and as [`TestLogin::answer`].
-pub fn serve_one(
-    listener: &TcpListener,
+pub fn serve(
+    listener: TcpListener,
     login: &mut TestLogin,
     screen: &mut dyn Write,
 ) -> io::Result<()> {
-    let mut stream = match listener.accept() {
-        Ok((stream, _)) => stream,
-        Err(e) => {
-            return match e.kind() {
-                ErrorKind::ConnectionAborted
-                | ErrorKind::ConnectionReset
-                | ErrorKind::Interrupted => Ok(()),
-                _ => Err(e),
-            }
-        }
-    };
-    if let Ok(request) = frame::read(&mut stream) {
+    let (to, asked) = channel();
+    std::thread::spawn(move || accept(&listener, &to));
+    for next in asked {
+        let (request, mut stream) = next?;
         let answer = login.answer(&request, now(), screen)?;
         let _ = frame::write(&mut stream, &answer);
     }
     Ok(())
-}
-
-/// Answers requests until something fails.
-///
-/// # Errors
-///
-/// As [`serve_one`].
-pub fn serve(
-    listener: &TcpListener,
-    login: &mut TestLogin,
-    screen: &mut dyn Write,
-) -> io::Result<()> {
-    loop {
-        serve_one(listener, login, screen)?;
-    }
 }

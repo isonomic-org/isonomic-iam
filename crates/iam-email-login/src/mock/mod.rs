@@ -10,23 +10,23 @@
 //! everything it holds as bytes, private keys included. It is not the email
 //! login: it protects nothing, and is for test accounts only.
 
+mod join;
 mod keys;
 mod look;
 mod saved;
 
 use crate::client::CHECKS;
 use crate::{
-    AccountCopy, AdmissionRecord, Answer, Approval, Call, ChallengeId, Code, Found, Refusal,
-    Request, ADMISSIONS_PER_DAY, APPROVAL_SECS, CLOCK_SKEW_SECS, CODES_PER_DAY, CODES_PER_HOUR,
-    CODE_SECS, CODE_TRIES, MAX_BYTES, RESEND_SECS,
+    AccountCopy, AdmissionRecord, Answer, Call, ChallengeId, Code, Found, Refusal, Reply, Request,
+    CLOCK_SKEW_SECS, CODES_PER_DAY, CODES_PER_HOUR, CODE_SECS, CODE_TRIES, MAX_BYTES, RESEND_SECS,
 };
-use iam_account::managed::{admission_next, admit_entry, has_managed, Handover, Joining};
+use iam_account::managed::has_managed;
 use iam_account::Email;
-use id_core::log::{replay, Log, State};
+use id_core::log::{replay, State};
 use id_core::{to_cbor, Digest, KeyAlg, PrincipalId, PublicKey, Signed, Signer, Timestamp};
 use id_keys::StoredKey;
 use keys::PlainKeys;
-use ring::rand::{SecureRandom, SystemRandom};
+use ring::rand::SystemRandom;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -107,6 +107,12 @@ pub fn is_test_address(email: &Email) -> bool {
     domain == "example.com" || domain.ends_with(".test")
 }
 
+/// What accounts and limits are kept under. Capital letters do not make
+/// another address: mail to both reaches one person.
+fn account_name(email: &Email) -> String {
+    email.as_str().to_lowercase()
+}
+
 fn code_digest(salt: &[u8; 16], code: &str) -> Digest {
     Digest::of(
         "email-login-code",
@@ -134,10 +140,9 @@ impl MockService {
     }
 
     fn random<const N: usize>(&self) -> [u8; N] {
-        let mut out = [0u8; N];
         // The system generator failing is not a state the mock can run in.
-        self.rng.fill(&mut out).expect("system random generator");
-        out
+        let made = ring::rand::generate(&self.rng).expect("system random generator");
+        made.expose()
     }
 
     fn new_code(&self) -> String {
@@ -211,7 +216,7 @@ impl MockService {
         if self.test_addresses_only && !is_test_address(&email) {
             return refuse(Refusal::TestAddressOnly);
         }
-        let email = email.as_str().to_string();
+        let email = account_name(&email);
         let same = |p: &Pending| p.email == email && p.device == device;
         if let Some(open) = self.pending.values().find(|p| same(p)) {
             if self.now < open.resend_at {
@@ -373,91 +378,6 @@ impl MockService {
         Ok(Answer::Registered)
     }
 
-    /// True when `approval` is a fresh approval of `device` for `account`,
-    /// signed by a computer in the account.
-    fn approved(&self, approval: &Signed, account: &State, device: &PublicKey) -> bool {
-        let Ok(said) = Approval::open(approval) else {
-            return false;
-        };
-        said.account == account.id
-            && said.device == *device
-            && account.keys.contains_key(approval.signer())
-            && said.at <= self.now + CLOCK_SKEW_SECS
-            && self.now <= said.at + APPROVAL_SECS
-    }
-
-    fn join(
-        &mut self,
-        challenge: ChallengeId,
-        head: Digest,
-        rotation: Digest,
-        approval: Option<Signed>,
-        device: PublicKey,
-    ) -> Result<Answer, Refusal> {
-        let email = self.checked(challenge, &device)?.email.clone();
-        let id = self.emails.get(&email).ok_or(Refusal::NoAccount)?.clone();
-        let row = self.accounts.get(&id).ok_or(Refusal::NoAccount)?;
-        let mut log = Log::open(row.log.clone(), CHECKS).map_err(|_| Refusal::BadLog)?;
-        if log.state().head != head {
-            return refuse(Refusal::NotAContinuation);
-        }
-        let approved = match &approval {
-            Some(approval) if self.approved(approval, log.state(), &device) => true,
-            Some(_) => return refuse(Refusal::BadApproval),
-            None => false,
-        };
-        let today = row.let_in.iter().filter(|t| self.now - **t < 86_400);
-        if row.strict && !approved {
-            return refuse(Refusal::NeedsApproval);
-        }
-        if !approved && today.count() >= ADMISSIONS_PER_DAY {
-            return refuse(Refusal::TooManyComputers);
-        }
-        if log.state().keys.contains_key(&device) {
-            return refuse(Refusal::AlreadyIn);
-        }
-        let then = self.new_key();
-        let row = self.accounts.get_mut(&id).ok_or(Refusal::NoAccount)?;
-        let keys = Handover {
-            now: row.managed.public_key().fingerprint(),
-            then: then.public_key().fingerprint(),
-        };
-        let next = admission_next(log.state(), keys, rotation);
-        let at = self.now.max(log.state().at);
-        let joining = Joining {
-            key: device.clone(),
-            rotation,
-        };
-        if admit_entry(&mut log, joining, keys, next, at, &row.managed, CHECKS).is_err() {
-            let _ = then.destroy();
-            return refuse(Refusal::AlreadyIn);
-        }
-        // The managed key signed once: it is destroyed and the next one,
-        // which the entry commits, takes its place.
-        let used = std::mem::replace(&mut row.managed, then);
-        let _ = used.destroy();
-        row.log = log.entries().to_vec();
-        row.admissions.push(AdmissionRecord {
-            device,
-            seq: log.state().seq,
-            at,
-        });
-        if !approved {
-            row.let_in.push(self.now);
-        }
-        let entry = row.log.last().cloned().ok_or(Refusal::BadLog)?;
-        self.outbox.push(Mail {
-            to: row.email.clone(),
-            kind: MailKind::NewComputer,
-            at: self.now,
-        });
-        self.forget(|other, _| *other != challenge);
-        Ok(Answer::Admitted {
-            entry,
-            managed: keys.then,
-        })
-    }
-
     /// The account's row and verified state, for a computer in it.
     fn member(&self, id: &PrincipalId, device: &PublicKey) -> Result<(&Row, State), Refusal> {
         let row = self.accounts.get(id).ok_or(Refusal::NoAccount)?;
@@ -475,11 +395,23 @@ impl MockService {
 
     fn update(&mut self, log: Vec<Signed>, device: &PublicKey) -> Result<Answer, Refusal> {
         let state = replay(&log, CHECKS).map_err(|_| Refusal::BadLog)?;
-        let (row, _) = self.member(&state.id, device)?;
+        let row = self.accounts.get(&state.id).ok_or(Refusal::NoAccount)?;
+        // A computer that signed out is in the old log only, one that the
+        // recovery kit brought in is in the new one only.
+        if !state.keys.contains_key(device) {
+            self.member(&state.id, device)?;
+        }
         if log.len() < row.log.len() || row.log.iter().zip(&log).any(|(a, b)| a != b) {
             return refuse(Refusal::NotAContinuation);
         }
         if has_managed(&state, &row.managed.public_key().fingerprint()) {
+            let copy = AccountCopy {
+                log: log.clone(),
+                ..self.copy(&state.id)?
+            };
+            if Reply::encode(Answer::Account(copy)).is_err() {
+                return refuse(Refusal::TooLarge);
+            }
             let row = self.accounts.get_mut(&state.id).ok_or(Refusal::NoAccount)?;
             row.log = log;
             row.admissions

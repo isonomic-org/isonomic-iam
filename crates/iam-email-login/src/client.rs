@@ -279,7 +279,9 @@ impl<'a> Client<'a> {
     /// Sends the key log after this computer added to it, so the email
     /// login's copy keeps up: after signing out
     /// ([`iam_account::sign_out_entry`]), a new rotation key or a linked
-    /// wallet. `before` is the log as it was, with this computer in it.
+    /// wallet, or after the recovery kit brought this computer in.
+    /// `before` is the log as it was. This computer has to be in one of
+    /// the two.
     ///
     /// Returns whether the email login still holds a managed key for the
     /// account. It is false after the recovery kit took the managed key
@@ -291,7 +293,7 @@ impl<'a> Client<'a> {
         log: &Log,
         at: Timestamp,
     ) -> Result<bool, LoginError> {
-        self.in_log(before)?;
+        self.in_log(before).or_else(|_| self.in_log(log))?;
         let (old, new) = (before.entries(), log.entries());
         if new.len() <= old.len() || old.iter().zip(new).any(|(a, b)| a != b) {
             return Err(LoginError::NotThisAccount);

@@ -107,6 +107,8 @@ fn refusals() -> Vec<Refusal> {
         Refusal::TooManyComputers,
         Refusal::NotAComputer,
         Refusal::AlreadyIn,
+        Refusal::NewKeysNeeded,
+        Refusal::TooLarge,
         Refusal::Repeated,
     ];
     for r in &all {
@@ -131,6 +133,8 @@ fn refusals() -> Vec<Refusal> {
             | Refusal::TooManyComputers
             | Refusal::NotAComputer
             | Refusal::AlreadyIn
+            | Refusal::NewKeysNeeded
+            | Refusal::TooLarge
             | Refusal::Repeated => {}
         }
     }

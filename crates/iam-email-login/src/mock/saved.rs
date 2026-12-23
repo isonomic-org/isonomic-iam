@@ -131,7 +131,7 @@ impl MockService {
     }
 
     /// The stand-in [`MockService::save`] wrote down, with its clock at
-    /// `now`, or where it was if that is later. Every key log is verified, and has to commit the managed key
+    /// `now`. Every key log is verified, and has to commit the managed key
     /// kept for it.
     ///
     /// # Errors
@@ -144,13 +144,15 @@ impl MockService {
         if version != VERSION {
             return bad();
         }
-        // The clock does not go back, so no time kept here is ahead of it.
-        let mut mock = MockService::new(now.max(at));
+        let mut mock = MockService::new(at);
         mock.made = made;
         while let Some((record, after)) = next(rest)? {
             rest = after;
             match record {
-                Record::End if rest.is_empty() => return Ok(mock),
+                Record::End if rest.is_empty() => {
+                    mock.set_now(now);
+                    return Ok(mock);
+                }
                 Record::Account {
                     email,
                     label,

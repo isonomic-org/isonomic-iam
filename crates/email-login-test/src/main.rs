@@ -33,7 +33,7 @@ fn run(folder: &Path, port: u16) -> io::Result<()> {
         mailbox.display()
     );
     let _ = screen.flush();
-    serve(&listener, &mut login, &mut screen)
+    serve(listener, &mut login, &mut screen)
 }
 
 fn main() -> ExitCode {

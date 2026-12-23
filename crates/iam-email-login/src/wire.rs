@@ -76,6 +76,7 @@ impl fmt::Debug for ChallengeId {
 pub enum Call {
     /// Send a code to this address. Asking again for the same address from
     /// the same computer sends a fresh code, once the wait is over.
+    /// Capital letters do not make another address.
     #[serde(rename = "begin")]
     Begin {
         #[serde(rename = "email")]
@@ -355,6 +356,13 @@ pub enum Refusal {
     /// The computer is already in the account, or its keys are.
     #[serde(rename = "already-in")]
     AlreadyIn,
+    /// This computer's device key left the account before, or its rotation
+    /// key is taken. It makes new keys and asks again.
+    #[serde(rename = "new-keys")]
+    NewKeysNeeded,
+    /// The account's key log is too long to be sent whole.
+    #[serde(rename = "too-large")]
+    TooLarge,
     /// The same signed request came before and may not be repeated. A
     /// computer that means to ask again signs a new request.
     #[serde(rename = "repeated")]
@@ -388,6 +396,8 @@ impl fmt::Display for Refusal {
             Refusal::TooManyComputers => write!(f, "too many computers signed in today"),
             Refusal::NotAComputer => write!(f, "not a computer of the account"),
             Refusal::AlreadyIn => write!(f, "this computer is already in the account"),
+            Refusal::NewKeysNeeded => write!(f, "this computer needs new keys to come back"),
+            Refusal::TooLarge => write!(f, "the account's key log is too long to send"),
             Refusal::Repeated => write!(f, "this request was already sent"),
         }
     }

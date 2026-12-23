@@ -143,7 +143,7 @@ fn a_computer_that_signed_out_and_came_back_is_shown_again() {
         rotation: key(&first.store, "second-rotation-again"),
     };
     let refused = join(&mut mock, &old, &first.email, None).err();
-    assert_eq!(refused, Some(LoginError::Refused(Refusal::AlreadyIn)));
+    assert_eq!(refused, Some(LoginError::Refused(Refusal::NewKeysNeeded)));
     mock.advance(60);
     let back = computer(&first.store, "second-again");
     let theirs = back.device.public_key();

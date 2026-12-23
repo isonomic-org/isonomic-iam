@@ -18,7 +18,7 @@ mod local;
 mod server;
 
 pub use local::LocalService;
-pub use server::{serve, serve_one, TestLogin};
+pub use server::{serve, TestLogin};
 
 /// Said when the program starts, and in every piece of mail.
 pub const TEST_ONLY: &str = "TEST ACCOUNTS ONLY. This is not the real email sign-in.";
