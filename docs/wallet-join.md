@@ -22,13 +22,14 @@ The wallet makes one typed-data signature (EIP-712). The account contract
 takes the same one, so the key log and the chain need no second:
 
 ```
-Admission(address account,address wallet,bytes key,bytes encryptionKey,uint64 sequence,uint64 deadline)
+Admission(address account,address wallet,bytes32 genesis,bytes key,bytes encryptionKey,uint64 sequence,uint64 deadline)
 ```
 
 | Field | Meaning |
 | --- | --- |
 | `account` | The account's address |
 | `wallet` | The wallet's address |
+| `genesis` | The SHA-256 digest of the key log's first entry, the 32 bytes in the identity's ID |
 | `key` | The new computer's device key: a scheme byte (1 Ed25519, 2 P-256), then the key |
 | `encryptionKey` | The key others seal keys to for this computer: the byte 2, then an uncompressed P-256 point (65 bytes). It is made for this alone and is never the device key |
 | `sequence` | A number above that of every admission before |
@@ -41,12 +42,10 @@ ID and the contract's address (`verifyingContract`).
 wallet's address, so they are equal; a check compares each with its own
 value, so that they can part later.
 
-**The identity and the rotation key are not in it.** The new computer's
-device key signs the log entry, which holds both, and the wallet names that
+**The rotation key is not in it.** The new computer's device key signs the
+log entry, which holds the rotation key, and the wallet names that device
 key. So nobody else can take the wallet's signature and write another entry
-with it. If one wallet is the owner in two identities, its signature does
-not say which of them it is for; only the computer it names could use it in
-the other.
+with it.
 
 ## The checks
 
@@ -58,6 +57,7 @@ offline and in this order; the first failure is the answer:
 | The account is a wallet account | `not_signed_in` for a local identity, `wrong_account_kind` for an email account |
 | `log` is this account's verified key log | `other_identity` |
 | `account` is this account's | `wallet_join_wrong_account` |
+| `genesis` is this identity's | `wallet_join_wrong_genesis` |
 | `wallet` is the account's wallet, and the log binds it under `eth` | `wallet_join_wrong_wallet` |
 | The chain is the one the caller is on | `wallet_join_wrong_chain` |
 | The contract is the one the caller uses there | `wallet_join_wrong_contract` |
@@ -74,7 +74,7 @@ offline and in this order; the first failure is the answer:
 
 What each line stops:
 
-- **Another account, computer or encryption key.** They are in what the
+- **Another account, identity, computer or encryption key.** They are in what the
   wallet signs, so a signature for one is not the wallet's over another.
 - **Another chain or contract.** Both are in the domain and are compared
   with the ones the caller uses.
@@ -129,8 +129,8 @@ it offline, by this part of key log rule 2:
    | `p` | The signature, in its one form |
 
 4. The log binds a wallet under `eth` as its owner (below), and `p` is that
-   wallet's signature over the admission above, with the key the entry adds
-   and its encryption key.
+   wallet's signature over the admission above, with this identity's
+   `genesis`, the key the entry adds and its encryption key.
 
 Such an entry counts as signed by a device-role key: it changes no recovery
 key and cannot be among the last entries of a log, which are kept for the

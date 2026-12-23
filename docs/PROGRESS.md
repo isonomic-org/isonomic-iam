@@ -69,8 +69,8 @@
 
 - A wallet account's own wallet lets a new computer in on one signature,
   checked offline (`Account::admit_by_wallet`), and the entry is written on
-  it alone (`Account::join_by_wallet`). It is the typed
-  data the account contract takes, so one signature serves both, and it
+  it alone (`Account::join_by_wallet`). It is the typed data the account
+  contract takes, so one signature serves both. It names the identity and
   covers the encryption key the computer brings. `docs/wallet-join.md` has
   the format, a draft and not frozen, and every refusal (`WalletRefusal`).
 - Key log rule 2 takes such an entry: signed by the device key it adds and
