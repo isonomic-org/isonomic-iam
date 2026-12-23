@@ -118,10 +118,13 @@ the app then joins the account with the email code is in
    the computer in the app. It says the same wherever the sign-in ends
    without the computer signed in: an expired code, or a session that ended.
 
-While a step runs, every button and choice on the page is disabled. A code
-is used once, so if the answer to an approval is lost and the code is then
-refused, the page says the computer may be signed in rather than that the
-code was wrong.
+If the relay refuses an admission, the page reads the account again before
+the next try, since another computer may have been let in meanwhile.
+
+While a step runs, every button and choice on the page is disabled. If the
+answer to an approval is lost and the code is then refused, the request runs
+out or the session ends, the page says the computer may already be signed
+in, whichever of these ended it.
 
 Approve checks the request's expiry again, before the wallet is asked and
 before the signature is handed over, since the page may have been open for a
@@ -242,4 +245,5 @@ fingerprints and a signed request that the page's tests and
 check, the tests and the build.
 
 The browser needs WebCrypto Ed25519 for Ed25519 keys (current Chrome,
-Firefox and Safari have it); P-256 works everywhere.
+Firefox and Safari have it), and says so if it lacks it; P-256 works
+everywhere.

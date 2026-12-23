@@ -26,6 +26,11 @@ export class FakeRelay implements Relay {
     if (recoverSigner(signed.admission, signed.signature) !== signed.admission.wallet) {
       throw new RelayError("refused");
     }
+    // As the chain does: the account's next number or nothing.
+    const a = signed.admission;
+    const held = this.byWallet.get(a.wallet)?.find((c) => c.account === a.account);
+    const known = this.submitted.some((s) => s.signature === signed.signature);
+    if (!known && held?.nextSequence !== a.sequence) throw new RelayError("refused");
     if (!this.submitted.some((s) => s.signature === signed.signature)) this.submitted.push(signed);
     if (this.loseNextAnswer) {
       this.loseNextAnswer = false;

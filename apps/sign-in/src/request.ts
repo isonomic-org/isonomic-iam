@@ -31,6 +31,7 @@ export type RequestProblem =
   | "malformed" // not a request this page can read
   | "code_mismatch" // the request is for another user code
   | "expired" // past its expiry
+  | "unsupported" // the browser has no check for this kind of key
   | "bad_proof"; // the key did not sign this request
 
 export class RequestError extends Error {
@@ -132,7 +133,9 @@ async function verifyProof(req: SignInRequest, proof: Uint8Array): Promise<boole
       "verify",
     ]);
     return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, k, proof as BufferSource, data);
-  } catch {
+  } catch (e) {
+    // The browser does not know the scheme, which says nothing about the link.
+    if ((e as { name?: unknown } | null)?.name === "NotSupportedError") throw new RequestError("unsupported");
     return false;
   }
 }

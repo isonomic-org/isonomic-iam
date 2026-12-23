@@ -332,17 +332,22 @@ export class SignInPage {
   }
 
   /** Asks the relay which accounts the wallet can admit keys to. If the relay
-   * cannot be reached, it can be asked again without a new sign-in. */
-  private async chooseAccount(session: PrivySession, wallet: Address): Promise<void> {
+   * cannot be reached, it can be asked again without a new sign-in. After a
+   * refusal, `refused` is the account it was for: it stays chosen, and the
+   * page says so. */
+  private async chooseAccount(session: PrivySession, wallet: Address, refused?: Address): Promise<void> {
     let all: AccountChoice[];
     try {
       all = await this.d.relay.accounts(wallet);
     } catch {
-      return this.walletProblem(TEXT.unavailable, () => this.once(() => this.chooseAccount(session, wallet)));
+      return this.walletProblem(TEXT.unavailable, () =>
+        this.once(() => this.chooseAccount(session, wallet, refused)),
+      );
     }
     const choices = all.filter((c) => c.wallet === wallet);
     if (choices.length === 0) return this.walletProblem(TEXT.noAccount);
-    this.confirm({ method: "wallet", session, wallet, choices, chosen: choices[0]! });
+    const chosen = choices.find((c) => c.account === refused) ?? choices[0]!;
+    this.confirm({ method: "wallet", session, wallet, choices, chosen }, refused && TEXT.relayRefused);
   }
 
   private walletProblem(text: string, retry?: () => Promise<void>): void {
@@ -361,16 +366,28 @@ export class SignInPage {
     return this.once(async () => {
       // The page may have been open a while: nothing is signed for a request
       // that has expired since.
-      if (this.expired()) return this.problem(TEXT.request.expired);
+      if (this.expired()) return this.ended(TEXT.request.expired);
       if (who.method === "wallet" && !this.handed?.taken) {
         try {
-          if (!(await this.admit(who))) return this.problem(TEXT.request.expired);
+          if (!(await this.admit(who))) return this.ended(TEXT.request.expired);
         } catch (e) {
+          // The account may have moved on since it was read, so what was
+          // signed was out of date: read it again before the next try.
+          if (e instanceof RelayError && e.problem === "refused") {
+            return this.chooseAccount(who.session, who.wallet, who.chosen.account);
+          }
           return this.confirm(who, walletText(e));
         }
       }
       await this.verifyNow(who, "approve");
     });
+  }
+
+  /** The sign-in is over and no approval was confirmed. If an approval's
+   * answer was lost it may have gone through, whatever ended this, so the
+   * person is sent to look at the computer instead. */
+  private ended(text: string): void {
+    this.problem(this.approveUnknown ? TEXT.maybeSignedIn : text);
   }
 
   private expired(): boolean {
@@ -422,12 +439,8 @@ export class SignInPage {
       await this.d.privy.deviceVerify(who.session, this.request!.userCode, action);
     } catch (e) {
       const problem = e instanceof PrivyError ? e.problem : "unavailable";
-      // A code is used once. If an approval's answer was lost, a refused code
-      // may mean that approval went through.
-      if (problem === "code_not_valid") {
-        return this.problem(this.approveUnknown ? TEXT.maybeSignedIn : TEXT.codeNotValid);
-      }
-      if (problem === "signed_out") return this.problem(TEXT.signedOut);
+      if (problem === "code_not_valid") return this.ended(TEXT.codeNotValid);
+      if (problem === "signed_out") return this.ended(TEXT.signedOut);
       if (action === "approve") this.approveUnknown = true;
       return this.confirm(who, TEXT.unavailable);
     }
@@ -451,6 +464,5 @@ function walletText(e: unknown): string {
     return TEXT.walletFailed;
   }
   if (e instanceof PrivyError && e.problem === "wallet_refused") return TEXT.walletRefused;
-  if (e instanceof RelayError && e.problem === "refused") return TEXT.relayRefused;
   return TEXT.unavailable;
 }

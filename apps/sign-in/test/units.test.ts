@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { normalizeAddress } from "../src/address.ts";
 import {
@@ -188,6 +188,19 @@ describe("the computer's request", () => {
     const req = await c.request(2000);
     req.key = (await other.request(2000)).key;
     assert.equal(await problem(FakeComputer.link(`${page}?user_code=QWER-7788`, req)), "bad_proof");
+  });
+
+  it("tells a browser that lacks the check from a changed link", async () => {
+    const c = await make("ed25519");
+    const url = FakeComputer.link(`${page}?user_code=QWER-7788`, await c.request(2000));
+    const lacks = mock.method(crypto.subtle, "importKey", async () => {
+      throw new DOMException("Unrecognized algorithm", "NotSupportedError");
+    });
+    try {
+      assert.equal(await problem(url), "unsupported");
+    } finally {
+      lacks.mock.restore();
+    }
   });
 
   it("refuses a request moved to another code", async () => {

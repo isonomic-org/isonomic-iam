@@ -42,7 +42,7 @@ export const TEXT = {
     "Your wallet had already signed, so this computer's key may be in your account. If you do not want it there, remove the computer in the Isonomic app.",
   problemTitle: "This sign-in cannot go on",
   maybeSignedIn:
-    "This code was already used, so the computer may be signed in. Check the app on the computer. If you do not want it signed in, remove it in the Isonomic app.",
+    "The computer may already be signed in. Check the app on the computer. If you do not want it signed in, remove it in the Isonomic app.",
   codeNotValid: "This code has expired or is not valid. Start the sign-in again on the computer.",
   signedOut: "Your sign-in here has ended. Open the link from the computer again.",
   emailCodeWrong: "That code did not work. Check the email and try again.",
@@ -60,6 +60,8 @@ export const TEXT = {
     malformed: "This link is not complete. Open it again from the app on the computer.",
     code_mismatch: "This link's code does not match its request. Start the sign-in again on the computer.",
     expired: "This sign-in request has expired. Start the sign-in again on the computer.",
+    unsupported:
+      "This browser cannot check the computer's key. Update it, or open the link in another browser.",
     bad_proof:
       "This link was changed: the computer's key does not match its request. Start the sign-in again on the computer.",
   } satisfies Record<RequestProblem, string>,

@@ -46,6 +46,11 @@ export class FakePrivy {
     this.pageUrl = pageUrl;
   }
 
+  /** Signs everyone out: no token given so far is good any more. */
+  endSessions(): void {
+    this.tokens.clear();
+  }
+
   async start(): Promise<void> {
     this.server = createServer((req, res) => void this.handle(req, res));
     await new Promise<void>((r) => this.server!.listen(0, "127.0.0.1", r));
