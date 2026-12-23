@@ -149,6 +149,71 @@ fn an_only_computer_signs_out_of_an_email_account_and_the_code_brings_it_back() 
 }
 
 #[test]
+fn a_wallet_that_lost_its_say_gets_no_second_account() {
+    let (dir, elsewhere) = (Dir::new(), Dir::new());
+    let mut service = start(&dir.0);
+    let wallet = EthKey::generate();
+    let (_, _, second) = wallet_account(&mut start(&elsewhere.0), &wallet);
+
+    // An account whose recovery key signs once.
+    let (c, kit) = (computer(), computer().rotation);
+    let next = |k: &StoredKey| {
+        let kit = Commitment::recovery(&kit.public_key());
+        vec![Commitment::device(&k.public_key()), kit]
+    };
+    let add = vec![Op::add(c.device.public_key())];
+    let first = Log::create(Kind::Person, None, add, next(&c.rotation), now(), &c.device);
+    let mut log = first.expect("log");
+    let bind = vec![Op::Bind(wallet.bind_owner(log.id()))];
+    log.append(
+        bind,
+        next(&computer().rotation),
+        now(),
+        &c.rotation,
+        &[&EthBinding],
+    )
+    .expect("bind");
+    service.keep_wallet_log(&log).expect("kept");
+    let after = vec![
+        Commitment::device(&computer().rotation.public_key()),
+        Commitment::recovery(&computer().rotation.public_key()),
+    ];
+    log.append(Vec::new(), after, now(), &kit, &[&EthBinding])
+        .expect("recovery");
+    service.keep_wallet_log(&log).expect("kept");
+
+    let found = service.wallet_log(&wallet.address());
+    assert!(matches!(found, Err(WalletLogError::NotOwnerNow)));
+    let kept = service.keep_wallet_log(&second);
+    assert_eq!(kept, Err(WalletLogError::HasAccount));
+}
+
+#[test]
+fn a_log_too_long_for_the_program_is_said_to_be() {
+    let dir = Dir::new();
+    let mut service = start(&dir.0);
+    let wallet = EthKey::generate();
+    let (mut c, _, mut log) = wallet_account(&mut service, &wallet);
+    let mut kept = Ok(());
+    while kept.is_ok() {
+        assert!(log.entries().len() < 1000);
+        let rotation = computer().rotation;
+        let own = Commitment::device(&rotation.public_key());
+        let mut next = log.state().next.clone();
+        next.retain(|n| n.role == Role::Recovery);
+        next.push(own);
+        log.append(Vec::new(), next, now(), &c.rotation, &[&EthBinding])
+            .expect("entry");
+        c.rotation = rotation;
+        kept = service.keep_wallet_log(&log);
+    }
+    assert_eq!(kept, Err(WalletLogError::TooLong));
+    let held = service.wallet_log(&wallet.address()).expect("answered");
+    let held = held.expect("the account").entries().len();
+    assert_eq!(held + 1, log.entries().len());
+}
+
+#[test]
 fn what_is_not_a_wallet_accounts_log_is_not_kept() {
     let dir = Dir::new();
     let mut service = start(&dir.0);

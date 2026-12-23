@@ -38,7 +38,7 @@ impl LocalService {
     }
 
     fn wallet(self, ask: &Ask) -> Result<Told, WalletLogError> {
-        let request = ask.encode().map_err(|_| WalletLogError::BadLog)?;
+        let request = ask.encode()?;
         let answer = self
             .ask(&request)
             .map_err(|_| WalletLogError::Unreachable)?;

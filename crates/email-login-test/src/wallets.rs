@@ -10,9 +10,10 @@
 //! and every entry of it is signed, so neither request is.
 
 use crate::folder::Saved;
-use id_core::log::{Entry, Log, State};
+use iam_email_login::MAX_BYTES;
+use id_core::log::{Entry, Log};
 use id_core::{from_cbor, to_cbor, Error, PrincipalId, Signed, Timestamp};
-use id_eth::{owner_address, Address, EthBinding};
+use id_eth::{bound_address, owner_address, Address, EthBinding};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -43,6 +44,12 @@ pub enum WalletLogError {
     OtherChain,
     /// The wallet has an account already. Read its log and join that one.
     HasAccount,
+    /// The wallet's account was changed with a recovery key since, which
+    /// ended the wallet's say in it. It is not to make another account.
+    NotOwnerNow,
+    /// The log is over [`iam_email_login::MAX_BYTES`], about a hundred
+    /// entries. The test account can only be started anew.
+    TooLong,
     /// The log kept here is longer or another one. Read it again first.
     NotAContinuation,
 }
@@ -56,6 +63,8 @@ impl fmt::Display for WalletLogError {
             WalletLogError::NoWallet => "no wallet owns this identity",
             WalletLogError::OtherChain => "signed for another chain than the test one",
             WalletLogError::HasAccount => "the wallet has an account already",
+            WalletLogError::NotOwnerNow => "the wallet no longer owns its account",
+            WalletLogError::TooLong => "the key log is too long for the test program",
             WalletLogError::NotAContinuation => "the key log moved on; read it again first",
         })
     }
@@ -77,8 +86,13 @@ pub(crate) enum Told {
 }
 
 impl Ask {
-    pub(crate) fn encode(&self) -> Result<Vec<u8>, Error> {
-        Ok([TAG, &to_cbor(self)?].concat())
+    pub(crate) fn encode(&self) -> Result<Vec<u8>, WalletLogError> {
+        let ask = to_cbor(self).map_err(|_| WalletLogError::TooLong)?;
+        let request = [TAG, &ask].concat();
+        if request.len() > MAX_BYTES {
+            return Err(WalletLogError::TooLong);
+        }
+        Ok(request)
     }
 }
 
@@ -138,9 +152,19 @@ impl Wallets {
         self.file.save(out)
     }
 
-    fn owned_by(&self, wallet: &Address) -> Option<&Log> {
-        let owner = |state: &State| owner_address(state).is_some_and(|a| a == *wallet);
-        self.logs.values().find(|log| owner(log.state()))
+    /// The log of the account `wallet` made, whether it still owns it or not.
+    fn of(&self, wallet: &Address) -> Option<&Log> {
+        let bound = |log: &&Log| bound_address(log.state()).is_some_and(|a| a == *wallet);
+        self.logs.values().find(bound)
+    }
+
+    fn read(&self, wallet: &Address) -> Told {
+        match self.of(wallet) {
+            Some(log) if owner_address(log.state()).is_none() => {
+                Told::Refused(WalletLogError::NotOwnerNow)
+            }
+            log => Told::Log(log.map(|log| log.entries().to_vec())),
+        }
     }
 
     /// Whether `log` may take the place of what is kept.
@@ -165,7 +189,8 @@ impl Wallets {
         if log.state().at > latest {
             return Err(WalletLogError::BadLog);
         }
-        let other = owner.and_then(|wallet| self.owned_by(&wallet));
+        let wallet = bound_address(log.state());
+        let other = wallet.and_then(|wallet| self.of(&wallet));
         if other.is_some_and(|other| other.id() != log.id()) {
             return Err(WalletLogError::HasAccount);
         }
@@ -193,9 +218,7 @@ impl Wallets {
         let told = match from_cbor(ask) {
             Err(_) => Told::Refused(WalletLogError::Malformed),
             Ok(Ask::Keep(entries)) => self.keep(entries, now)?,
-            Ok(Ask::Read(wallet)) => {
-                Told::Log(self.owned_by(&wallet).map(|log| log.entries().to_vec()))
-            }
+            Ok(Ask::Read(wallet)) => self.read(&wallet),
         };
         to_cbor(&told)
             .or_else(|_| to_cbor(&Told::Refused(WalletLogError::BadLog)))

@@ -116,6 +116,11 @@ The computer is signed in once the last call has succeeded. When it answers
 `NotAContinuation`, another computer was faster: read the log again and ask
 the wallet again. If its answer is lost, send the same log again.
 
+`wallet_log` answers `NotOwnerNow` when the account was changed with a
+recovery key since: the wallet has an account and is not to get another. The
+program keeps logs of up to 64 KB, about a hundred sign-ins and sign-outs;
+`TooLong` means the test account is to be started anew, in an empty folder.
+
 To bind the wallet on the first computer, it signs
 `id_eth::owner_message(log.id())` as a personal message, and the log takes
 `Op::Bind(Binding { scheme: "eth", subject: address, proof: signature })` in

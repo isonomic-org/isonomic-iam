@@ -34,4 +34,7 @@ fn a_wallet_is_a_way_back_only_where_a_key_log_takes_it() {
     assert_eq!(account.sign_out_guard(1, false), Ok(guard));
     assert_eq!(account.sign_out_guard_checked(&log, false), Ok(guard));
     assert_eq!(account.admit(JoinWay::Wallet).map(|_| ()), admitted);
+    let words = account.join_rule().map(|rule| rule.refusal());
+    let names_wallet = words.map(|w| w.is_some_and(|w| w.contains("wallet")));
+    assert_eq!(names_wallet, Ok(WALLET_JOIN_DRAFT));
 }

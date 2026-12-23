@@ -116,10 +116,10 @@ impl JoinRule {
     pub fn refusal(self) -> Option<&'static str> {
         match self {
             JoinRule::EmailCodeAlone => None,
-            JoinRule::KitOrApproval => Some("This account asks for more than the email code"),
-            JoinRule::WalletKitOrApproval => {
+            JoinRule::WalletKitOrApproval if WALLET_JOIN_DRAFT => {
                 Some("This account signs in with its wallet, not the email code")
             }
+            _ => Some("This account asks for more than the email code"),
         }
     }
 }
