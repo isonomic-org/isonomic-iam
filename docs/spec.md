@@ -47,7 +47,9 @@ or digest made for one purpose is never valid for another.
 
 ## Encoding
 
-CBOR, at most 64 KiB, at most 32 levels deep, no trailing bytes.
+CBOR, at most 64 KiB, at most 32 levels deep, no trailing bytes. The limit
+is on the whole envelope: a payload whose envelope would be larger is refused
+when it is signed, so everything signed can be stored and read back.
 
 Signatures and IDs are computed over bytes exactly as received. Nothing is
 re-encoded before it is verified, so no two encoders ever have to agree byte
@@ -204,9 +206,10 @@ frozen version 1 formats; `vectors/kit/vectors.txt` pins what it derives.
 
 - **Words.** The standard 2048-word English list and checksum: 256 random
   bits, then the first 8 bits of their SHA-256, in 24 groups of 11 bits, one
-  word each. Case and spacing are ignored when a phrase is read. A phrase
-  with the wrong count, a word off the list or a failed checksum is refused;
-  the error names a position, never a word.
+  word each. Case and spacing are ignored when a phrase is read; only the
+  letters a to z, in either case, count as letters. A phrase with the wrong
+  count, a word off the list or a failed checksum is refused; the error
+  names a position, never a word.
 - **Seed.** The 256 bits are the seed. Nothing is stretched and there is no
   passphrase.
 - **Recovery keys.** Key `i` is the Ed25519 key whose 32-byte seed is
