@@ -23,6 +23,7 @@ pub enum KeyHolder {
 
 impl KeyHolder {
     /// The role its rotation keys are committed under.
+    #[must_use]
     pub fn role(self) -> Role {
         match self {
             KeyHolder::Computer | KeyHolder::EmailLogin => Role::Device,
@@ -33,12 +34,14 @@ impl KeyHolder {
     /// True when this holder can undo what `other` does: only the recovery
     /// kit outranks anyone, and it outranks both the computers and the email
     /// login. A computer and the email login are equals.
+    #[must_use]
     pub fn outranks(self, other: KeyHolder) -> bool {
         self.role() == Role::Recovery && other.role() == Role::Device
     }
 
     /// True for the one holder that may replace the recovery commitments or
     /// remove the email login's key.
+    #[must_use]
     pub fn can_replace_recovery(self) -> bool {
         self.role() == Role::Recovery
     }
@@ -82,6 +85,7 @@ impl JoinRule {
     }
 
     /// True when `way` gets a new computer in under this rule.
+    #[must_use]
     pub fn admits(self, way: JoinWay) -> bool {
         match way {
             JoinWay::RecoveryKit | JoinWay::Approval => true,
@@ -91,6 +95,7 @@ impl JoinRule {
 
     /// The words the sign-in step shows when the email code is not enough,
     /// `None` under the rule where it is.
+    #[must_use]
     pub fn refusal(self) -> Option<&'static str> {
         match self {
             JoinRule::EmailCodeAlone => None,
@@ -121,7 +126,7 @@ impl Account {
     ///
     /// [`AccountError::NotSignedIn`] for a local identity.
     pub fn join_rule(&self) -> Result<JoinRule, AccountError> {
-        let rule = JoinRule::of(self.kind(), self.strict())?;
+        let rule = JoinRule::of(self.kind(), self.strict_sign_in())?;
         Ok(if self.methods().managed_key {
             rule
         } else {

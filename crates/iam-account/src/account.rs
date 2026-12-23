@@ -4,10 +4,11 @@
 //! What an account is and how it is signed in to.
 
 use crate::{AccountError, AnchorStatus, ChainStatus, Network, Reach};
-use id_core::log::{Log, State};
+use id_core::log::State;
 use id_core::{Digest, PrincipalId};
 use id_eth::Address;
 use std::fmt;
+use std::str::FromStr;
 
 /// The three things a person can have on a computer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -26,6 +27,7 @@ pub enum AccountKind {
 
 impl AccountKind {
     /// The kind in plain words, as the account page shows it.
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             AccountKind::Local => "Local",
@@ -35,8 +37,16 @@ impl AccountKind {
     }
 
     /// True for the two kinds that are Isonomic Accounts.
+    #[must_use]
     pub fn is_account(self) -> bool {
         self != AccountKind::Local
+    }
+}
+
+/// [`AccountKind::label`].
+impl fmt::Display for AccountKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.label())
     }
 }
 
@@ -59,27 +69,63 @@ impl Email {
     /// # Errors
     ///
     /// [`AccountError::BadEmail`] when the text is not such an address, is
-    /// longer than [`Email::MAX_LEN`], or its name is longer than 64 bytes.
+    /// longer than [`Email::MAX_LEN`] (as typed or as kept), or its name is longer than 64 bytes.
     pub fn parse(text: &str) -> Result<Self, AccountError> {
         let text = text.trim();
         if text.len() > Self::MAX_LEN || text.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return Err(AccountError::BadEmail);
         }
         let (name, domain) = text.split_once('@').ok_or(AccountError::BadEmail)?;
+        let domain = domain.to_lowercase();
         let labels_ok = domain
             .split('.')
             .all(|l| !l.is_empty() && !l.starts_with('-') && !l.ends_with('-'));
         if name.is_empty() || name.len() > 64 || !domain.contains('.') || !labels_ok {
             return Err(AccountError::BadEmail);
         }
-        if domain.contains('@') {
+        // Some letters are longer in lower case than as typed.
+        if domain.contains('@') || name.len() + 1 + domain.len() > Self::MAX_LEN {
             return Err(AccountError::BadEmail);
         }
-        Ok(Email(format!("{name}@{}", domain.to_lowercase())))
+        Ok(Email(format!("{name}@{domain}")))
     }
 
     /// The address as text.
+    #[must_use]
     pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// [`Email::parse`], so `text.parse::<Email>()` works.
+impl FromStr for Email {
+    type Err = AccountError;
+
+    fn from_str(text: &str) -> Result<Self, AccountError> {
+        Email::parse(text)
+    }
+}
+
+/// [`Email::parse`].
+impl TryFrom<&str> for Email {
+    type Error = AccountError;
+
+    fn try_from(text: &str) -> Result<Self, AccountError> {
+        Email::parse(text)
+    }
+}
+
+/// [`Email::parse`].
+impl TryFrom<String> for Email {
+    type Error = AccountError;
+
+    fn try_from(text: String) -> Result<Self, AccountError> {
+        Email::parse(&text)
+    }
+}
+
+impl AsRef<str> for Email {
+    fn as_ref(&self) -> &str {
         &self.0
     }
 }
@@ -122,12 +168,20 @@ pub struct SignInMethods {
 impl SignInMethods {
     /// The methods the account has, email first: none for a local
     /// identity, one or two for an account.
+    #[must_use]
     pub fn list(&self) -> Vec<Method> {
         let email = self.email.clone().map(Method::Email);
         email
             .into_iter()
             .chain(self.wallet.map(Method::Wallet))
             .collect()
+    }
+
+    /// True when there is neither an email address nor a wallet, as for a
+    /// local identity.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.email.is_none() && self.wallet.is_none()
     }
 }
 
@@ -155,14 +209,15 @@ pub enum SignOutGuard {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Account {
     id: PrincipalId,
-    kind: AccountKind,
-    methods: SignInMethods,
-    strict: bool,
+    pub(crate) kind: AccountKind,
+    pub(crate) methods: SignInMethods,
+    pub(crate) strict: bool,
 }
 
 impl Account {
     /// The local identity a computer makes on its first run, from its own
     /// key log. No sign-up, no network.
+    #[must_use]
     pub fn local(id: PrincipalId) -> Self {
         Account {
             id,
@@ -174,29 +229,40 @@ impl Account {
 
     /// The identity whose key log this account is. It stays the same when
     /// a local identity becomes an account.
+    #[must_use]
     pub fn id(&self) -> &PrincipalId {
         &self.id
     }
 
     /// Local, email account or wallet account.
+    #[must_use]
     pub fn kind(&self) -> AccountKind {
         self.kind
     }
 
     /// How the account is signed in to. A local identity has none.
+    #[must_use]
     pub fn methods(&self) -> &SignInMethods {
         &self.methods
     }
 
     /// Whether an email account asks for more than the email code when a
     /// new computer signs in. Off by default; kept by the email login.
-    pub fn strict(&self) -> bool {
+    #[must_use]
+    pub fn strict_sign_in(&self) -> bool {
         self.strict
+    }
+
+    /// Whether strict sign-in is on.
+    #[deprecated(note = "use `strict_sign_in`, which says what is strict")]
+    pub fn strict(&self) -> bool {
+        self.strict_sign_in()
     }
 
     /// For a wallet account, the wallet's address, which is the account's.
     /// `None` for a local identity and for an email account, linked wallet
     /// or not.
+    #[must_use]
     pub fn wallet_address(&self) -> Option<Address> {
         match self.kind {
             AccountKind::Wallet => self.methods.wallet,
@@ -206,6 +272,11 @@ impl Account {
 
     /// What the account page says about the chain. A local identity has no
     /// such line, so this is `None` for it.
+    ///
+    /// This does not know about "Only this device": a caller that has a
+    /// [`Reach`] uses [`Account::chain_status_with`], which shows "Checking
+    /// paused" while the switch is on.
+    #[must_use]
     pub fn chain_status(
         &self,
         network: Network,
@@ -218,6 +289,7 @@ impl Account {
 
     /// As [`Account::chain_status`], showing "Checking paused" while "Only
     /// this device" is on and the network is live.
+    #[must_use]
     pub fn chain_status_with(
         &self,
         network: Network,
@@ -229,10 +301,41 @@ impl Account {
             .then(|| ChainStatus::with_reach(network, anchor, reach))
     }
 
+    /// As [`Account::sign_in_with_email`], and checked against the key log:
+    /// `log` is this identity's verified key log and `managed_key` the
+    /// fingerprint the email login reported for its managed key. The log
+    /// does not name which device commitment is the managed one, so a
+    /// computer's own rotation key passed here by mistake is not caught.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::NotLocal`] when this is already an account,
+    /// [`AccountError::OtherIdentity`] when the log is another identity's,
+    /// and [`AccountError::NotManaged`] when the log does not commit that
+    /// key under the role `device`.
+    pub fn sign_in_with_email_checked(
+        &self,
+        email: Email,
+        log: &State,
+        managed_key: &Digest,
+    ) -> Result<Self, AccountError> {
+        if self.kind != AccountKind::Local {
+            return Err(AccountError::NotLocal);
+        }
+        self.same_identity(log)?;
+        if !crate::managed::has_managed(log, managed_key) {
+            return Err(AccountError::NotManaged);
+        }
+        self.sign_in_with_email(email)
+    }
+
     /// A local identity becomes an email account after the email login
     /// checked a code and committed its managed key in this identity's log.
     /// The identity is the same; nothing is reissued. The entry that
     /// commits the key is [`crate::managed::commit_managed_entry`].
+    ///
+    /// This takes the caller's word that the key is committed. With the log
+    /// at hand, [`Account::sign_in_with_email_checked`] checks it.
     ///
     /// # Errors
     ///
@@ -287,7 +390,8 @@ impl Account {
     }
 
     /// An email account unlinks its wallet, once `log` no longer binds it.
-    /// A wallet account cannot: the wallet is its address.
+    /// A log that binds another wallet since does not hold the linked one
+    /// back. A wallet account cannot: the wallet is its address.
     ///
     /// # Errors
     ///
@@ -302,10 +406,10 @@ impl Account {
         }
         self.need(AccountKind::Email)?;
         self.same_identity(log)?;
-        if self.methods.wallet.is_none() {
+        let Some(linked) = self.methods.wallet else {
             return Err(AccountError::NoWallet);
-        }
-        if id_eth::bound_address(log).is_some() {
+        };
+        if id_eth::bound_address(log) == Some(linked) {
             return Err(AccountError::StillBound);
         }
         let mut next = self.clone();
@@ -366,7 +470,9 @@ impl Account {
         Ok(next)
     }
 
-    /// Turns an email account's strict sign-in on or off. While it is on, a
+    /// The email account with strict sign-in turned on or off. Like every
+    /// change it returns the new account and leaves this one as it was.
+    /// While it is on, a
     /// new computer needs the recovery kit or an approval from a computer
     /// already in the account ([`crate::JoinRule::KitOrApproval`]). A wallet
     /// account has no such switch, because it always asks for that. The
@@ -378,7 +484,7 @@ impl Account {
     /// [`AccountError::NotSignedIn`] for a local identity,
     /// [`AccountError::WrongKind`] for a wallet account and
     /// [`AccountError::NotManaged`] for an account without a managed key.
-    pub fn set_strict(&self, on: bool) -> Result<Self, AccountError> {
+    pub fn with_strict_sign_in(&self, on: bool) -> Result<Self, AccountError> {
         self.need(AccountKind::Email)?;
         if !self.methods.managed_key {
             return Err(AccountError::NotManaged);
@@ -388,44 +494,12 @@ impl Account {
         Ok(next)
     }
 
-    /// "Manage it myself": an email account takes the email login out of
-    /// the account. `log` is the account's verified key log, and `key` the
-    /// fingerprint of the managed key that the recovery kit's entry
-    /// ([`crate::managed::remove_managed_entry`]) took out of it. The change
-    /// is refused unless `log` shows that removal
-    /// ([`crate::managed::removed_by_kit`]), so a digest the log never
-    /// committed, or a managed key handed over to a newer one, leaves the
-    /// account as it was. The email login then deletes its key and the
-    /// email address, so the account keeps its address, its computers and
-    /// the kit, and has no email, no managed key and no strict sign-in. The
-    /// email code no longer lets a computer in.
-    ///
-    /// # Errors
-    ///
-    /// [`AccountError::NotSignedIn`] for a local identity,
-    /// [`AccountError::WrongKind`] for a wallet account,
-    /// [`AccountError::NotManaged`] when the account has no managed key,
-    /// [`AccountError::OtherIdentity`] when `log` is another identity's,
-    /// [`AccountError::StillManaged`] while `log` still commits `key`, and
-    /// [`AccountError::NotRemoved`] when `log` shows no entry of the
-    /// recovery kit that removed `key`.
-    pub fn leave_managed(&self, log: &Log, key: &Digest) -> Result<Self, AccountError> {
-        self.need(AccountKind::Email)?;
-        if !self.methods.managed_key {
-            return Err(AccountError::NotManaged);
-        }
-        self.same_identity(log.state())?;
-        if log.state().next.iter().any(|c| c.key == *key) {
-            return Err(AccountError::StillManaged);
-        }
-        if !crate::managed::removed_by_kit(log, key) {
-            return Err(AccountError::NotRemoved);
-        }
-        let mut next = self.clone();
-        next.methods.managed_key = false;
-        next.methods.email = None;
-        next.strict = false;
-        Ok(next)
+    /// Turns an email account's strict sign-in on or off.
+    #[deprecated(
+        note = "use `with_strict_sign_in`: this returns a new account and changes nothing in place"
+    )]
+    pub fn set_strict(&self, on: bool) -> Result<Self, AccountError> {
+        self.with_strict_sign_in(on)
     }
 
     /// What signing out on this computer needs. `computers` counts the
@@ -461,7 +535,7 @@ impl Account {
         })
     }
 
-    fn need(&self, kind: AccountKind) -> Result<(), AccountError> {
+    pub(crate) fn need(&self, kind: AccountKind) -> Result<(), AccountError> {
         match self.kind {
             k if k == kind => Ok(()),
             AccountKind::Local => Err(AccountError::NotSignedIn),
@@ -469,7 +543,7 @@ impl Account {
         }
     }
 
-    fn same_identity(&self, log: &State) -> Result<(), AccountError> {
+    pub(crate) fn same_identity(&self, log: &State) -> Result<(), AccountError> {
         if log.id == self.id {
             Ok(())
         } else {

@@ -63,7 +63,8 @@ Which of them an account accepts (`Account::admit`):
 
 Whichever way is used, every computer already in the account shows
 **"A new computer signed in to your account"** as soon as it reads the
-change (`new_computers`, `NEW_COMPUTER_NOTICE`). When the email login
+change, or when it is sent a signed notice of it first, and only once for
+each sign-in (`notice::Shown`, `NEW_COMPUTER_NOTICE`). When the email login
 signed the computer in, it also sends an email saying so. A sign-in the
 person did not make is therefore seen, and the recovery kit can undo it.
 
@@ -76,7 +77,7 @@ approve another computer.
 
 ## Strict sign-in
 
-A switch on an email account, **off by default** (`Account::set_strict`).
+A switch on an email account, **off by default** (`Account::with_strict_sign_in`).
 
 - **Off:** the email code alone signs a new computer in. Whoever can read
   the person's email can add a computer, and every other computer is told.
@@ -146,8 +147,8 @@ back to a local identity of its own (`sign_out_entry`). The entry is signed
 with the computer's own rotation key, and the computer also shows that it
 holds the device key being removed, so it can remove only itself. It leaves
 every other commitment as it was, the email login's key included, and the
-email login's key cannot sign it. Before the button
-is shown, the account works out whether the person could get back in
+email login's key cannot sign it: an account that has one must name it here.
+Before the button is shown, the account works out whether the person could get back in
 (`Account::sign_out_guard`):
 
 | Situation | What the person sees |
@@ -155,7 +156,7 @@ is shown, the account works out whether the person could get back in
 | Another computer stays in the account, or the kit is saved | Signing out goes ahead. |
 | Last computer, no kit, wallet account | A warning: the wallet brings the account back. |
 | Last computer, no kit, email account with Strict sign-in off | A warning: signing in by email brings the account back. |
-| Last computer, no kit, email account with Strict sign-in on | The kit is to be saved first. Nothing else would bring the account back. |
+| Last computer, no kit, email account with Strict sign-in on, or managed by the person (`Account::leave_managed`) | The kit is to be saved first. Nothing else would bring the account back. |
 
 ## The chain line
 
@@ -173,5 +174,4 @@ identity has none.
 ## Not built yet
 
 - The account's address on the chain and the operations that create it.
-- Taking an email account out of the managed email login.
 - The export file.

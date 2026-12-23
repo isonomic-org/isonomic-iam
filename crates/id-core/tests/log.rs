@@ -332,6 +332,7 @@ fn errors_read_as_sentences() {
         LogError::NotCommitted(3),
         LogError::Reused(3),
         LogError::RecoveryChanged(3),
+        LogError::KeptForRecovery(3),
         LogError::Binding(3),
         LogError::Signing,
         LogError::Fork {

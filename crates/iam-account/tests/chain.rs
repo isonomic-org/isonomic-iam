@@ -6,9 +6,9 @@
 
 use iam_account::{
     anchor_status, confirmed_len, devices, sign_out_entry, Account, AccountError, Anchor,
-    AnchorStatus, ChainStatus, Email, Network,
+    AnchorStatus, ChainStatus, Email, Network, SignOutKeys,
 };
-use id_core::log::{Commitment, Kind, Log, LogError, Op, DOMAIN};
+use id_core::log::{Commitment, Kind, Log, LogError, Op, State, DOMAIN};
 use id_core::{Digest, KeyAlg, Signer};
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
 use std::sync::Arc;
@@ -65,6 +65,23 @@ fn head(log: &Log, position: usize) -> Digest {
 
 fn at(position: u64, head: Digest) -> Option<Anchor> {
     Some(Anchor { position, head })
+}
+
+/// Signs `device` out of a log whose account has no managed key.
+fn sign_out<'a>(
+    log: &'a mut Log,
+    device: &StoredKey,
+    next: Vec<Commitment>,
+    at: u64,
+    rotation: &StoredKey,
+) -> Result<&'a State, AccountError> {
+    let account = Account::local(log.id().clone());
+    let keys = SignOutKeys {
+        device,
+        rotation,
+        managed: None,
+    };
+    sign_out_entry(log, &account, keys, next, at, &[])
 }
 
 #[test]
@@ -198,7 +215,7 @@ fn a_computer_signs_out_offline_by_removing_its_own_key() {
     let rec = Commitment::recovery(&w.kit.public_key());
     let next = vec![Commitment::device(&w.r1.public_key()), rec];
     let own = w.d2.public_key();
-    let state = sign_out_entry(&mut w.log, &w.d2, None, next, 130, &w.r2, &[]).expect("out");
+    let state = sign_out(&mut w.log, &w.d2, next, 130, &w.r2).expect("out");
     assert!(!state.keys.contains_key(&own));
     assert_eq!(state.seq, 3);
     assert_eq!(devices(&w.log).len(), 1);
@@ -208,12 +225,12 @@ fn a_computer_signs_out_offline_by_removing_its_own_key() {
     let next = vec![Commitment::device(&spare.public_key()), rec];
     let before = w.log.state().clone();
     assert_eq!(
-        sign_out_entry(&mut w.log, &w.d2, None, next.clone(), 140, &w.r1, &[]),
+        sign_out(&mut w.log, &w.d2, next.clone(), 140, &w.r1),
         Err(AccountError::NotADevice)
     );
     // A rotation key that is not committed is refused by the log.
     assert_eq!(
-        sign_out_entry(&mut w.log, &w.d1b, None, next, 140, &spare, &[]),
+        sign_out(&mut w.log, &w.d1b, next, 140, &spare),
         Err(AccountError::Log(LogError::NotCommitted(4)))
     );
     assert_eq!(w.log.state(), &before);
