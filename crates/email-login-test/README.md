@@ -14,6 +14,8 @@ cargo run --release -p email-login-test -- <folder> [port]
 ```
 
 - `<folder>` is where it keeps everything; it is made when it is not there.
+  One that is there must be closed to the computer's other users
+  (`chmod 700`).
 - `[port]` is 47620 unless given.
 - It runs until it is stopped. Stop it at any time: every answer is saved
   before it is sent.
@@ -54,7 +56,9 @@ What comes next depends on `found`:
 - `Verified::NoAccount`, the address is new: `Client::new_account`, then
   `iam_account::managed::commit_managed_entry` on this computer's key log,
   which holds the recovery kit's commitment, then `Client::register`. The
-  first sign-in is done when `register` returns.
+  first sign-in is done when `register` returns. Do this on a copy of the
+  log, and keep the copy only then: a sign-in that starts over starts from
+  the log as it was before.
 - `Verified::Account`, the address has an account: `Client::join` with a
   fresh rotation key. It returns the account's key log with this computer
   in it.

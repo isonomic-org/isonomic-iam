@@ -38,6 +38,14 @@ impl Folder {
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         builder.create(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if fs::metadata(path)?.permissions().mode() & 0o077 != 0 {
+                let what = "the folder is open to other users of this computer; chmod 700 it";
+                return Err(io::Error::new(ErrorKind::PermissionDenied, what));
+            }
+        }
         Ok(Folder {
             path: path.to_path_buf(),
             state: read(&path.join(STATE))?,

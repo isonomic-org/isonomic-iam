@@ -62,6 +62,12 @@ pub struct Unreachable;
 
 /// Carries one request to the email login and brings its answer back.
 ///
+/// Answers are not signed, so an implementation has to know that it is the
+/// email login it talks to: over a network that takes a connection which
+/// proves who the server is and that nobody can change on the way. Someone
+/// who could answer in its place could have their own key committed in the
+/// person's key log at the first sign-in.
+///
 /// This crate has no implementation that leaves the computer: the engine
 /// supplies one, and tests use [`mock::MockService`].
 pub trait Service {

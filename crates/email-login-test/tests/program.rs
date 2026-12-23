@@ -244,8 +244,8 @@ fn what_is_no_request_is_dropped_and_the_next_one_answered() {
         let _ = stream.read_to_end(&mut answer);
         assert!(answer.is_empty());
     }
-    // One that says nothing holds nobody up.
-    let _idle = TcpStream::connect(to).expect("connect");
+    // Many that say nothing hold nobody up.
+    let _idle: Vec<_> = (0..20).map(|_| TcpStream::connect(to)).collect();
     let started = std::time::Instant::now();
     // A message that is no signed request gets the refusal.
     let mut service = LocalService::new(to.port());
@@ -267,7 +267,7 @@ fn a_clock_that_was_ahead_once_shuts_nobody_out() {
     client
         .begin(&mut ahead, &email, now() + day)
         .expect("begin");
-    std::fs::create_dir_all(&dir.0).expect("folder");
+    drop(direct(&dir.0));
     std::fs::write(dir.0.join(STATE), ahead.save().expect("save")).expect("write");
     first_sign_in(&mut direct(&dir.0), &dir.0, "ana@home.test");
 }
@@ -329,4 +329,9 @@ fn only_this_person_can_read_the_files() {
     assert_eq!(mode(&dir.0), 0o700);
     assert_eq!(mode(&dir.0.join(STATE)), 0o600);
     assert_eq!(mode(&dir.0.join(MAILBOX)), 0o600);
+
+    // A folder others can look into is not used.
+    let open = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(&dir.0, open).expect("open it");
+    assert!(TestLogin::open(&dir.0, now()).is_err());
 }

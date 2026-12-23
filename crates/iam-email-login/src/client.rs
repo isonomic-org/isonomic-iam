@@ -143,9 +143,16 @@ impl<'a> Client<'a> {
     }
 
     /// First sign-in: asks for the first managed key of the identity whose
-    /// key log is `log` and returns its fingerprint. The computer then commits it with
-    /// [`iam_account::managed::commit_managed_entry`] and calls
-    /// [`Client::register`].
+    /// key log is `log` and returns its fingerprint. The computer then
+    /// commits it with [`iam_account::managed::commit_managed_entry`] in a
+    /// copy of the log and calls [`Client::register`].
+    ///
+    /// The copy takes the log's place only once `register` has succeeded.
+    /// When a first sign-in stops before that and is started over, it
+    /// starts from the log without the entry: every attempt gets another
+    /// managed key, and the ones before would stay committed for good. If
+    /// only the answer to `register` was lost, [`Client::verify`] finds the
+    /// account, and the log it returns is the one to keep.
     pub fn new_account(
         &self,
         service: &mut dyn Service,

@@ -12,7 +12,8 @@ use std::io::{self, ErrorKind, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::mpsc::{channel, Sender};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The stand-in email login with a folder to keep its accounts in.
 pub struct TestLogin {
@@ -97,30 +98,47 @@ fn now() -> Timestamp {
 
 type Asked = (Vec<u8>, TcpStream);
 
+/// How many connections are read at once. One more is closed unread.
+const CONNECTIONS: usize = 32;
+/// How many times in a row taking a connection may fail before the program
+/// gives up, and how long it waits in between. Together that is longer
+/// than an idle connection is kept.
+const FAILURES: u32 = 100;
+const PAUSE: Duration = Duration::from_millis(100);
+
 /// Hands each connection's request to `to`. Every connection is read on
 /// its own, so one that sends nothing holds up no other.
 fn accept(listener: &TcpListener, to: &Sender<io::Result<Asked>>) {
+    // Each thread holds one of these while it reads.
+    let open = Arc::new(());
+    let mut failures = 0;
     loop {
-        match listener.accept() {
-            Ok((mut stream, _)) => {
-                let to = to.clone();
-                std::thread::spawn(move || {
-                    // One that fails or sends no request is dropped.
-                    if let Ok(request) = frame::read(&mut stream) {
-                        let _ = to.send(Ok((request, stream)));
-                    }
-                });
-            }
-            Err(e) => match e.kind() {
-                ErrorKind::ConnectionAborted
-                | ErrorKind::ConnectionReset
-                | ErrorKind::Interrupted => {}
-                _ => {
+        let mut stream = match listener.accept() {
+            Ok((stream, _)) => stream,
+            Err(e) => {
+                failures += 1;
+                if failures == FAILURES {
                     let _ = to.send(Err(e));
                     return;
                 }
-            },
+                std::thread::sleep(PAUSE);
+                continue;
+            }
+        };
+        failures = 0;
+        if Arc::strong_count(&open) > CONNECTIONS {
+            continue;
         }
+        let (to, held) = (to.clone(), open.clone());
+        // When no thread can be started, only this connection is lost.
+        let _ = std::thread::Builder::new().spawn(move || {
+            // One that fails or sends no request is dropped.
+            let request = frame::read(&mut stream);
+            drop(held);
+            if let Ok(request) = request {
+                let _ = to.send(Ok((request, stream)));
+            }
+        });
     }
 }
 
@@ -143,5 +161,5 @@ pub fn serve(
         let answer = login.answer(&request, now(), screen)?;
         let _ = frame::write(&mut stream, &answer);
     }
-    Ok(())
+    Err(io::Error::other("no connections are taken any more"))
 }

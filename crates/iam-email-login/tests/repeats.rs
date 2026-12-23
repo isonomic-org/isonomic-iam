@@ -104,7 +104,7 @@ fn which_calls_are_taken_once() {
             },
             false,
         ),
-        (Call::Fetch { id }, false),
+        (Call::Fetch { id }, true),
         (Call::Update { log: vec![] }, false),
     ];
     for (call, once) in calls {
@@ -265,17 +265,16 @@ fn a_join_sent_again_lets_nobody_else_in() {
 }
 
 #[test]
-fn a_fetch_or_an_update_sent_again_changes_nothing() {
+fn a_fetch_sent_again_is_refused_and_an_update_changes_nothing() {
     let (mut mock, first, second, joined) = two_computers();
     let now = mock.now();
     let c1 = client(&first.device);
     let mut tap = Tap::new(&mut mock);
     let held = c1.fetch(&mut tap, &first.log, now).expect("fetch");
     let fetch = tap.last();
-    match again(&mut mock, &fetch) {
-        Answer::Account(copy) => assert_eq!(copy.log, held.log.entries()),
-        other => panic!("expected the account, got {other:?}"),
-    }
+    assert_eq!(held.log.entries(), joined.log.entries());
+    let answer = again(&mut mock, &fetch);
+    assert_eq!(answer, Answer::Refused(Refusal::Repeated));
 
     let mut after = joined.log.clone();
     let mut next = joined.log.state().next.clone();

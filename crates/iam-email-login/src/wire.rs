@@ -6,9 +6,14 @@
 //! A request is a [`Request`] in a signed envelope under [`DOMAIN`], signed
 //! by the device key of the computer that asks. The email login ties a
 //! one-time code to that key, so a code typed on another computer lets
-//! nothing in. An answer is a [`Reply`], not signed: everything in it that
-//! matters is a signed key log or log entry, which the computer verifies
-//! itself.
+//! nothing in.
+//!
+//! An answer is a [`Reply`], and it is **not signed**. The computer verifies
+//! every key log and log entry in one itself. The rest it takes at its
+//! word: above all the first managed key ([`Answer::ManagedKey`]), which it
+//! then commits in its key log, and whether an account was found and strict
+//! sign-in is on. So whatever carries the bytes must make sure that it is
+//! the email login that answers; see [`crate::Service`].
 //!
 //! # Repeats
 //!
@@ -41,8 +46,8 @@
 //!   [`Refusal::NotAContinuation`]; a repeat of a refused one is checked
 //!   again in full and can only let in the computer that signed it, with
 //!   its own code and approval, under the same limits.
-//! - `Fetch`, allowed: it changes nothing, and only a computer in the
-//!   account is answered.
+//! - `Fetch`, refused: a repeat would hand the account's copy to whoever
+//!   sent it.
 //! - `Update`, allowed: the log must continue the one held, so a repeat
 //!   either changes nothing (the log is the one held already) or is
 //!   refused with [`Refusal::NotAContinuation`] (the log moved on since).
@@ -160,11 +165,9 @@ impl Call {
             Call::Begin { .. }
             | Call::Verify { .. }
             | Call::NewAccount { .. }
-            | Call::SetStrict { .. } => true,
-            Call::Register { .. }
-            | Call::Join { .. }
             | Call::Fetch { .. }
-            | Call::Update { .. } => false,
+            | Call::SetStrict { .. } => true,
+            Call::Register { .. } | Call::Join { .. } | Call::Update { .. } => false,
         }
     }
 }
