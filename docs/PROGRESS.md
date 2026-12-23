@@ -1,5 +1,22 @@
 # Progress
 
+## 23 Dec 2026, the sign-in page
+
+- `apps/sign-in`: a static TypeScript page, outside the Cargo workspace,
+  that signs a new computer in by email code or wallet through Privy's
+  device authorization, approves or denies only on a click, and returns to
+  the app by a link with no token. Design: `docs/sign-in.md`.
+- The device key comes in the link's fragment, signed with the user code;
+  a swapped key is refused. A wallet signs one EIP-712 admission (not
+  frozen) for a relay interface; account and wallet stay separate fields.
+- No live Privy app id yet (a marked test value); whether `device_verify`
+  takes a wallet login's token is unconfirmed. 54 tests against fakes; CI
+  job `sign-in page`.
+- An expired request is refused again on Approve, also while the wallet is
+  open. Once the relay has taken an admission the account is settled, and
+  Deny says the key is already in. The framing and fingerprints are held to
+  `id-core` by one vector file both sides test.
+
 ## 23 Dec 2026, every stored record pinned
 
 - `iam-account/tests/records.rs` pins the stored form of every kind of key
@@ -253,130 +270,4 @@
 - The version 2 format proposal is on the branch `iam2-spec-v2`, waiting
   for the owner.
 
-## 9 Dec 2026, fuzzing the new formats
-
-- Three fuzz targets, ten minutes each, no failure: `signed_formats`
-  (approvals, consents and checkpoints decoded and read back), `ownership`
-  (`verify_ownership` against a plain model, and never verified with fewer
-  consents) and `stream` (rows and checkpoints).
-- `transfer_model`: the same ownership model over 100 random histories, in
-  the normal tests.
-
-## 9 Dec 2026, adoption requests
-
-- Updates to the engine and agent host requests proposed: pinned at
-  `b16468e`, with signed approvals and owners' consents.
-
-## 9 Dec 2026, streams and checkpoints
-
-- `id-stream` (issue 15): rows chained by a fixed 88-byte digest, signed
-  checkpoints over a stream's head, and `verify_checkpoint` from row 0 or
-  from a trusted earlier point. `KeyHistory` reads when each key was an
-  identity's key, so a checkpoint from a removed key is reported, never
-  accepted.
-- `vectors/stream/vectors.txt` pins row digests and one checkpoint.
-- No frozen format changes; `docs/spec.md` specifies it, and `docs/streams.md`
-  explains removed keys.
-
-## 8 Dec 2026, ownership of agents
-
-- `id_core::transfer`: a signed consent to one change of owner, under the
-  domain `transfer`, pinned to the log entry that makes it.
-- `verify_ownership` reads an agent's log with consents and reports the
-  owner the log claims, the verified owner, and every move with who agreed.
-  A move needs the consent of the owner before and of the owner after. One
-  move without them makes the answer not verified for good, so consents
-  left out can only lose verification, never produce it. A consent whose
-  key is not current makes the answer incomplete, not wrong. A person's log
-  has no verified owner.
-- The key log, its rules and `vectors/v1/` are unchanged.
-
-## 8 Dec 2026, signed approvals
-
-- `id_grants::Approval`: a signed approval of one "ask first" use, under
-  the domain `approval`, with its ID from the payload.
-- `id_check::verify_approval` checks one against a request: version,
-  signature and current key, expiry, an approver upstream of the restriction
-  and not the caller, the exact caller, action, resource and chain, a cost
-  ceiling in the same unit, and not used before. `Approvals::is_used` is the
-  host's record of used approvals; `TestWorld` keeps one.
-- The check function, the grant format and `vectors/v1/` are unchanged.
-
-## 8 Dec 2026, stress tests and two fixes
-
-- Stress, property and end-to-end tests for the key log, the check
-  function and its cache, and the recovery kit.
-- `Log::append` refuses to grow a log past `MAX_ENTRIES`, which `replay`
-  already refuses.
-- A log refuses an entry that adds a key of the wrong length for its scheme,
-  using the lengths in the spec's key table. Valid logs and `vectors/v1/` are unchanged.
-- `id_check::MAX_CACHED` is exported.
-- The `phrase` fuzz target ran for ten minutes: 349.2 million runs, no
-  failures.
-
-## 6 Dec 2026, the key log rule
-
-- Key log rule 4: a rotation key committed under both roles signs as a
-  recovery key, in either order. A version 1 rule change with no new version
-  number, approved by Omar. Tests cover both orders; `vectors/v1/vectors.txt`
-  gained a `dual` log that pins it, with the earlier lines unchanged.
-
-## 6 Dec 2026, the recovery kit
-
-- `id-recovery` (issue 14): a 24-word phrase on the standard list, read
-  back with errors that name a position and never a word; Ed25519 recovery
-  keys derived from its seed; `RecoveryKit::find` picks the key a log is
-  waiting for; the Ethereum key comes back from the same seed.
-- `vectors/kit/vectors.txt` pins phrase, seed, the first two recovery
-  fingerprints and the Ethereum address for the four public test phrases.
-  The fingerprints were checked against a second implementation.
-- Tests: recovery from the words alone, twice running; a spent key and a
-  strange kit refused; a kit replaced; a stolen kit shown as a fork.
-- A fifth fuzz target, `phrase`.
-- No frozen format changed.
-
-## 15 Nov 2026, version 1 frozen
-
-- CI builds with `--locked` (issue 7).
-- `id-check`: `ChainCache` remembers verified chains; a repeated check takes
-  1.7 µs on Linux against 174 µs from cold (issue 17). The directory has a
-  version that moves whenever a log changes.
-- Four fuzz targets, ten minutes each with no failure (issue 9). One signs
-  mutated grants again so the chain rules themselves are reached, and checks
-  that the cached and plain answers always agree.
-- Version 1 frozen: `vectors/v1/vectors.txt` holds real logs and grants as
-  bytes with the IDs and decisions they must keep producing.
-- `id-keys`: `MacKeyStore`, the secure chip where allowed, the login
-  keychain otherwise (issue 8). Tested on the Intel Mac, where a cached chain
-  check takes 7.2 µs and a first check 256 µs.
-- Adoption requests filed with the engine, the harness, the SDK and one other
-  component.
-
-## 15 Nov 2026, after the decision
-
-- Omar decided the root: a key log with an Ethereum account bound in.
-- `id-core`: the key log. IDs are `did:iso:` plus the digest of the first
-  entry. Rotation keys with device and recovery roles, used once. The
-  directory accepts continuations and refuses forks.
-- `id-eth`: key derivation from a seed, address, personal-message signing
-  and recovery, the two-way binding, account address arithmetic.
-- `id-check`: a test over real logs. A person issues an agent and a
-  subagent; a lost device is recovered from the kit; old grants stop and are
-  issued again under the same ID.
-- Spec, status and README rewritten for the key-log root.
-- 37 tests across the workspace.
-
-## 15 Nov 2026
-
-- Repository created. Workspace, shared CI, README, spec.
-- `id-core`: principal IDs (opaque), public keys and signature checks for
-  Ed25519 and P-256, digests with domains, CBOR codec, signed envelope.
-- Dependency allow-list and the test that enforces it.
-- `id-keys`: key-store trait, in-memory store, seeded keys for tests.
-- `id-resource`: resource IDs, the resource record, parent and provenance
-  walks, selectors.
-- `id-grants`: the grant format and chain verification.
-- `id-check`: the check function. `id-testkit`: principals, world, clock.
-- `spikes/root`: a smart-account root (two variants) and a key-log root run
-  through the same ten tests, with timings. 28 tests across the workspace.
-- The root decision: an identity is rooted in a key log.
+Older entries are in `PROGRESS-before-14-dec.md`.
