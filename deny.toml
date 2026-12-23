@@ -4,8 +4,10 @@
 # docs/deps-allow.txt, the one list of every package allowed in Cargo.lock.
 # Run the full check locally with:
 #
-#   { cat deny.toml; echo 'allow = ['; grep -v -e '^#' -e '^$' docs/deps-allow.txt \
-#     | sed 's/.*/  "&",/'; echo ']'; } > target/deny.toml
+#   { cat deny.toml; echo 'allow = ['
+#     grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' docs/deps-allow.txt \
+#     | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/.*/  "&",/'
+#     echo ']'; } > target/deny.toml
 #   cargo deny --all-features --config target/deny.toml check
 
 [graph]
@@ -54,7 +56,8 @@ ignore = true
 unknown-registry = "deny"
 unknown-git = "deny"
 
-# Keep [bans] last: CI appends `allow = [...]` to it.
+# Keep [bans] last: CI appends `allow = [...]` to it, and fails if another
+# table follows it.
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"

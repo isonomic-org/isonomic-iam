@@ -44,12 +44,19 @@ jobs:
           tar -xzf "$RUNNER_TEMP/deny.tgz" -C "$RUNNER_TEMP"
 
           # deny.toml ends with [bans]; the package allow-list is appended from
-          # docs/deps-allow.txt, so that file stays the one list.
+          # docs/deps-allow.txt, so that file stays the one list. Appending to
+          # any other table would put the list in the wrong place, so stop.
+          last=$(grep -E '^[[:space:]]*\[' deny.toml | tail -n 1 | tr -d '[:space:]')
+          if [ "$last" != "[bans]" ]; then
+            echo "::error file=deny.toml::[bans] must be the last table of deny.toml (the last is $last); CI appends the allow-list to it."
+            exit 1
+          fi
           config="$RUNNER_TEMP/deny.toml"
           {
             cat deny.toml
             echo 'allow = ['
-            grep -v -e '^#' -e '^[[:space:]]*$' docs/deps-allow.txt | sed 's/.*/  "&",/'
+            grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' docs/deps-allow.txt \
+              | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/.*/  "&",/'
             echo ']'
           } > "$config"
           "$RUNNER_TEMP/$name/cargo-deny" --all-features --config "$config" \
