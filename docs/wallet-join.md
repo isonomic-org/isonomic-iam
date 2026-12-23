@@ -30,10 +30,16 @@ Wallet: 0x<the wallet's address, 40 hex digits>
 Identity: did:iso:<the identity>
 Computer key: <p256 or ed25519> <the new device key, hex>
 Rotation key: <fingerprint of the rotation key the computer brings, hex>
+Encryption key: <the computer's encryption key, hex, or none>
 Position: <the position the entry that adds the computer will have>
 Valid until: <Unix seconds>
 Chain: <the chain ID>
 ```
+
+The encryption key is the one others seal keys to for this computer. Its
+line holds the bytes the entry carries beside the device key (`e`), or the
+word `none` when the entry has no `e`. An empty `e` is refused, so each
+entry has one text. No computer makes such a key yet.
 
 The account's address and the wallet's address are separate lines. Today
 a wallet account lives at its wallet's address, so they are equal; a
@@ -65,7 +71,7 @@ offline and in this order; the first failure is the answer:
 
 What each line stops:
 
-- **Another account, computer or rotation key.** They are in the message,
+- **Another account, computer, rotation key or encryption key.** They are in the message,
   so a signature for one is not the wallet's over another.
 - **Another chain.** The chain ID is in the message and is compared with
   the chain the caller is on.
@@ -115,7 +121,8 @@ it offline, by this part of key log rule 2:
 
 4. The log binds a wallet under `eth` as its owner (below), and `p` is that
    wallet's signature over the message above, with the entry's own
-   position, the key it adds and the commitment it adds.
+   position, the key it adds with its encryption key, and the commitment it
+   adds.
 
 Such an entry counts as signed by a device-role key: it changes no recovery
 key and cannot be among the last entries of a log, which are kept for the

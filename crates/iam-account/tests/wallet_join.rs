@@ -80,6 +80,7 @@ impl World {
             identity: self.log.id().clone(),
             device_key: computer.clone(),
             rotation_key: rot.public_key().fingerprint(),
+            encryption_key: vec![7; 32],
             seq: self.log.state().seq + 1,
             deadline: DEADLINE,
             chain_id: CHAIN,
@@ -151,6 +152,7 @@ fn the_message_says_every_field_on_its_own_line() {
         format!("Identity: {}", w.log.id()),
         format!("Computer key: p256 {}", id_core::hex(&d.public_key().bytes)),
         format!("Rotation key: {}", r.public_key().fingerprint()),
+        format!("Encryption key: {}", "07".repeat(32)),
         format!("Position: {}", w.log.state().seq + 1),
         format!("Valid until: {DEADLINE}"),
         format!("Chain: {CHAIN}"),
@@ -174,6 +176,14 @@ fn the_message_says_every_field_on_its_own_line() {
         },
         WalletJoin {
             rotation_key: d.public_key().fingerprint(),
+            ..join.clone()
+        },
+        WalletJoin {
+            encryption_key: vec![8; 32],
+            ..join.clone()
+        },
+        WalletJoin {
+            encryption_key: vec![],
             ..join.clone()
         },
         WalletJoin {

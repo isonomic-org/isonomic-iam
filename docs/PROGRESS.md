@@ -5,7 +5,8 @@
 - A wallet account's own wallet lets a new computer in on one signature,
   checked offline (`Account::admit_by_wallet`), and the entry is written on
   it alone (`Account::join_by_wallet`). `docs/wallet-join.md` has the
-  message, a draft and not frozen, and every refusal (`WalletRefusal`).
+  message, a draft and not frozen, and every refusal (`WalletRefusal`). It
+  covers the encryption key the computer brings, if any.
 - Key log rule 2 takes such an entry: signed by the device key it adds and
   vouched for by an outside account the log binds (`Vouch`,
   `BindingCheck::vouches`). It counts as a device's. A log without one
