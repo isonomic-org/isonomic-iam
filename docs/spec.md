@@ -4,9 +4,8 @@ What the Isonomic IAM crates promise. **Version 1 is frozen** as of 15 Nov 2026.
 `vectors/v1/vectors.txt` holds real key logs and grants as bytes, with the
 IDs and the decision they must produce; every later version must still
 decode and verify them to the same answers (`crates/id-check/tests/vectors.rs`).
-`vectors/crosscheck.py`, a second implementation that shares no code with
-the crates, checks every line under `vectors/` against this document
-(`crates/id-check/tests/crosscheck.rs`); a new vector needs a check there.
+`vectors/crosscheck.py`, sharing no code with the crates, checks every line
+under `vectors/` against this document (`crates/id-check/tests/crosscheck.rs`).
 A change to a format, the ID rule or the check function needs the label
 `needs-master`.
 
@@ -46,8 +45,8 @@ Everything signed or hashed is framed first:
 
 The domain names the purpose (`log`, `grant`, `key`, and the later
 `approval`, `transfer`, `sign-in-notice`, `row-data`, `row` and
-`checkpoint`), so a signature
-or digest made for one purpose is never valid for another.
+`checkpoint`), so a signature or digest made for one purpose is never valid
+for another.
 
 ## Encoding
 
@@ -134,8 +133,8 @@ key log and its rules above do not change, and a log that verifies still
 verifies.
 
 A consent is an owner's signed agreement to one change of owner, in the
-envelope under the domain `transfer`. Its ID is the digest of its payload.
-It is not part of the frozen version 1 formats.
+envelope under the domain `transfer`. It is not part of the frozen version 1
+formats.
 
 | Field | Meaning |
 | --- | --- |
@@ -321,16 +320,16 @@ something its parent did not cover grants nothing.
 
 There is no policy engine. Shared workspaces add one lookup,
 `World::is_member(who, group)`, so a grant issued to a team is usable by its
-members. Callers do not change.
+members.
 
 ### Approvals
 
 An approval is a principal's signed "yes" to one use of a chain that says
 "ask first". It is a format of its own, in the envelope under the domain
-`approval`, and its ID is the digest of its payload, as for grants. It is
-not part of the frozen version 1 formats, and it does not change the check
-function: the check still reads the request's `approved` flag, and a host
-sets that flag only for an approval that passes `verify_approval`.
+`approval`. It is not part of the frozen version 1 formats, and it does not
+change the check function: the check still reads the request's `approved`
+flag, and a host sets that flag only for an approval that passes
+`verify_approval`.
 
 | Field | Meaning |
 | --- | --- |
@@ -372,8 +371,7 @@ of derived data within the same request.
 
 A sign-in notice tells a computer that a new one joined its account,
 before it next reads the key log. It is in the envelope under the domain
-`sign-in-notice`, not part of the frozen version 1 formats. Its ID is the
-digest of its payload.
+`sign-in-notice`, not part of the frozen version 1 formats.
 
 | Field | Meaning |
 | --- | --- |
@@ -439,8 +437,7 @@ zero bytes for row 0: always 88 bytes. Rows can be dropped later and the
 chain still checked from digests. Where data is encrypted, the stored bytes
 are the encrypted ones.
 
-A checkpoint is in the envelope under `checkpoint`; its ID is the digest of
-its payload.
+A checkpoint is in the envelope under `checkpoint`.
 
 | Field | Meaning |
 | --- | --- |

@@ -4,8 +4,7 @@ Updated 14 Dec 2026.
 
 ## Summary
 
-Version 1 has been frozen since 15 Nov 2026. This section is the state in
-brief; the rest of the file has the detail.
+Version 1 has been frozen since 15 Nov 2026.
 
 **Done.** Key-log identities, grants, the check function with a cache of
 verified chains, the Ethereum binding, the Mac key store (tested on the Intel
@@ -35,8 +34,7 @@ no pull request or issue is open in this repository.
   new domains, organisations and per-device rotation keys are written up as
   exact bytes in `docs/spec-v2.md` with draft vectors under
   `vectors/v2-draft/`, on the branch `iam2-spec-v2`. It changes no code and
-  waits for the owner's approval with `needs-master`. Version 2 code waits
-  for that approval. No pull request is open for it yet.
+  waits for the owner's approval with `needs-master`.
 - **The managed key in version 2, proposed** on the branch
   `iam12-managed-key-spec`, which continues that proposal: how the email
   login's key is named in the log, the entry at email sign-in, the entry
@@ -86,9 +84,9 @@ no pull request or issue is open in this repository.
 - **Frozen formats.** The ID rule, key log, grant format and check function
   change only with the `needs-master` label. Never edit
   `vectors/v1/vectors.txt` by hand; a new format version gets `vectors/v2/`.
-  Every line under `vectors/` is also checked by `vectors/crosscheck.py`, a
-  second implementation in plain Python; a new line or directory fails the
-  tests until that script checks it.
+  `vectors/crosscheck.py`, a second implementation in plain Python, checks
+  every line under `vectors/`; a new line or directory fails the tests
+  until it does.
 - **Names.** CI fails if the older product name appears anywhere, history
   included. The product is Isonomic IAM; the name it had before stays only
   in frozen wire values, listed in `crates/id-core/tests/names.rs`, which
@@ -261,12 +259,6 @@ The Intel figures are from a second run on 15 Nov. The first run, on a busy
 machine, took 1499 µs for a first chain check, over the target; that is why
 verified chains are cached: the broker verifies a chain once per session, and
 `ChainCache` makes every later check a few microseconds.
-
-To measure again on the Intel Mac, from a checkout:
-
-```sh
-cargo run --release -p root-spike
-```
 
 ## Fuzzing
 
