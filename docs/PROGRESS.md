@@ -32,6 +32,39 @@
   concern, however many computers the account has.
 - No frozen format or key-log rule changed.
 
+## 23 Dec 2026, a computer already in the account approves a new one
+
+- This is the way into a wallet account, or an email account with strict
+  sign-in on, without the recovery kit. It works for every account and
+  needs no network beyond the two computers.
+- `Offer`: a computer in the account shows a six-digit code (`JoinCode`)
+  with a ten-minute countdown. The random bytes for the code are handed
+  in, so the crate still draws none. A local identity, or a key that is
+  not in the account, cannot open one.
+- `JoinRequest`: the new computer sends the account, its device key, the
+  fingerprint of its first rotation key and the code typed, signed by that device key under the domain `join-request`
+  (version 1, not frozen, in `docs/join-request.md`). `SignedJoinRequest::from_bytes` is in the
+  `signed_formats` fuzz target; the ten-minute run with it is still to do.
+- `Offer::receive` refuses a request that is badly signed, for another
+  account, for a key already in the account, or with the wrong code, and
+  every new request once the code's time is up by its own clock. Only a wrong
+  code uses one of five tries; the last closes the offer. A code takes one
+  request: a match uses the offer up. A request sent again uses no second
+  try, and one that matched is told what became of it, also later.
+  `Offer::close` cancels an approval that still waits.
+- The match gives a `Pending` with the key's fingerprint for the person
+  to compare. `Pending::refuse` drops it and changes nothing.
+  `approval_entry` is the one entry, signed by the approving computer's
+  rotation key, that adds the device key and commits the new computer's
+  rotation key and the approver's next one; every other commitment stays
+  (`approval_next`). It is refused once the time is up, when signed by a
+  recovery key, when the key got in meanwhile, or when the approving
+  computer left the account meanwhile. An approval is good once.
+- The code matches a request to the offer on screen and nothing more: the
+  person's check of the fingerprint and the approver's signature are what
+  let the computer in.
+- No frozen format changes.
+
 ## 23 Dec 2026, the end of a key log is kept for the recovery kit
 
 - Key log rule 6: the last 64 of the 4096 entries a log can hold are signed

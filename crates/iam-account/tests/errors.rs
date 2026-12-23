@@ -8,7 +8,7 @@ use iam_account::managed::{
 };
 use iam_account::managed::{Handover, Joining};
 use iam_account::{
-    sign_out_entry, Account, AccountError, AccountKind, Email, JoinWay, Reach, Step,
+    sign_out_entry, Account, AccountError, AccountKind, Email, JoinRefused, JoinWay, Reach, Step,
 };
 use id_core::log::{BindingCheck, Commitment, Kind, Log, LogError, Op};
 use id_core::{KeyAlg, Signer};
@@ -100,6 +100,56 @@ fn errors() -> Vec<(AccountError, &'static str, &'static str)> {
             "bad_entry",
         ),
         (
+            AccountError::BadCode,
+            "not a six-digit code",
+            "bad_join_code",
+        ),
+        (
+            AccountError::Join(JoinRefused::Expired),
+            "that code has expired",
+            "join_expired",
+        ),
+        (
+            AccountError::Join(JoinRefused::WrongCode),
+            "that code is not right",
+            "join_wrong_code",
+        ),
+        (
+            AccountError::Join(JoinRefused::NoTriesLeft),
+            "too many wrong codes. Show a new code on your other computer",
+            "join_no_tries_left",
+        ),
+        (
+            AccountError::Join(JoinRefused::Closed),
+            "that code was already used",
+            "join_closed",
+        ),
+        (
+            AccountError::Join(JoinRefused::StillWaiting),
+            "your other computer has not answered yet",
+            "join_still_waiting",
+        ),
+        (
+            AccountError::Join(JoinRefused::OtherAccount),
+            "that request is for another account",
+            "join_other_account",
+        ),
+        (
+            AccountError::Join(JoinRefused::AlreadyIn),
+            "this computer is already in the account",
+            "join_already_in",
+        ),
+        (
+            AccountError::Join(JoinRefused::BadRequest),
+            "the request could not be checked",
+            "join_bad_request",
+        ),
+        (
+            AccountError::Join(JoinRefused::Declined),
+            "your other computer did not approve",
+            "join_declined",
+        ),
+        (
             AccountError::OnlyThisDevice,
             "turn off \"Only this device\" first",
             "only_this_device",
@@ -157,12 +207,14 @@ fn variant(e: &AccountError) -> (&'static str, Option<u64>) {
         AccountError::NotManaged => ("NotManaged", None),
         AccountError::NotRecovery => ("NotRecovery", None),
         AccountError::BadEntry => ("BadEntry", None),
+        AccountError::BadCode => ("BadCode", None),
+        AccountError::Join(_) => ("Join", None),
         AccountError::OnlyThisDevice => ("OnlyThisDevice", None),
         AccountError::Log(e) => ("Log", position(e)),
     }
 }
 
-const VARIANTS: usize = 16;
+const VARIANTS: usize = 18;
 
 fn position(e: &LogError) -> Option<u64> {
     match e {
@@ -240,7 +292,17 @@ fn codes_are_stable_names_apart_from_the_key_log_codes() {
             "{code} is shared"
         );
     }
-    assert_eq!(by_code.len(), VARIANTS - 1);
+    // One code per variant, except the key log's (passed on) and the join
+    // refusals, which have one each (`JoinRefused::ALL` kinds).
+    let mut named: Vec<&str> = errors()
+        .iter()
+        .filter(|(e, ..)| !matches!(e, AccountError::Log(_)))
+        .map(|(e, ..)| variant(e).0)
+        .collect();
+    named.sort_unstable();
+    named.dedup();
+    assert_eq!(named.len(), VARIANTS - 1);
+    assert_eq!(by_code.len(), VARIANTS - 2 + 9);
 }
 
 #[test]

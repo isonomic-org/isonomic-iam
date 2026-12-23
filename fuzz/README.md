@@ -9,7 +9,7 @@ Reading bytes and text:
 | --- | --- | --- |
 | `envelope` | Any bytes | Decoding a signed envelope, verifying it, encoding it again |
 | `records` | Any bytes | Every record the workspace decodes: a log entry and its parts, a grant, an approval, a consent, a checkpoint, a resource record, a selector. Whatever decodes encodes to bytes that decode to the same value. The same bytes as text: a principal ID, an action name and an email address keep to their limits and read back as themselves. |
-| `signed_formats` | Any bytes | Decoding a grant, an approval, a consent and a checkpoint; whatever decodes encodes back to the same thing with the same ID |
+| `signed_formats` | Any bytes | Decoding a grant, an approval, a consent, a checkpoint and a join request; whatever decodes encodes back to the same thing with the same ID |
 | `key_log` | Length-prefixed entries | Replaying a key log with Ethereum bindings checked; offering it to a directory twice |
 | `grant_chain` | Length-prefixed grants | Decoding grants and verifying the chain |
 | `phrase` | Any text | Reading a recovery phrase; a phrase that parses gives a kit whose words parse back to it |

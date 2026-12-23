@@ -72,7 +72,7 @@ pub(crate) fn sorted(next: &[Commitment]) -> Vec<Commitment> {
     out
 }
 
-fn committed(state: &State, key: &Digest) -> bool {
+pub(crate) fn committed(state: &State, key: &Digest) -> bool {
     state.next.iter().any(|c| c.key == *key)
 }
 
