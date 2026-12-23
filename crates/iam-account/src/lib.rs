@@ -79,7 +79,7 @@
 //! assert_eq!(admission.signer, KeyHolder::EmailLogin);
 //!
 //! // With it on, the code is not enough; the recovery kit still is.
-//! let strict = account.set_strict(true)?;
+//! let strict = account.with_strict_sign_in(true)?;
 //! assert!(strict.admit(JoinWay::EmailCode).is_err());
 //! assert_eq!(strict.admit(JoinWay::RecoveryKit)?.signer, KeyHolder::RecoveryKit);
 //! # Ok(())
@@ -98,7 +98,7 @@ mod reach;
 mod status;
 
 pub use account::{Account, AccountKind, Email, Method, SignInMethods, SignOutGuard};
-pub use devices::{devices, sign_out_entry, Device, NEW_COMPUTER_NOTICE};
+pub use devices::{devices, sign_out_entry, sign_out_next, Device, NEW_COMPUTER_NOTICE};
 pub use export::{AccountState, ExportError, EXPORT_FORMAT, EXPORT_VERSION, MAX_EXPORT_BYTES};
 pub use join::{Admission, JoinRule, JoinWay, KeyHolder};
 pub use reach::{Gate, Reach, Step};
@@ -214,3 +214,10 @@ impl fmt::Display for AccountError {
 // A key log refusal is shown as itself, so it is not also given as a source:
 // printing the chain of causes would say it twice.
 impl std::error::Error for AccountError {}
+
+/// A refusal by the key log, so `?` carries it out of a step.
+impl From<id_core::log::LogError> for AccountError {
+    fn from(e: id_core::log::LogError) -> Self {
+        AccountError::Log(e)
+    }
+}

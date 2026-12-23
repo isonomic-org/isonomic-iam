@@ -11,7 +11,7 @@
 //! Run the benchmarks with `cargo bench -p iam-bench`; the numbers are in
 //! `docs/benchmarks.md`.
 
-use iam_account::managed::{commit_managed_entry, managed, Handover, Joining};
+use iam_account::managed::{commit_managed_entry, commitment as managed, Handover, Joining};
 use iam_account::{Account, Email};
 use id_core::log::{Commitment, Kind, Log, LogError, Op};
 use id_core::{Error, KeyAlg, PublicKey, Signer, Timestamp};

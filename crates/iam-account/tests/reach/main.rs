@@ -21,7 +21,7 @@
 //!   do not show that a real caller asks the gate.
 
 use iam_account::managed::{
-    admission_next, admit_entry, commit_managed_entry, managed, Handover, Joining,
+    admission_next, admit_entry, commit_managed_entry, commitment as managed, Handover, Joining,
 };
 use iam_account::notice::{Join, Shown};
 use iam_account::{
@@ -326,7 +326,7 @@ fn run_and_check_off(e: &mut Engine, path: Path) {
             assert_eq!(new_calls, call("remove email", result.is_ok()));
         }
         Path::SetStrict => {
-            let expected = before.set_strict(!before.strict());
+            let expected = before.with_strict_sign_in(!before.strict_sign_in());
             assert_eq!(result.clone().map(|()| e.account.clone()), expected);
             assert_eq!(new_calls, call("set strict", result.is_ok()));
         }

@@ -24,11 +24,18 @@ use id_core::{Digest, PublicKey, Signer, Timestamp};
 
 /// The managed key's commitment, by the fingerprint of its rotation key:
 /// a commitment under the role `device`, like a computer's.
-pub fn managed(key: Digest) -> Commitment {
+#[must_use]
+pub fn commitment(key: Digest) -> Commitment {
     Commitment {
         key,
         role: Role::Device,
     }
+}
+
+/// The managed key's commitment, by the fingerprint of its rotation key.
+#[deprecated(note = "use `managed::commitment`")]
+pub fn managed(key: Digest) -> Commitment {
+    commitment(key)
 }
 
 fn role_of(state: &State, key: &Digest) -> Option<Role> {
@@ -45,7 +52,7 @@ fn role_of(state: &State, key: &Digest) -> Option<Role> {
 /// any other role.
 fn commits_once(next: &[Commitment], key: Digest) -> bool {
     let mut found = next.iter().filter(|c| c.key == key);
-    found.next() == Some(&managed(key)) && found.next().is_none()
+    found.next() == Some(&commitment(key)) && found.next().is_none()
 }
 
 /// The commitments in `next` under `role`, sorted.
@@ -68,6 +75,7 @@ fn committed(state: &State, key: &Digest) -> bool {
 /// True when the log's current commitments include `key` as a managed key.
 /// The log cannot tell a managed key from a computer's rotation key, so
 /// `key` is the fingerprint the email login reported.
+#[must_use]
 pub fn has_managed(state: &State, key: &Digest) -> bool {
     role_of(state, key) == Some(Role::Device)
 }
@@ -154,6 +162,7 @@ pub struct Joining {
 /// The commitments after an admission: the current ones, with the managed
 /// key `keys.now` swapped for `keys.then` and the joining computer's first
 /// rotation key added. Every other commitment stays as it was.
+#[must_use]
 pub fn admission_next(state: &State, keys: Handover, rotation: Digest) -> Vec<Commitment> {
     let mut next: Vec<Commitment> = state
         .next
@@ -161,7 +170,7 @@ pub fn admission_next(state: &State, keys: Handover, rotation: Digest) -> Vec<Co
         .filter(|c| c.key != keys.now)
         .copied()
         .collect();
-    next.push(managed(keys.then));
+    next.push(commitment(keys.then));
     next.push(Commitment {
         key: rotation,
         role: Role::Device,
@@ -214,6 +223,26 @@ pub fn admit_entry<'a>(
     }
     log.append(vec![Op::add(joining.key)], next, at, managed_key, checks)
         .map_err(AccountError::Log)
+}
+
+/// [`admit_entry`] with the commitments worked out here, so they cannot be
+/// passed wrong: the entry commits exactly [`admission_next`]'s, in that
+/// order. Use [`admit_entry`] only when the order of the commitments is
+/// fixed elsewhere.
+///
+/// # Errors
+///
+/// As [`admit_entry`]'s, except that the commitments are never the cause.
+pub fn admit_computer<'a>(
+    log: &'a mut Log,
+    joining: Joining,
+    keys: Handover,
+    at: Timestamp,
+    managed_key: &dyn Signer,
+    checks: &[&dyn BindingCheck],
+) -> Result<&'a State, AccountError> {
+    let next = admission_next(log.state(), keys, joining.rotation);
+    admit_entry(log, joining, keys, next, at, managed_key, checks)
 }
 
 /// The recovery kit takes the email login's key out of the account: one
