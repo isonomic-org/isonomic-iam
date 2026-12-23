@@ -122,11 +122,38 @@ fn an_account_never_grows_past_what_can_be_sent() {
     assert_eq!(last, Err(LoginError::Refused(Refusal::TooLarge)));
     // There is room left to take a computer out.
     let now = mock.now();
-    let held = c1.fetch(&mut mock, &log, now).expect("still sent whole");
+    let mut held = c1.fetch(&mut mock, &log, now).expect("still sent whole");
+    // One at a time, up to where only taking one out is left.
+    for i in 0.. {
+        let fresh = key(&first.store, &format!("fill-{i}"));
+        let mut next = held.log.state().next.clone();
+        next.retain(|c| *c != dev(&rotation));
+        next.push(dev(&fresh));
+        let mut longer = held.log.clone();
+        longer
+            .append(Vec::new(), next, now, &rotation, &[])
+            .expect("append");
+        if c1.update(&mut mock, &held.log, &longer, now).is_err() {
+            break;
+        }
+        (held.log, rotation) = (longer, fresh);
+    }
     let mut next = held.log.state().next.clone();
     next.retain(|c| *c != dev(&rotation));
     let mut out = held.log.clone();
     sign_out_entry(&mut out, &first.device, next, now, &rotation, &[]).expect("out");
+    // Not to swap one for another.
+    let swap = vec![
+        Op::add(key(&first.store, "swapped").public_key()),
+        Op::RemoveKey(first.device.public_key()),
+    ];
+    let (mut other, r) = (held.log.clone(), key(&first.store, "swap-r"));
+    let mut with = other.state().next.clone();
+    with.retain(|c| *c != dev(&rotation));
+    with.push(dev(&r));
+    other.append(swap, with, now, &rotation, &[]).expect("swap");
+    let sent = c1.update(&mut mock, &held.log, &other, now);
+    assert_eq!(sent, Err(LoginError::Refused(Refusal::TooLarge)));
     // The answer may be lost: the same is answered the same again.
     for _ in 0..2 {
         assert_eq!(c1.update(&mut mock, &held.log, &out, now), Ok(true));
@@ -408,15 +435,14 @@ fn the_code_alone_does_not_count_again_when_the_kit_ends_the_wallets_hold() {
     let mut log = first.log.clone();
     log.append(bind, next.clone(), T0, &first.rotation, &[&EthBinding])
         .expect("bind");
-    assert_eq!(c1.update(&mut mock, &first.log, &log, T0), Ok(true));
 
     let kit2 = key(&first.store, "kit-2");
     next.retain(|c| *c != first.recovery());
     next.push(id_core::log::Commitment::recovery(&kit2.public_key()));
-    let before = log.clone();
+    // Even when the email login hears of both at once.
     log.append(Vec::new(), next, T0, &first.kit, &[&EthBinding])
         .expect("kit");
-    assert_eq!(c1.update(&mut mock, &before, &log, T0), Ok(true));
+    assert_eq!(c1.update(&mut mock, &first.log, &log, T0), Ok(true));
     assert!(c1.fetch(&mut mock, &log, T0).expect("fetch").strict);
     assert_eq!(c1.set_strict(&mut mock, &log, false, T0), Ok(false));
 }

@@ -75,11 +75,24 @@ impl MockService {
                 log: log.clone(),
                 ..self.copy(&state.id)?
             };
-            // The last part of the room is kept for the kit and for taking
-            // a computer out.
-            let takes_out = old.keys.keys().any(|key| !state.keys.contains_key(key));
-            let kit = added(&log, row.log.len())?.iter().any(|(_, kit)| *kit);
-            let room = MAX_BYTES - if takes_out || kit { 0 } else { RESERVE };
+            // The last part of the room is for taking computers out, and
+            // the very last for the kit.
+            let added = added(&log, row.log.len())?;
+            let mut keys = &old.keys;
+            let only_takes_out = added.iter().all(|(state, _)| {
+                let fewer = state.keys.len() < keys.len()
+                    && state.keys.keys().all(|key| keys.contains_key(key));
+                keys = &state.keys;
+                fewer
+            });
+            let room = if added.iter().any(|(_, kit)| *kit) {
+                MAX_BYTES
+            } else if only_takes_out {
+                MAX_BYTES - RESERVE / 2
+            } else {
+                MAX_BYTES - RESERVE
+            };
+            let owned = added.iter().any(|(s, _)| owner_address(s).is_some());
             if !fits(copy, room) {
                 return refuse(Refusal::TooLarge);
             }
@@ -87,7 +100,7 @@ impl MockService {
             row.log = log;
             // The code alone does not count again when the wallet stops
             // owning the account, until somebody asks for that.
-            row.strict |= owner_address(&state).is_some();
+            row.strict |= owned;
             return Ok(Answer::Updated { managed: true });
         }
         // The log no longer commits the managed key. Only the kit may take
