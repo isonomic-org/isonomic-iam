@@ -4,7 +4,7 @@
 //! The notice every computer of an account shows when a new one signs in.
 
 use crate::AdmissionRecord;
-use iam_account::{new_computers, Device, NEW_COMPUTER_NOTICE};
+use iam_account::{Device, NEW_COMPUTER_NOTICE};
 
 /// How a new computer got into the account, as far as this computer can
 /// tell.
@@ -47,9 +47,16 @@ pub fn notices(
     admissions: &[AdmissionRecord],
     own: &id_core::PublicKey,
 ) -> Vec<NewComputer> {
-    new_computers(seen, now)
-        .into_iter()
+    // A computer is new when `seen` holds no computer with the same key
+    // added by the same entry, so a key that left and came back counts.
+    now.iter()
+        .filter(|device| {
+            !seen
+                .iter()
+                .any(|s| s.key == device.key && s.added_in == device.added_in)
+        })
         .filter(|device| device.key != *own)
+        .cloned()
         .map(|device| {
             let by_code = admissions
                 .iter()
