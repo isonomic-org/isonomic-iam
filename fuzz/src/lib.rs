@@ -168,6 +168,7 @@ pub fn position(error: &LogError) -> Option<u64> {
         | LogError::NotCommitted(n)
         | LogError::Reused(n)
         | LogError::RecoveryChanged(n)
+        | LogError::KeptForRecovery(n)
         | LogError::Binding(n) => Some(*n),
         LogError::GenesisSigner => Some(0),
         _ => None,

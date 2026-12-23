@@ -167,6 +167,7 @@ class Log:
             need(signer not in [k for k, _ in nxt], "rule 3: commits again to its signer")
             before = sorted(k for k, r in self.next if r == "recovery")
             need("recovery" in roles or recovery == before, "rule 4: only a recovery key")
+            need("recovery" in roles or n < 4096 - 64, "rule 6: kept for a recovery key")
         for op in body["ops"]:
             need(isinstance(op, dict) and len(op) == 1, "one change per item")
             (what, arg), = op.items()

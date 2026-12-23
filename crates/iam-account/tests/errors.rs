@@ -130,6 +130,7 @@ fn log_errors() -> Vec<LogError> {
         LogError::NotCommitted(43),
         LogError::Reused(57),
         LogError::RecoveryChanged(61),
+        LogError::KeptForRecovery(67),
         LogError::Binding(79),
         LogError::Signing,
         LogError::Fork {
@@ -178,6 +179,7 @@ fn position(e: &LogError) -> Option<u64> {
         | LogError::NotCommitted(n)
         | LogError::Reused(n)
         | LogError::RecoveryChanged(n)
+        | LogError::KeptForRecovery(n)
         | LogError::Binding(n) => Some(*n),
         LogError::Fork { at, .. } => Some(*at),
         LogError::Empty | LogError::TooLong | LogError::GenesisSigner | LogError::Signing => None,

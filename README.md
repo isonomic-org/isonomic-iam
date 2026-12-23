@@ -26,6 +26,11 @@ test keeps it that way (`docs/deps-allow.txt`).
 | `id-testkit` | Fake principals, a fake world and a manual clock. |
 | `spikes/root` | The two ways of rooting an identity that were tested before the key log was chosen. Evidence; not shipped. |
 
+`apps/sign-in` is the web page that signs a new computer in, by an email
+code or a wallet, and sends the person back to the app (`docs/sign-in.md`).
+It is TypeScript outside the Cargo workspace: in that folder, `npm ci`,
+then `npm run lint`, `npm run typecheck`, `npm test` and `npm run build`.
+
 ## Working here
 
 ```sh

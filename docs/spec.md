@@ -105,12 +105,11 @@ Rules a log must pass:
 2. Every later entry names the entry before it and is signed by a rotation
    key that entry committed to.
 3. An entry may not commit again to the key that signed it.
-4. Only a recovery key may change which recovery keys are committed. A
-   stolen device cannot lock the recovery kit out. A key committed under
-   both roles signs as a recovery key.
+4. Only a recovery key may change which recovery keys are committed. A key
+   committed under both roles signs as a recovery key.
 5. A binding is accepted only when a checker for its scheme verifies the
    account's signature. It cannot be in the first entry.
-6. At most 4096 entries.
+6. At most 4096 entries, the last 64 of them signed by a recovery key.
 
 `Directory` remembers the logs it has accepted. A longer continuation
 replaces what it knew; an older copy changes nothing; a log that parts ways

@@ -1,0 +1,27 @@
+{
+  "name": "isonomic-sign-in",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The web page that signs a new computer in to an Isonomic account.",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "lint": "biome check .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-reporter=spec 'test/*.test.ts'",
+    "build": "node build.ts"
+  },
+  "dependencies": {
+    "@noble/curves": "2.5.2",
+    "@noble/hashes": "2.5.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/node": "22.19.3",
+    "happy-dom": "21.0.4",
+    "typescript": "6.0.3"
+  }
+}

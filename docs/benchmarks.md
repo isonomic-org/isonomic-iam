@@ -36,7 +36,9 @@ spread was under 1% everywhere.
 
 Verifying costs about 58 µs an entry, nearly all of it the signature check,
 and grows with the log's length. Appending costs the same whatever the
-length: the log only checks the new entry.
+length: the log only checks the new entry. The benchmark now stops at 4032
+entries, the longest log a device's keys can write; 4096 was measured before
+that rule.
 
 ### Recovery kit (`benches/recovery.rs`)
 
