@@ -145,6 +145,7 @@ fn the_last_entries_are_kept_for_the_recovery_keys() {
         ops: Vec::new(),
         next,
         at: u64::MAX,
+        vouch: None,
     };
     let payload = to_cbor(&entry).expect("encode");
     let mut longer = log.entries().to_vec();

@@ -22,6 +22,9 @@ pub enum LogError {
     GenesisSigner,
     /// The signer was not committed to by the previous entry.
     NotCommitted(u64),
+    /// The entry carries an outside account's word that does not let its
+    /// signer in, or that it has no use for.
+    NotVouched(u64),
     /// The entry commits again to the rotation key that signed it.
     Reused(u64),
     /// A device rotation key tried to change the recovery commitments.
@@ -57,6 +60,7 @@ impl LogError {
             LogError::BrokenChain(_) => "log_broken_chain",
             LogError::GenesisSigner => "log_genesis_signer",
             LogError::NotCommitted(_) => "log_not_committed",
+            LogError::NotVouched(_) => "log_not_vouched",
             LogError::Reused(_) => "log_key_reused",
             LogError::RecoveryChanged(_) => "log_recovery_changed",
             LogError::KeptForRecovery(_) => "log_kept_for_recovery",
@@ -87,6 +91,10 @@ impl fmt::Display for LogError {
             LogError::NotCommitted(n) => write!(
                 f,
                 "entry {n} is signed by a key the entry before it did not commit to"
+            ),
+            LogError::NotVouched(n) => write!(
+                f,
+                "entry {n} carries an outside account's word that does not let its signer in"
             ),
             LogError::Reused(n) => write!(
                 f,

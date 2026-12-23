@@ -353,18 +353,25 @@ impl Account {
     /// A local identity connects a wallet and becomes a wallet account at
     /// the wallet's address. `log` is this identity's verified key log; the
     /// wallet is the one it binds, so the proof that the address is the
-    /// person's was checked offline when the log was read.
+    /// person's was checked offline when the log was read. It has to be
+    /// bound as the owner ([`id_eth::EthKey::bind_owner`]), since its
+    /// signature lets new computers in.
     ///
     /// # Errors
     ///
     /// [`AccountError::NotLocal`] when this is already an account,
-    /// [`AccountError::OtherIdentity`] when `log` is another identity's, and
-    /// [`AccountError::NoWallet`] when it binds no wallet.
+    /// [`AccountError::OtherIdentity`] when `log` is another identity's,
+    /// [`AccountError::NoWallet`] when it binds no wallet, and
+    /// [`AccountError::NotOwnerWallet`] when it does not bind it as the
+    /// owner.
     pub fn connect_wallet(&self, log: &State) -> Result<Self, AccountError> {
         if self.kind != AccountKind::Local {
             return Err(AccountError::NotLocal);
         }
         let wallet = self.bound_wallet(log)?;
+        if id_eth::owner_address(log).is_none() {
+            return Err(AccountError::NotOwnerWallet);
+        }
         let mut next = self.clone();
         next.kind = AccountKind::Wallet;
         next.methods.wallet = Some(wallet);
@@ -372,17 +379,23 @@ impl Account {
     }
 
     /// An email account links a wallet as one more key. The address of the
-    /// account does not change. The wallet is the one `log` binds.
+    /// account does not change. The wallet is the one `log` binds, and not
+    /// as the owner: the key log would let that wallet add a computer, which
+    /// an email account never takes.
     ///
     /// # Errors
     ///
     /// [`AccountError::NotSignedIn`] for a local identity,
     /// [`AccountError::WrongKind`] for a wallet account,
-    /// [`AccountError::OtherIdentity`] when `log` is another identity's, and
-    /// [`AccountError::NoWallet`] when it binds no wallet.
+    /// [`AccountError::OtherIdentity`] when `log` is another identity's,
+    /// [`AccountError::NoWallet`] when it binds no wallet, and
+    /// [`AccountError::OwnerWallet`] when it binds one as the owner.
     pub fn link_wallet(&self, log: &State) -> Result<Self, AccountError> {
         self.need(AccountKind::Email)?;
         let wallet = self.bound_wallet(log)?;
+        if id_eth::owner_address(log).is_some() {
+            return Err(AccountError::OwnerWallet);
+        }
         let mut next = self.clone();
         next.methods.wallet = Some(wallet);
         Ok(next)

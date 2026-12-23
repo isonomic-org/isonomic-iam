@@ -18,21 +18,16 @@
 //! checked offline. A contract wallet answers on the chain whether a
 //! signature is its own, so it is refused ([`WalletRefusal::ContractWallet`]).
 //!
-//! The key log does not yet take an entry on the wallet's signature: every
-//! entry after the first is signed by a rotation key the entry before
-//! committed to, and a wallet holds none. `docs/wallet-join.md` in the
-//! repository says how the entry is to be signed.
+//! [`Account::join_by_wallet`] also writes the entry that adds the computer.
+//! The new device key signs it, and it carries the wallet's signature, which
+//! key log rule 2 takes in place of a rotation key.
 
 use crate::{Account, AccountError, Admission, JoinWay};
-use id_core::log::{Entry, Log, Op};
-use id_core::{from_cbor, hex, Digest, PrincipalId, PublicKey, Timestamp};
-use id_eth::{Address, SigError};
+use id_core::log::{Entry, Log, Op, Vouch};
+use id_core::{from_cbor, PublicKey, Signer, Timestamp};
+use id_eth::{EthBinding, SigError};
+pub use id_eth::{WalletJoin, WALLET_JOIN_HEADER};
 use std::fmt;
-
-/// The first two lines of every message. The second marks the format as a
-/// draft.
-pub const WALLET_JOIN_HEADER: &str =
-    "Add a computer to your Isonomic Account\nFormat: draft 1, not final";
 
 /// The 32 bytes that end a signature wrapped for a contract wallet not yet
 /// deployed (ERC-6492).
@@ -46,69 +41,13 @@ const WRAPPED_SUFFIX: [u8; 32] = {
     out
 };
 
-/// What the owner wallet signs to let one new computer in.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct WalletJoin {
-    /// The account's address. Today a wallet account lives at its wallet's
-    /// address, so this equals [`WalletJoin::wallet`]; it is a field of its
-    /// own so that the two can part later.
-    pub account: Address,
-    /// The address of the wallet that signs.
-    pub wallet: Address,
-    /// The identity whose key log the computer joins.
-    pub identity: PrincipalId,
-    /// The new computer's device key.
-    pub device_key: PublicKey,
-    /// The fingerprint of the rotation key the new computer brings, which
-    /// the entry commits to under the device role.
-    pub rotation_key: Digest,
-    /// The position the entry that adds the computer will have: the length
-    /// of the key log when the wallet signs. Once any entry takes that
-    /// position, the signature is spent.
-    pub seq: u64,
-    /// The last second, in Unix time, at which the signature counts.
-    pub deadline: Timestamp,
-    /// The chain the account is on.
-    pub chain_id: u64,
-}
-
-fn address_text(address: &Address) -> String {
-    format!("0x{}", hex(address))
-}
-
-impl WalletJoin {
-    /// The exact bytes the wallet signs as a personal message: plain text,
-    /// one field a line, so the wallet shows the person what they agree to.
-    #[must_use]
-    pub fn message(&self) -> Vec<u8> {
-        let alg = match self.device_key.alg {
-            id_core::KeyAlg::Ed25519 => "ed25519",
-            id_core::KeyAlg::P256 => "p256",
-        };
-        format!(
-            "{WALLET_JOIN_HEADER}\nAccount: {}\nWallet: {}\nIdentity: {}\n\
-             Computer key: {alg} {}\nRotation key: {}\nPosition: {}\n\
-             Valid until: {}\nChain: {}",
-            address_text(&self.account),
-            address_text(&self.wallet),
-            self.identity,
-            hex(&self.device_key.bytes),
-            self.rotation_key,
-            self.seq,
-            self.deadline,
-            self.chain_id,
-        )
-        .into_bytes()
-    }
-}
-
 /// Why the owner wallet's signature did not let a computer in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WalletRefusal {
     /// The message names another account or identity.
     WrongAccount,
     /// The message names a wallet other than the account's, or the key log
-    /// does not bind the account's wallet.
+    /// does not bind the account's wallet as its owner.
     WrongWallet,
     /// The message is for another chain.
     WrongChain,
@@ -123,6 +62,8 @@ pub enum WalletRefusal {
     RemovedComputer,
     /// The device key does not have its scheme's length.
     BadDeviceKey,
+    /// The key at hand is not the device key the wallet let in.
+    OtherComputer,
     /// The signature is the kind a contract wallet makes, which only the
     /// chain can check.
     ContractWallet,
@@ -147,6 +88,7 @@ impl WalletRefusal {
             WalletRefusal::AlreadyIn => "wallet_join_already_in",
             WalletRefusal::RemovedComputer => "wallet_join_removed_computer",
             WalletRefusal::BadDeviceKey => "wallet_join_bad_device_key",
+            WalletRefusal::OtherComputer => "wallet_join_other_computer",
             WalletRefusal::ContractWallet => "wallet_join_contract_wallet",
             WalletRefusal::MalformedSignature => "wallet_join_malformed_signature",
             WalletRefusal::MalleableSignature => "wallet_join_malleable_signature",
@@ -168,6 +110,7 @@ impl fmt::Display for WalletRefusal {
                 "the computer was removed; the recovery kit or an approval is needed"
             }
             WalletRefusal::BadDeviceKey => "the computer's key is malformed",
+            WalletRefusal::OtherComputer => "the wallet let in another computer",
             WalletRefusal::ContractWallet => "a contract wallet cannot be checked offline",
             WalletRefusal::MalformedSignature => "the wallet's signature is malformed",
             WalletRefusal::MalleableSignature => "the wallet's signature is not in its one form",
@@ -199,8 +142,8 @@ impl Account {
     ///
     /// The wallet is the one the log binds, and its signature is recovered
     /// with no call to the chain. The computer comes in as a device, so the
-    /// recovery kit can remove it again, as any other. Nothing is written:
-    /// `docs/wallet-join.md` says how the entry is to be signed.
+    /// recovery kit can remove it again, as any other. Nothing is written;
+    /// [`Account::join_by_wallet`] writes the entry too.
     ///
     /// # Errors
     ///
@@ -209,7 +152,8 @@ impl Account {
     /// or off, [`AccountError::OtherIdentity`] when `log` is another
     /// identity's, and [`AccountError::WalletJoin`] with the reason
     /// otherwise. The checks run in the order of [`WalletRefusal`]'s
-    /// variants.
+    /// variants; [`WalletRefusal::OtherComputer`] is only given by
+    /// [`Account::join_by_wallet`].
     pub fn admit_by_wallet(
         &self,
         log: &Log,
@@ -230,7 +174,7 @@ impl Account {
         if join.account != account || &join.identity != self.id() {
             return refuse(WalletRefusal::WrongAccount);
         }
-        if join.wallet != wallet || id_eth::bound_address(log.state()) != Some(wallet) {
+        if join.wallet != wallet || id_eth::owner_address(log.state()) != Some(wallet) {
             return refuse(WalletRefusal::WrongWallet);
         }
         if join.chain_id != chain_id {
@@ -260,5 +204,49 @@ impl Account {
             Err(SigError::HighS) => refuse(WalletRefusal::MalleableSignature),
             Err(SigError::Malformed) => refuse(WalletRefusal::MalformedSignature),
         }
+    }
+
+    /// Lets the new computer into this wallet account on the owner wallet's
+    /// `signature` over `join`, and writes the entry that adds it to `log`.
+    /// `device_key` is the new computer's own, which signs the entry. No
+    /// recovery kit and no other computer takes part.
+    ///
+    /// The entry keeps every rotation key committed before, the recovery
+    /// kit's included, and adds the new computer's. Every other computer in
+    /// the account reads of the join in the log. Nothing changes when a
+    /// step is refused.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Account::admit_by_wallet`],
+    /// [`WalletRefusal::OtherComputer`] when `device_key` is not the key
+    /// the wallet let in, and [`AccountError::Log`] when the key log
+    /// refuses the entry, as it does among the last entries, which are kept
+    /// for the recovery kit.
+    pub fn join_by_wallet(
+        &self,
+        log: &mut Log,
+        join: &WalletJoin,
+        signature: &[u8],
+        chain_id: u64,
+        now: Timestamp,
+        device_key: &dyn Signer,
+    ) -> Result<Admission, AccountError> {
+        let admission = self.admit_by_wallet(log, join, signature, chain_id, now)?;
+        if device_key.public_key() != join.device_key {
+            return Err(AccountError::WalletJoin(WalletRefusal::OtherComputer));
+        }
+        let vouch = Vouch {
+            scheme: id_eth::SCHEME.to_string(),
+            account: join.account.to_vec(),
+            deadline: join.deadline,
+            chain_id: join.chain_id,
+            proof: signature.to_vec(),
+        };
+        // The log's time never goes backwards, even where this clock is slow.
+        let at = now.max(log.state().at);
+        log.append_vouched(join.rotation_key, vouch, at, device_key, &[&EthBinding])
+            .map_err(AccountError::Log)?;
+        Ok(admission)
     }
 }

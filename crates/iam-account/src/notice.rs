@@ -145,8 +145,11 @@ pub struct Join {
     /// When that entry says it was written.
     pub at: Timestamp,
     /// The role of the key that signed the entry: `Recovery` for the
-    /// recovery kit, `Device` for the email login or an approving computer.
+    /// recovery kit, `Device` for the email login or an approving computer,
+    /// and for the new computer itself where its wallet let it in.
     pub signed_by: Role,
+    /// True when the entry was written on the owner wallet's signature.
+    pub by_wallet: bool,
 }
 
 impl Join {
@@ -160,14 +163,15 @@ impl Join {
 
     /// True when the log can have been signed this way: the recovery kit
     /// signs with a recovery key, the email login and an approving computer
-    /// with a device-role key.
+    /// with a device-role key, and an entry on the wallet's signature
+    /// carries it.
     pub fn fits(&self, way: JoinWay) -> bool {
         match way {
             JoinWay::RecoveryKit => self.signed_by == Role::Recovery,
-            JoinWay::EmailCode | JoinWay::Approval => self.signed_by == Role::Device,
-            // The key log takes no entry on a wallet's signature yet, so no
-            // entry in a log can have been made that way.
-            JoinWay::Wallet => false,
+            JoinWay::EmailCode | JoinWay::Approval => {
+                self.signed_by == Role::Device && !self.by_wallet
+            }
+            JoinWay::Wallet => self.by_wallet,
         }
     }
 }
@@ -228,6 +232,7 @@ fn replay(log: &Log, upto: u64, only_last: bool) -> Scene {
                 entry: digest,
                 at: entry.at,
                 signed_by,
+                by_wallet: entry.vouch.is_some(),
             }));
         }
         next = entry.next;

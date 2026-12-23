@@ -50,7 +50,7 @@
 //! | --- | --- |
 //! | The account, its kind and its sign-in methods | [`Account`], [`AccountKind`], [`SignInMethods`], [`Method`], [`Email`] |
 //! | Letting a new computer in | [`Account::admit`], [`JoinRule`], [`JoinWay`], [`Admission`] |
-//! | The owner wallet's signature | [`Account::admit_by_wallet`], [`WalletJoin`], [`WalletRefusal`] |
+//! | The owner wallet's signature | [`Account::join_by_wallet`], [`Account::admit_by_wallet`], [`WalletJoin`], [`WalletRefusal`] |
 //! | Who outranks whom | [`KeyHolder`] |
 //! | The email login's key in the log | [`managed`] |
 //! | The computers in the account and the notice | [`devices`], [`Device`], [`NEW_COMPUTER_NOTICE`], [`notice::Shown`] |
@@ -129,6 +129,12 @@ pub enum AccountError {
     NoEmail,
     /// The key log binds no wallet, so no wallet is proved.
     NoWallet,
+    /// The key log binds the wallet, but not as the owner, so the wallet did
+    /// not agree to let computers in.
+    NotOwnerWallet,
+    /// The key log binds the wallet as the owner, whose signature could add
+    /// a computer; an email account's linked wallet cannot be one.
+    OwnerWallet,
     /// The key log still binds the wallet being unlinked.
     StillBound,
     /// A wallet account's wallet is its address and cannot be unlinked.
@@ -167,6 +173,8 @@ impl AccountError {
             AccountError::BadEmail => "bad_email",
             AccountError::NoEmail => "no_email",
             AccountError::NoWallet => "no_wallet",
+            AccountError::NotOwnerWallet => "not_owner_wallet",
+            AccountError::OwnerWallet => "owner_wallet",
             AccountError::StillBound => "wallet_still_bound",
             AccountError::WalletIsAccount => "wallet_is_account",
             AccountError::OtherIdentity => "other_identity",
@@ -198,6 +206,12 @@ impl fmt::Display for AccountError {
             AccountError::BadEmail => write!(f, "not an email address"),
             AccountError::NoEmail => write!(f, "the account has no email address"),
             AccountError::NoWallet => write!(f, "the key log binds no wallet"),
+            AccountError::NotOwnerWallet => {
+                write!(f, "the wallet did not agree to let computers in")
+            }
+            AccountError::OwnerWallet => {
+                write!(f, "the wallet is bound as an owner, not as one more key")
+            }
             AccountError::StillBound => write!(f, "the key log still binds the wallet"),
             AccountError::WalletIsAccount => {
                 write!(f, "a wallet account cannot unlink its own wallet")

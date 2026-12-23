@@ -18,13 +18,13 @@ pub const CHECKS: &[&dyn BindingCheck] = &[&EthBinding];
 
 pub struct Person {
     pub log: Log,
-    store: Arc<dyn KeyStore>,
+    pub store: Arc<dyn KeyStore>,
     rotation: StoredKey,
     kit: StoredKey,
     managed: Option<Digest>,
 }
 
-fn key(store: &Arc<dyn KeyStore>, label: &str) -> StoredKey {
+pub fn key(store: &Arc<dyn KeyStore>, label: &str) -> StoredKey {
     StoredKey::generate(store.clone(), KeyAlg::P256, label).expect("key")
 }
 
@@ -74,6 +74,12 @@ impl Person {
 
     pub fn bind(&mut self, wallet: &EthKey) {
         let binding = wallet.bind(self.log.id());
+        self.append(vec![Op::Bind(binding)]);
+    }
+
+    /// As [`Person::bind`], with the wallet agreeing to be the owner.
+    pub fn bind_owner(&mut self, wallet: &EthKey) {
+        let binding = wallet.bind_owner(self.log.id());
         self.append(vec![Op::Bind(binding)]);
     }
 
@@ -132,7 +138,7 @@ pub fn email_state() -> (Person, AccountState) {
 /// A wallet account that added an email address.
 pub fn wallet_state() -> (Person, AccountState) {
     let mut p = Person::new();
-    p.bind(&EthKey::generate());
+    p.bind_owner(&EthKey::generate());
     let account = p.local().connect_wallet(p.log.state());
     let account = account.and_then(|a| a.add_email(email("ana@example.com")));
     let state = p.state(account.expect("account"));

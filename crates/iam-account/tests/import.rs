@@ -217,9 +217,11 @@ fn settings_the_log_does_not_bear_out_are_refused() {
     let fingerprint = Some(Value::Bytes(vec![9; 32]));
     let mk = with(&good, "mk", fingerprint.clone());
     assert_eq!(refused(&mk), ExportError::ManagedKey);
-    // Called an email account, it would gain a managed key: refused.
+    // Called an email account, its owner wallet would be a linked one:
+    // refused.
     let as_email = with(&good, "kind", text("email"));
-    assert_eq!(refused(&as_email), ExportError::Inconsistent);
+    let owner = ExportError::Settings(AccountError::OwnerWallet);
+    assert_eq!(refused(&as_email), owner);
 
     // An email account: the address in its kept form, the managed key
     // marked, the wallet the log's, the fingerprint a commitment.
@@ -252,9 +254,11 @@ fn settings_the_log_does_not_bear_out_are_refused() {
         refused(&with(&good, "mk", Some(kit))),
         ExportError::ManagedKey
     );
-    // Called a wallet account, it would lose its managed key: refused.
+    // Called a wallet account, its wallet would let computers in, which it
+    // never agreed to: refused.
     let as_wallet = with(&good, "kind", text("wallet"));
-    assert_eq!(refused(&as_wallet), ExportError::Inconsistent);
+    let not_owner = ExportError::Settings(AccountError::NotOwnerWallet);
+    assert_eq!(refused(&as_wallet), not_owner);
     // Unlinking in the file what the log still binds is only a setting
     // left out: the account reads as one with no wallet linked.
     let unlinked = import(&with(&good, "wallet", None)).expect("no wallet linked");

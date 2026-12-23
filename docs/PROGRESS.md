@@ -9,10 +9,12 @@
 - Key log rule 2 takes such an entry: signed by the device key it adds and
   vouched for by an outside account the log binds (`Vouch`,
   `BindingCheck::vouches`). It counts as a device's. A log without one
-  reads as before; no vector changes. Approved by the owner with no new
+  reads as before. `vectors/v1` gains the `joined` log, which
+  `crosscheck.py` reads too; the lines before it are unchanged. Approved by the owner with no new
   version number, as rule 6 below.
 - Only a wallet that agreed to it when it was bound can do this
   (`EthKey::bind_owner`), so a wallet linked to an email account cannot.
+  `connect_wallet` asks for it, so the pinned wallet export was made again.
 - `id-eth`: `recover_strict` refuses high-`s` signatures.
 
 ## 23 Dec 2026, the end of a key log is kept for the recovery kit

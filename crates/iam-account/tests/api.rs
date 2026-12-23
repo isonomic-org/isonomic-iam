@@ -278,7 +278,7 @@ fn strict_sign_in_is_refused_to_a_local_identity_and_a_wallet_account() {
     )
     .expect("new");
     let wallet = EthKey::generate();
-    let binding = wallet.bind(log.id());
+    let binding = wallet.bind_owner(log.id());
     let checks: &[&dyn BindingCheck] = &[&EthBinding];
     log.append(vec![Op::Bind(binding)], vec![dev(&r2)], 2, &r1, checks)
         .expect("bind");

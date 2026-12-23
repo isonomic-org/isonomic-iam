@@ -91,29 +91,56 @@ wallet, and is refused as `wallet_join_not_the_wallet`. A contract wallet
 cannot connect as a wallet account in the first place, since the `eth`
 binding is checked the same way.
 
-## Writing the entry
+## The entry
 
-The check says whether the computer may come in. Writing the entry that
-adds it is not built yet, because the key log does not take it: rule 2 of
-the key log has every entry after the first signed by a rotation key the
-entry before committed to, in the envelope's P-256 or Ed25519 schemes. A
-wallet holds no such key, and the key log is frozen in version 1.
+`Account::join_by_wallet` makes the checks above and writes the entry. The
+new computer's device key signs it, and it carries the wallet's signature
+in place of a committed rotation key. Any verifier of the key log checks
+it offline, by this part of key log rule 2:
 
-The smallest change that lets it in, for a later version of the key log:
+1. The entry's only change is one `add`, of the key that signs it, which
+   the identity does not hold already.
+2. Its `next` is the `next` of the entry before, in the same order, and
+   then one new commitment under the role `device`. So the wallet can
+   never touch the recovery kit's commitments, or anyone else's.
+3. `vch` holds the wallet's word:
 
-1. An entry may instead be signed by the key it adds, when its only
-   changes are that one `add`, and it carries the wallet's signature over
-   the message above, with the entry's own position, the key it adds and
-   the one rotation key it newly commits to, under the device role.
-2. Such an entry counts as signed by a device-role key. Its `next` keeps
-   every commitment of the entry before, recovery ones included, and adds
-   that one. Rule 4 is unchanged, so the wallet can never touch the
-   recovery kit's commitments.
-3. The wallet is the address the log binds under `eth`, checked offline
-   as the binding is. The new field holds the signature, the deadline, the
-   chain ID and the account's address; the deadline is checked against the
-   entry's `at`.
+   | Field | Meaning |
+   | --- | --- |
+   | `s` | The binding scheme, `eth` |
+   | `a` | The account's address, 20 bytes |
+   | `exp` | `Valid until`. The entry's `at` is not after it. |
+   | `c` | The chain ID |
+   | `p` | The signature, in its one form |
 
-Every other rule stays as it is. Until then a wallet account's new
-computer comes in with the recovery kit or an approval, and a sign-in
-notice can name the wallet's way (`way` 4) but never fits an entry.
+4. The log binds a wallet under `eth` as its owner (below), and `p` is that
+   wallet's signature over the message above, with the entry's own
+   position, the key it adds and the commitment it adds.
+
+Such an entry counts as signed by a device-role key: it changes no recovery
+key and cannot be among the last entries of a log, which are kept for the
+recovery kit. A `vch` on any other entry is refused (`log_not_vouched`).
+A log without one is read as before, and an earlier reader refuses one
+that has it. A sign-in notice for it names the wallet's way (`way` 4), and
+no other.
+
+The key log cannot know the caller's chain, the time now or whether a key
+was removed before; `Account` checks those three when it lets a computer
+in. `at` is what the new computer says, so for a reader of the log the
+position is what spends the signature, not the deadline.
+
+## The owner wallet
+
+A wallet lets computers in only if it agreed to when it was bound. The
+owner's binding is an `eth` binding (`docs/spec.md`) whose proof signs one
+more line after the ID:
+
+```
+This wallet may add computers
+```
+
+A wallet account's wallet has to be bound this way
+(`Account::connect_wallet`, `EthKey::bind_owner`). A wallet linked to an
+email account must not be (`Account::link_wallet`), so it never adds a
+computer there. Unbinding the wallet, or binding it again without the last
+line, ends it.

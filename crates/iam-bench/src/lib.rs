@@ -165,7 +165,7 @@ pub fn joining() -> (Joining, Handover) {
 /// and one entry with the binding.
 pub fn wallet_log() -> Log {
     let mut log = person(1);
-    let binding = kit_eth().bind(log.id());
+    let binding = kit_eth().bind_owner(log.id());
     let next = vec![device_commitment(&rotation(2)), kit().commitment(0)];
     log.append(vec![Op::Bind(binding)], next, T0 + 1, &rotation(1), &[ETH])
         .expect("bind");

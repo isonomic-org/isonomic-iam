@@ -10,7 +10,7 @@ use iam_account::managed::{Handover, Joining};
 use iam_account::{
     sign_out_entry, Account, AccountError, AccountKind, Email, JoinWay, Reach, Step, WalletRefusal,
 };
-use id_core::log::{BindingCheck, Commitment, Kind, Log, LogError, Op};
+use id_core::log::{Binding, BindingCheck, Commitment, Kind, Log, LogError, Op};
 use id_core::{KeyAlg, Signer};
 use id_eth::{EthBinding, EthKey};
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
@@ -104,6 +104,16 @@ fn errors() -> Vec<(AccountError, &'static str, &'static str)> {
             "turn off \"Only this device\" first",
             "only_this_device",
         ),
+        (
+            AccountError::NotOwnerWallet,
+            "the wallet did not agree to let computers in",
+            "not_owner_wallet",
+        ),
+        (
+            AccountError::OwnerWallet,
+            "the wallet is bound as an owner, not as one more key",
+            "owner_wallet",
+        ),
         // Each reason has its own code; tests/wallet_join.rs lists them all.
         (
             AccountError::WalletJoin(WalletRefusal::ContractWallet),
@@ -128,6 +138,7 @@ fn log_errors() -> Vec<LogError> {
         LogError::BrokenChain(31),
         LogError::GenesisSigner,
         LogError::NotCommitted(43),
+        LogError::NotVouched(47),
         LogError::Reused(57),
         LogError::RecoveryChanged(61),
         LogError::KeptForRecovery(67),
@@ -155,6 +166,8 @@ fn variant(e: &AccountError) -> (&'static str, Option<u64>) {
         AccountError::BadEmail => ("BadEmail", None),
         AccountError::NoEmail => ("NoEmail", None),
         AccountError::NoWallet => ("NoWallet", None),
+        AccountError::NotOwnerWallet => ("NotOwnerWallet", None),
+        AccountError::OwnerWallet => ("OwnerWallet", None),
         AccountError::StillBound => ("StillBound", None),
         AccountError::WalletIsAccount => ("WalletIsAccount", None),
         AccountError::OtherIdentity => ("OtherIdentity", None),
@@ -169,7 +182,7 @@ fn variant(e: &AccountError) -> (&'static str, Option<u64>) {
     }
 }
 
-const VARIANTS: usize = 17;
+const VARIANTS: usize = 19;
 
 fn position(e: &LogError) -> Option<u64> {
     match e {
@@ -177,6 +190,7 @@ fn position(e: &LogError) -> Option<u64> {
         | LogError::BadSignature(n)
         | LogError::BrokenChain(n)
         | LogError::NotCommitted(n)
+        | LogError::NotVouched(n)
         | LogError::Reused(n)
         | LogError::RecoveryChanged(n)
         | LogError::KeptForRecovery(n)
@@ -344,9 +358,18 @@ impl Person {
 
     /// Binds a wallet, in one entry signed by the device's rotation key.
     fn bind(&mut self, wallet: &EthKey) {
-        let fresh = key(&self.store, "r1-next");
+        self.put(wallet.bind(self.log.id()));
+    }
+
+    /// As [`Person::bind`], with the wallet agreeing to be the owner.
+    fn bind_owner(&mut self, wallet: &EthKey) {
+        self.put(wallet.bind_owner(self.log.id()));
+    }
+
+    fn put(&mut self, binding: Binding) {
+        let fresh = key(&self.store, &format!("r{}", self.log.state().seq + 2));
         let next = vec![dev(&fresh), self.rec()];
-        let ops = vec![Op::Bind(wallet.bind(self.log.id()))];
+        let ops = vec![Op::Bind(binding)];
         self.log
             .append(ops, next, 110, &self.r1, CHECKS)
             .expect("bind");
@@ -419,7 +442,7 @@ fn wallet_refusals_have_their_words() {
         "other_identity",
     );
 
-    p.bind(&EthKey::generate());
+    p.bind_owner(&EthKey::generate());
     let wallet = local.connect_wallet(p.log.state()).expect("connect");
     assert_refusal(
         wallet.unlink_wallet(p.log.state()),
@@ -444,9 +467,19 @@ fn wallet_refusals_have_their_words() {
 
     let by_email = local
         .sign_in_with_email(email("ana@example.com"))
-        .expect("sign in")
-        .link_wallet(p.log.state())
-        .expect("link");
+        .expect("sign in");
+    assert_refusal(
+        by_email.link_wallet(p.log.state()),
+        "the wallet is bound as an owner, not as one more key",
+        "owner_wallet",
+    );
+    p.bind(&EthKey::generate());
+    assert_refusal(
+        local.connect_wallet(p.log.state()),
+        "the wallet did not agree to let computers in",
+        "not_owner_wallet",
+    );
+    let by_email = by_email.link_wallet(p.log.state()).expect("link");
     assert_refusal(
         by_email.unlink_wallet(p.log.state()),
         "the key log still binds the wallet",
@@ -474,7 +507,7 @@ fn joining_and_reach_refusals_have_their_words() {
     );
 
     let mut w = person();
-    w.bind(&EthKey::generate());
+    w.bind_owner(&EthKey::generate());
     let wallet = w.local().connect_wallet(w.log.state()).expect("connect");
     assert_refusal(
         wallet.admit(JoinWay::EmailCode),

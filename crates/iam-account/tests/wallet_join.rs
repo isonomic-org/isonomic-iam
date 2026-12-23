@@ -51,7 +51,7 @@ fn world() -> World {
         Log::create(Kind::Person, None, vec![add], vec![dev(&r1), rec], 100, &d1).expect("new");
     let wallet = EthKey::generate();
     let r2 = key(&store, "r2");
-    let ops = vec![Op::Bind(wallet.bind(log.id()))];
+    let ops = vec![Op::Bind(wallet.bind_owner(log.id()))];
     log.append(ops, vec![dev(&r2), rec], 110, &r1, CHECKS)
         .expect("bind");
     let account = Account::local(log.id().clone())
@@ -393,14 +393,18 @@ fn a_contract_wallet_signature_is_refused_by_name() {
 
 #[test]
 fn an_email_account_never_takes_a_wallet_signature() {
-    let w = world();
+    let mut w = world();
     let (d, r) = computer(&w);
     let join = w.join(&d.public_key(), &r);
     let sig = w.wallet.sign_message(&join.message());
     let by_email = Account::local(w.log.id().clone())
         .sign_in_with_email(Email::parse("ana@example.com").expect("email"))
         .expect("email");
-    // With the same wallet linked, and strict sign-in either way.
+    // An owner wallet cannot be linked. With the same wallet linked as one
+    // more key, and strict sign-in either way, it lets nobody in.
+    let owner = by_email.link_wallet(w.log.state());
+    assert_eq!(owner, Err(AccountError::OwnerWallet));
+    w.append(vec![Op::Bind(w.wallet.bind(w.log.id()))]);
     let linked = by_email.link_wallet(w.log.state()).expect("link");
     for strict in [false, true] {
         for account in [&by_email, &linked] {
@@ -473,7 +477,7 @@ fn the_recovery_kit_still_outranks_the_wallet() {
 }
 
 /// Every reason, with its words and its code.
-const REFUSALS: [(WalletRefusal, &str, &str); 12] = [
+const REFUSALS: [(WalletRefusal, &str, &str); 13] = [
     (
         WalletRefusal::WrongAccount,
         "the wallet signed for another account",
@@ -513,6 +517,11 @@ const REFUSALS: [(WalletRefusal, &str, &str); 12] = [
         WalletRefusal::BadDeviceKey,
         "the computer's key is malformed",
         "wallet_join_bad_device_key",
+    ),
+    (
+        WalletRefusal::OtherComputer,
+        "the wallet let in another computer",
+        "wallet_join_other_computer",
     ),
     (
         WalletRefusal::ContractWallet,

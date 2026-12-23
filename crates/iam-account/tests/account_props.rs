@@ -67,9 +67,21 @@ impl Person {
     }
 
     fn bind(&mut self) -> Address {
+        self.bind_as(false).address
+    }
+
+    /// Binds a new wallet, as the owner or as one more key.
+    fn bind_as(&mut self, owner: bool) -> Bound {
         let wallet = EthKey::generate();
-        self.append(vec![Op::Bind(wallet.bind(self.log.id()))]);
-        wallet.address()
+        let id = self.log.id();
+        let binding = if owner {
+            wallet.bind_owner(id)
+        } else {
+            wallet.bind(id)
+        };
+        self.append(vec![Op::Bind(binding)]);
+        let address = wallet.address();
+        Bound { address, owner }
     }
 
     fn unbind(&mut self) {
@@ -142,7 +154,7 @@ fn check_join(account: &Account) {
 #[test]
 fn the_join_rule_over_every_kind_switch_and_way() {
     let mut p = Person::new();
-    p.bind();
+    p.bind_as(true);
     let local = Account::local(p.log.id().clone());
     let mail = local
         .sign_in_with_email(email("a@example.com"))
@@ -152,6 +164,10 @@ fn the_join_rule_over_every_kind_switch_and_way() {
     for account in [&local, &wallet, &wallet_mail] {
         check_join(account);
     }
+    // An email account links a wallet that is not an owner.
+    let owner = mail.link_wallet(p.log.state());
+    assert_eq!(owner, Err(AccountError::OwnerWallet));
+    p.bind();
     for strict in [false, true] {
         let account = mail.with_strict_sign_in(strict).expect("strict");
         check_join(&account);
@@ -215,7 +231,7 @@ impl Model {
     }
 
     /// The expected answer to `op`, given what the log binds.
-    fn apply(&self, op: Change, bound: Option<Address>) -> Result<Model, AccountError> {
+    fn apply(&self, op: Change, bound: Option<Bound>) -> Result<Model, AccountError> {
         use AccountKind::{Email as Mail, Local, Wallet};
         let mut next = self.clone();
         let kind_is = |k: AccountKind| match self.kind {
@@ -235,11 +251,20 @@ impl Model {
                     .then_some(())
                     .ok_or(AccountError::NotLocal)?;
                 next.kind = Wallet;
-                next.wallet = Some(bound.ok_or(AccountError::NoWallet)?);
+                let bound = bound.ok_or(AccountError::NoWallet)?;
+                bound
+                    .owner
+                    .then_some(())
+                    .ok_or(AccountError::NotOwnerWallet)?;
+                next.wallet = Some(bound.address);
             }
             Change::Link => {
                 kind_is(Mail)?;
-                next.wallet = Some(bound.ok_or(AccountError::NoWallet)?);
+                let bound = bound.ok_or(AccountError::NoWallet)?;
+                (!bound.owner)
+                    .then_some(())
+                    .ok_or(AccountError::OwnerWallet)?;
+                next.wallet = Some(bound.address);
             }
             Change::Unlink => {
                 if self.kind == Wallet {
@@ -247,7 +272,7 @@ impl Model {
                 }
                 kind_is(Mail)?;
                 let linked = self.wallet.ok_or(AccountError::NoWallet)?;
-                if bound == Some(linked) {
+                if bound.map(|b| b.address) == Some(linked) {
                     return Err(AccountError::StillBound);
                 }
                 next.wallet = None;
@@ -275,6 +300,13 @@ impl Model {
         }
         Ok(next)
     }
+}
+
+/// The wallet a log binds, and whether it agreed to be the owner.
+#[derive(Clone, Copy, Debug)]
+struct Bound {
+    address: Address,
+    owner: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -311,7 +343,7 @@ fn account_changes_match_the_model_over_random_histories() {
     for history in 0..24 {
         let mut p = Person::new();
         let id = p.log.id().clone();
-        let mut bound: Option<Address> = None;
+        let mut bound: Option<Bound> = None;
         let mut account = Account::local(id.clone());
         let mut model = Model {
             kind: AccountKind::Local,
@@ -324,7 +356,7 @@ fn account_changes_match_the_model_over_random_histories() {
         for step in 0..30 {
             // Now and then the log binds a new wallet, or drops the one it binds.
             match rng.below(6) {
-                0 => bound = Some(p.bind()),
+                0 => bound = Some(p.bind_as(rng.coin())),
                 1 => {
                     p.unbind();
                     bound = None;
@@ -480,7 +512,7 @@ fn only_this_device_holds_every_step_and_pauses_only_the_background_check() {
 #[test]
 fn the_status_line_under_the_switch_for_every_answer() {
     let mut p = Person::new();
-    p.bind();
+    p.bind_as(true);
     let local = Account::local(p.log.id().clone());
     let accounts = [
         local

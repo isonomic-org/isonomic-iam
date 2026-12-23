@@ -67,10 +67,9 @@ Which of them an account accepts (`Account::admit`):
 | Email account, Strict sign-in on | No | Yes | Yes | No |
 | Wallet account | No | Yes | Yes | Yes |
 
-The wallet's signature is checked in full today, but the key log does not
-yet take an entry signed that way, so the entry that adds the computer
-cannot be written on it alone; `docs/wallet-join.md` says what the key log
-needs.
+The wallet's signature is enough on its own: `Account::join_by_wallet`
+checks it and writes the entry that adds the computer, signed by the new
+computer's key and carrying the wallet's signature.
 
 Whichever way is used, every computer already in the account shows
 **"A new computer signed in to your account"** as soon as it reads the
@@ -185,5 +184,3 @@ identity has none.
 - The account's address on the chain and the operations that create it.
 - Taking an email account out of the managed email login.
 - The export file.
-- Writing the entry that adds a computer on the wallet's signature: the
-  key log does not take it yet (`docs/wallet-join.md`).
