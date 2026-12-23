@@ -376,6 +376,44 @@ fn an_old_request_is_refused_without_using_a_try() {
 }
 
 #[test]
+fn a_key_already_in_the_account_is_refused_without_using_a_try() {
+    let mut h = wallet_home();
+    let c = code("192837");
+    let n = newcomer(&h, "d2");
+    let pending = h
+        .offer(c, 1000)
+        .receive(&n.ask(h.id(), c, 1000), h.log.state(), 1000)
+        .expect("receive");
+    h.approve(&pending, 1001).expect("approve");
+    let before = snapshot(&h.log);
+
+    let mut offer = h.offer(c, 1002);
+    let again = n.ask(h.id(), c, 1002);
+    assert!(again.verify().is_ok(), "signed correctly");
+    let r = offer.receive(&again, h.log.state(), 1002);
+    assert_eq!(r, Err(AccountError::Join(JoinRefused::AlreadyIn)));
+    assert_eq!(offer.tries_left(), CODE_TRIES, "no try used");
+    assert!(offer.is_open(1002), "the offer still waits");
+
+    // The device key of the computer that opened the offer is in too.
+    let own = Newcomer {
+        device: h.device.clone(),
+        rotation: key(&h.store, "own-rotation"),
+    };
+    let r = offer.receive(&own.ask(h.id(), c, 1003), h.log.state(), 1003);
+    assert_eq!(r, Err(AccountError::Join(JoinRefused::AlreadyIn)));
+    assert_eq!(offer.tries_left(), CODE_TRIES);
+    assert!(offer.is_open(1003));
+    assert_eq!(snapshot(&h.log), before, "nothing changed");
+
+    let d3 = newcomer(&h, "d3");
+    let pending = offer
+        .receive(&d3.ask(h.id(), c, 1004), h.log.state(), 1004)
+        .expect("the code still works");
+    h.approve(&pending, 1005).expect("approve");
+}
+
+#[test]
 fn an_approval_after_the_end_changes_nothing() {
     let mut h = wallet_home();
     let c = code("112233");

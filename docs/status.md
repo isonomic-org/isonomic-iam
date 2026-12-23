@@ -4,8 +4,8 @@ Updated 14 Dec 2026.
 
 ## Summary
 
-Version 1 has been frozen since 15 Nov 2026. This section is the state in
-brief; the rest of the file has the detail.
+Version 1 has been frozen since 15 Nov 2026. The rest of the file has the
+detail.
 
 **Done.** Key-log identities, grants, the check function with a cache of
 verified chains, the Ethereum binding, the Mac key store (tested on the Intel
@@ -14,8 +14,7 @@ recovery kit, signed approvals for "ask first", owners' consents to moving an
 agent, and streams with signed checkpoints, none of which changes version 1.
 The log refuses to grow past its longest replayable length and refuses keys
 of the wrong length, both under test. Eight fuzz targets have run ten
-minutes each with no failure. Issues 7, 8, 9, 14, 15 and 17 are closed, and
-no pull request or issue is open in this repository.
+minutes each with no failure. Issues 7, 8, 9, 14, 15 and 17 are closed.
 
 **Open.**
 
@@ -67,11 +66,12 @@ no pull request or issue is open in this repository.
   the email login and the other computers; approving a new computer waits
   the same way. Every step is listed (`Step::ALL`) and its gate tested;
   the account methods do not check the switch, so the calling code asks
-  the gate first, and a test caller that does so is
-  run on every account path with the switch on, off, and turned off
+  the gate first; a test caller that does so runs
+  on every account path with the switch on, off, and turned off
   again. The log does not yet name the managed commitment (version 2,
   above); the computer keeps its fingerprint.
-- **The signed notice of a new computer, built** (`docs/spec.md`).
+- **The signed notice of a new computer, built** (`docs/spec.md`). Each
+  join is shown once, never to the computer that joined.
 - **Approval from another computer, built** (`docs/PROGRESS.md`); its
   decoder in the `signed_formats` fuzz target still owes ten minutes.
 - **Not built, open:** the flow that takes an email account out of the
