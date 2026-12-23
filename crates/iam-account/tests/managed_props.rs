@@ -7,8 +7,8 @@
 //! are fixed, so a failure repeats.
 
 use iam_account::managed::{
-    admission_next, admit_entry, commit_managed_entry, has_managed, managed, remove_managed_entry,
-    Handover, Joining,
+    admission_next, admit_entry, commit_managed_entry, commitment as managed, has_managed,
+    remove_managed_entry, Handover, Joining,
 };
 use iam_account::notice::Shown;
 use iam_account::{devices, AccountError};

@@ -197,7 +197,7 @@ impl Wire {
             && methods.wallet.as_ref().map(|w| w.as_slice())
                 == self.wallet.as_ref().map(|w| w.as_slice())
             && methods.managed_key == self.managed
-            && account.strict() == self.strict;
+            && account.strict_sign_in() == self.strict;
         if !same {
             return Err(ExportError::Inconsistent);
         }
@@ -219,7 +219,7 @@ impl Wire {
         if self.wallet.is_some() {
             account = account.link_wallet(state)?;
         }
-        account.set_strict(self.strict)
+        account.with_strict_sign_in(self.strict)
     }
 }
 
@@ -248,7 +248,7 @@ impl AccountState {
             wallet: methods.wallet.map(|w| ByteBuf::from(w.to_vec())),
             managed: methods.managed_key,
             mk: self.managed_key,
-            strict: self.account.strict(),
+            strict: self.account.strict_sign_in(),
             only: self.reach.only_this_device,
             log,
         };

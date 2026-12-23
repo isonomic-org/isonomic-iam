@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 
 use ciborium::Value;
-use iam_account::managed::{commit_managed_entry, managed};
+use iam_account::managed::{commit_managed_entry, commitment as managed};
 use iam_account::{Account, AccountState, Email, Reach};
 use id_core::log::{BindingCheck, Commitment, Kind, Log, Op};
 use id_core::{Digest, KeyAlg, Signer};
@@ -121,7 +121,9 @@ pub fn email_state() -> (Person, AccountState) {
     p.bind(&EthKey::generate());
     let account = p.local().sign_in_with_email(email("Ana@Example.com"));
     let account = account.and_then(|a| a.link_wallet(p.log.state()));
-    let account = account.and_then(|a| a.set_strict(true)).expect("account");
+    let account = account
+        .and_then(|a| a.with_strict_sign_in(true))
+        .expect("account");
     let mut state = p.state(account);
     state.reach.only_this_device = true;
     (p, state)

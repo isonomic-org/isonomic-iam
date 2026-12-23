@@ -2,20 +2,34 @@
 
 ## 23 Dec 2026, the sign-in page
 
-- `apps/sign-in`: the page that signs a new computer in by email code or
-  wallet through Privy's device authorization, approving or denying only
-  on a click, then opens the app's link (no token in it) or says "Go back
-  to the Isonomic app". Static TypeScript outside the Cargo workspace,
-  pinned with a lockfile. Design in `docs/sign-in.md`.
-- The device key comes in the link's fragment, signed by that key with the
-  user code; a swapped key or another code is refused.
-- A wallet sign-in asks for one EIP-712 signature (account, wallet, key,
-  sequence, deadline, chain id; not frozen) and hands it to a relay
-  interface. Account and wallet stay separate fields.
-- No live Privy app id yet: `config.json` holds a marked test value.
-  Whether `device_verify` takes a wallet login's token is unconfirmed.
-- 38 tests against a fake Privy, wallet and relay; CI job `sign-in page`.
-  `names.rs` allows the page's signature framing.
+- `apps/sign-in`: a static TypeScript page, outside the Cargo workspace,
+  that signs a new computer in by email code or wallet through Privy's
+  device authorization, approves or denies only on a click, and returns to
+  the app by a link with no token. Design: `docs/sign-in.md`.
+- The device key comes in the link's fragment, signed with the user code;
+  a swapped key is refused. A wallet signs one EIP-712 admission (not
+  frozen) for a relay interface; account and wallet stay separate fields.
+- No live Privy app id yet (a marked test value); whether `device_verify`
+  takes a wallet login's token is unconfirmed. 38 tests against fakes; CI
+  job `sign-in page`.
+
+## 23 Dec 2026, clearer names and helpers in the account crate's API
+
+- Added, nothing removed: `Email` reads through `FromStr` and `TryFrom`;
+  `AccountKind` and `ChainStatus` implement `Display`; `AccountError`
+  converts from `LogError`; `Account::sign_in_with_email_checked` checks
+  the key log; `managed::admit_computer` works out the commitments;
+  `sign_out_next` gives the ones `sign_out_entry` takes; `Reach::EVERYWHERE`,
+  `Reach::ONLY_THIS_DEVICE`, `Gate::is_go`, `SignInMethods::is_empty`;
+  `#[must_use]` on pure functions.
+- Deprecated, still forwarding: `Account::strict` (now `strict_sign_in`),
+  `Account::set_strict` (now `with_strict_sign_in`), `managed::managed`
+  (now `managed::commitment`).
+- Known limit: `sign_in_with_email_checked` cannot tell the managed key
+  from a computer's own rotation key, as the log names neither.
+- Left for a breaking release: `#[non_exhaustive]` on `AccountError`,
+  clearer names for `Handover`'s fields, and `sign_out_entry` checking
+  that its commitments drop only the signer's.
 
 ## 14 Dec 2026, every parser and decoder fuzzed
 
