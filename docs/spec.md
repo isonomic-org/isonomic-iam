@@ -103,7 +103,7 @@ Rules a log must pass:
 
 1. The first entry is signed by a signing key it adds.
 2. Every later entry names the entry before it and is signed by a rotation
-   key that entry committed to, or carries an owner wallet's word (below).
+   key that entry committed to, or carries an owner wallet's word (`vch`).
 3. An entry may not commit again to the key that signed it.
 4. Only a recovery key may change which recovery keys are committed. A key
    committed under both roles signs as a recovery key.

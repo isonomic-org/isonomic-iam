@@ -310,8 +310,9 @@ impl Account {
     ///
     /// [`AccountError::NotLocal`] when this is already an account,
     /// [`AccountError::OtherIdentity`] when the log is another identity's,
-    /// and [`AccountError::NotManaged`] when the log does not commit that
-    /// key under the role `device`.
+    /// [`AccountError::NotManaged`] when the log does not commit that key
+    /// under the role `device`, and [`AccountError::OwnerWallet`] when the
+    /// log has an owner wallet, as in [`Account::link_wallet`].
     pub fn sign_in_with_email_checked(
         &self,
         email: Email,
@@ -325,6 +326,7 @@ impl Account {
         if !crate::managed::has_managed(log, managed_key) {
             return Err(AccountError::NotManaged);
         }
+        self.no_owner(log)?;
         self.sign_in_with_email(email)
     }
 
@@ -368,10 +370,17 @@ impl Account {
         if self.kind != AccountKind::Local {
             return Err(AccountError::NotLocal);
         }
-        let wallet = self.bound_wallet(log)?;
+        self.bound_wallet(log)?;
         if id_eth::owner_address(log).is_none() {
             return Err(AccountError::NotOwnerWallet);
         }
+        self.at_wallet(log)
+    }
+
+    /// A wallet account at the wallet `log` binds, an owner now or not: one
+    /// written down before may have lost its owner to the recovery kit.
+    pub(crate) fn at_wallet(&self, log: &State) -> Result<Self, AccountError> {
+        let wallet = self.bound_wallet(log)?;
         let mut next = self.clone();
         next.kind = AccountKind::Wallet;
         next.methods.wallet = Some(wallet);
@@ -393,9 +402,7 @@ impl Account {
     pub fn link_wallet(&self, log: &State) -> Result<Self, AccountError> {
         self.need(AccountKind::Email)?;
         let wallet = self.bound_wallet(log)?;
-        if id_eth::owner_address(log).is_some() {
-            return Err(AccountError::OwnerWallet);
-        }
+        self.no_owner(log)?;
         let mut next = self.clone();
         next.methods.wallet = Some(wallet);
         Ok(next)
@@ -517,6 +524,7 @@ impl Account {
     /// and an email account with strict sign-in off are warned and told
     /// what brings the account back, and an email account with strict
     /// sign-in on is asked to save the kit first, since nothing else would.
+    /// [`Account::sign_out_guard_checked`] also reads the key log.
     ///
     /// # Errors
     ///
@@ -553,6 +561,10 @@ impl Account {
         } else {
             Err(AccountError::OtherIdentity)
         }
+    }
+
+    fn no_owner(&self, log: &State) -> Result<(), AccountError> {
+        id_eth::owner_address(log).map_or(Ok(()), |_| Err(AccountError::OwnerWallet))
     }
 
     fn bound_wallet(&self, log: &State) -> Result<Address, AccountError> {

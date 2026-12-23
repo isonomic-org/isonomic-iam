@@ -53,7 +53,7 @@ offline and in this order; the first failure is the answer:
 | `Account` and `Identity` are this account's | `wallet_join_wrong_account` |
 | `Wallet` is the account's wallet, and the log binds it under `eth` | `wallet_join_wrong_wallet` |
 | `Chain` is the chain the caller is on | `wallet_join_wrong_chain` |
-| `now` is not after `Valid until` | `wallet_join_expired` |
+| `now`, and the `at` of the log's last entry, are not after `Valid until` | `wallet_join_expired` |
 | `Position` is the next position of the log | `wallet_join_wrong_sequence` |
 | The device key is not in the account now | `wallet_join_already_in` |
 | The device key was never removed from the account | `wallet_join_removed_computer` |
@@ -98,8 +98,8 @@ new computer's device key signs it, and it carries the wallet's signature
 in place of a committed rotation key. Any verifier of the key log checks
 it offline, by this part of key log rule 2:
 
-1. The entry's only change is one `add`, of the key that signs it, which
-   the identity does not hold already.
+1. The identity is a person. The entry's only change is one `add`, of the
+   key that signs it, which the identity does not hold already.
 2. Its `next` is the `next` of the entry before, in the same order, and
    then one new commitment under the role `device`. So the wallet can
    never touch the recovery kit's commitments, or anyone else's.
@@ -124,10 +124,19 @@ A log without one is read as before, and an earlier reader refuses one
 that has it. A sign-in notice for it names the wallet's way (`way` 4), and
 no other.
 
-The key log cannot know the caller's chain, the time now or whether a key
-was removed before; `Account` checks those three when it lets a computer
-in. `at` is what the new computer says, so for a reader of the log the
-position is what spends the signature, not the deadline.
+The key log does not know the caller's chain, the time now or whether a key
+was removed before. `Account` checks those three on the computer that
+joins, and a reader of the log cannot tell that it did. So:
+
+- **The position spends the signature, not the deadline.** `at` is what
+  the new computer says. A signature that was made and not used stays good
+  until another entry takes its position, whatever its deadline. Someone who
+  changes their mind adds any entry to the log, such as a new rotation key.
+- Even then, the unused signature can make a branch that a verifier with no
+  copy of the log takes for the real one, as an unused rotation key can
+  (`docs/spec.md`, the key log).
+- A removed computer that skips the check needs a fresh signature from the
+  wallet, which could as well name a fresh key.
 
 ## The owner wallet
 
@@ -139,8 +148,21 @@ more line after the ID:
 This wallet may add computers
 ```
 
-A wallet account's wallet has to be bound this way
+A wallet account's wallet has to be bound this way when it connects
 (`Account::connect_wallet`, `EthKey::bind_owner`). A wallet linked to an
-email account must not be (`Account::link_wallet`), so it never adds a
-computer there. Unbinding the wallet, or binding it again without the last
-line, ends it.
+email account must not be (`Account::link_wallet`,
+`Account::sign_in_with_email_checked`). An agent's or an app's log never has
+an owner wallet, so nothing bound before it changes hands lets anyone in
+after.
+
+Any computer in the account can bind a wallet, as it can add another
+computer. So that the recovery kit undoes both, **an entry signed by a
+recovery key ends the owner**: the wallet stays bound, and the account
+stays at its address, but its signature lets nobody in until it is bound
+as the owner again. The kit's own entry can do that, with the binding the
+log holds already and no new signature from the wallet. Show the person the
+address first: it has to be their wallet. Unbinding the wallet, or binding
+one without the last line, ends the owner too.
+
+Until it is bound again, only the kit or another computer brings the account
+back, and `Account::sign_out_guard_checked` says so.

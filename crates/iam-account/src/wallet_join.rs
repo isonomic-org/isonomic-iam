@@ -22,7 +22,7 @@
 //! The new device key signs it, and it carries the wallet's signature, which
 //! key log rule 2 takes in place of a rotation key.
 
-use crate::{Account, AccountError, Admission, JoinWay};
+use crate::{Account, AccountError, Admission, JoinWay, SignOutGuard};
 use id_core::log::{Entry, Log, Op, Vouch};
 use id_core::{from_cbor, PublicKey, Signer, Timestamp};
 use id_eth::{EthBinding, SigError};
@@ -51,7 +51,7 @@ pub enum WalletRefusal {
     WrongWallet,
     /// The message is for another chain.
     WrongChain,
-    /// The deadline has passed.
+    /// The deadline has passed, or is before the log's last entry.
     Expired,
     /// The position is taken already, or is not the next one.
     WrongSequence,
@@ -136,6 +136,31 @@ fn was_removed(log: &Log, key: &PublicKey) -> bool {
 }
 
 impl Account {
+    /// As [`Account::sign_out_guard`], with the computers counted in `log`
+    /// and, for a wallet account, a look at whether its wallet can bring it
+    /// back: where the log no longer has it as the owner, nothing but the
+    /// recovery kit does, so the kit is to be saved first.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::NotSignedIn`] for a local identity, and
+    /// [`AccountError::OtherIdentity`] when `log` is another identity's.
+    pub fn sign_out_guard_checked(
+        &self,
+        log: &Log,
+        kit_saved: bool,
+    ) -> Result<SignOutGuard, AccountError> {
+        let state = log.state();
+        let guard = self.sign_out_guard(state.keys.len(), kit_saved)?;
+        self.same_identity(state)?;
+        let owner = id_eth::owner_address(state);
+        let back = owner.is_some() && owner == self.wallet_address();
+        Ok(match guard {
+            SignOutGuard::WarnWalletBringsBack if !back => SignOutGuard::SaveKitFirst,
+            other => other,
+        })
+    }
+
     /// Whether the owner wallet's `signature` over `join` lets the new
     /// computer into this wallet account, checked offline against `log`,
     /// this account's verified key log, on chain `chain_id` at `now`.
@@ -180,7 +205,8 @@ impl Account {
         if join.chain_id != chain_id {
             return refuse(WalletRefusal::WrongChain);
         }
-        if now > join.deadline {
+        // The entry's time is never before the log's last, so that counts too.
+        if now.max(log.state().at) > join.deadline {
             return refuse(WalletRefusal::Expired);
         }
         if join.seq != log.state().seq.saturating_add(1) {

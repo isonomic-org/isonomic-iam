@@ -14,7 +14,8 @@
   by the owner with no new version number, as rule 6 below.
 - Only a wallet that agreed to it when it was bound can do this
   (`EthKey::bind_owner`), so a wallet linked to an email account cannot.
-  `connect_wallet` asks for it, so the pinned wallet export was made again.
+  Only a person's log has one, and any entry the recovery kit signs ends it
+  until it is bound again. `sign_out_guard_checked` reads that from the log.
 - `id-eth`: `recover_strict` refuses high-`s` signatures.
 
 ## 23 Dec 2026, the end of a key log is kept for the recovery kit

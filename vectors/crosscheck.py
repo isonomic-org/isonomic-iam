@@ -134,6 +134,7 @@ class Log:
 
     def __init__(self, lines, name, count):
         self.keys, self.eth, self.owner, self.seq = set(), None, None, -1
+        self.owned = False
         self.next, self.at, self.head = [], 0, None
         for n in range(count):
             self.entry(Envelope(lines.hex(f"{name}.{n}"), "log"), n)
@@ -156,7 +157,7 @@ class Log:
         """Rule 2, the other way in: the owner wallet's word for one new device."""
         word = fields(body["vch"], ("s", "a", "exp", "c", "p"))
         need(word["s"] == "eth" and self.eth is not None, "rule 2: a wallet the log binds")
-        need(self.agreed(self.eth), "rule 2: a wallet that agreed to add computers")
+        need(self.owned and self.kind == "person", "rule 2: the wallet is a person's owner now")
         need(len(body["ops"]) == 1 and set(body["ops"][0]) == {"add"}, "rule 2: one add alone")
         need(key_of(body["ops"][0]["add"]["k"]) == env.key, "rule 2: signed by the key it adds")
         need(env.key not in self.keys, "rule 2: a new device")
@@ -200,6 +201,7 @@ class Log:
             need(signer not in [k for k, _ in nxt], "rule 3: commits again to its signer")
             before = sorted(k for k, r in self.next if r == "recovery")
             need("recovery" in roles or recovery == before, "rule 4: only a recovery key")
+            self.owned = self.owned and "recovery" not in roles
             need("recovery" in roles or n < 4096 - 64, "rule 6: kept for a recovery key")
         for op in body["ops"]:
             need(isinstance(op, dict) and len(op) == 1, "one change per item")
@@ -210,7 +212,7 @@ class Log:
                 self.keys.discard(key_of(arg))
             elif what == "bind":
                 need(fields(arg, ("s", "a", "p"))["s"] == "eth", "a known binding scheme")
-                self.eth = arg
+                self.eth, self.owned = arg, self.agreed(arg)
                 self.proofs.append((n, arg))
             else:
                 raise Bad(f"a change with no check here: {what}")

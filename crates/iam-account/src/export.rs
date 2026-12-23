@@ -17,7 +17,7 @@
 //! An import trusts nothing in the file. The log is verified from its
 //! first entry, and the settings are replayed through the same steps that
 //! make an account ([`Account::sign_in_with_email`],
-//! [`Account::connect_wallet`] and the rest), so a file can only bring
+//! [`Account::link_wallet`] and the rest), so a file can only bring
 //! back a state those steps can reach for that log.
 
 use crate::managed::has_managed;
@@ -185,7 +185,7 @@ impl Wire {
         let made = match self.kind.as_str() {
             "local" => Ok(local),
             "email" => self.email_account(&local, email.clone(), state),
-            "wallet" => local.connect_wallet(state).and_then(|a| match &email {
+            "wallet" => local.at_wallet(state).and_then(|a| match &email {
                 Some(email) => a.add_email(email.clone()),
                 None => Ok(a),
             }),

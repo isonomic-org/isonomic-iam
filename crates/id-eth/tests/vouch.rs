@@ -10,7 +10,8 @@ use id_core::log::{
 };
 use id_core::{to_cbor, Digest, PublicKey, Signed, Signer};
 use id_eth::{
-    binding_message, owner_address, owner_message, EthBinding, EthKey, WalletJoin, SCHEME,
+    binding_message, bound_address, owner_address, owner_message, EthBinding, EthKey, WalletJoin,
+    SCHEME,
 };
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
 use std::sync::Arc;
@@ -271,6 +272,52 @@ fn a_wallet_no_longer_bound_as_the_owner_is_refused() {
             .expect("change");
         let got = with(&log, &good(&log), 2);
         assert_eq!(got.err(), Some(LogError::NotVouched(3)));
+    }
+}
+
+/// The entry after `log`'s last that only a kit could write, with a new
+/// kit in the old one's place.
+fn by_kit(log: &mut Log, ops: Vec<Op>) {
+    log.append(ops, vec![dev(13), rec_after()], 120, &key(90), CHECKS)
+        .expect("the kit's");
+}
+
+#[test]
+fn the_recovery_kit_ends_an_owner_until_it_is_bound_again() {
+    let mut ended = log(true);
+    by_kit(&mut ended, vec![Op::RemoveKey(key(1).public_key())]);
+    assert_eq!(owner_address(ended.state()), None);
+    assert_eq!(bound_address(ended.state()), Some(wallet().address()));
+    let got = with(&ended, &good(&ended), 2);
+    assert_eq!(got.err(), Some(LogError::NotVouched(3)));
+    // Bound again later, by a computer.
+    let again = vec![Op::Bind(wallet().bind_owner(ended.id()))];
+    ended
+        .append(again, vec![dev(14), rec_after()], 130, &key(13), CHECKS)
+        .expect("again");
+    assert!(with(&ended, &good(&ended), 2).is_ok());
+
+    // Or by the kit's own entry, with the binding the log has already.
+    let mut kept = log(true);
+    let binding = kept.state().bindings[SCHEME].clone();
+    by_kit(&mut kept, vec![Op::Bind(binding)]);
+    assert_eq!(owner_address(kept.state()), Some(wallet().address()));
+    assert!(with(&kept, &good(&kept), 2).is_ok());
+}
+
+#[test]
+fn an_agent_or_an_app_has_no_owner_wallet() {
+    for kind in [Kind::Agent, Kind::App] {
+        let add = vec![Op::add(key(1).public_key())];
+        let next = vec![dev(11), rec()];
+        let mut log = Log::create(kind, None, add, next, 100, &key(1)).expect("create");
+        let ops = vec![Op::Bind(wallet().bind_owner(log.id()))];
+        log.append(ops, vec![dev(12), rec()], 110, &key(11), CHECKS)
+            .expect("bind");
+        assert_eq!(bound_address(log.state()), Some(wallet().address()));
+        assert_eq!(owner_address(log.state()), None);
+        let got = with(&log, &good(&log), 2);
+        assert_eq!(got.err(), Some(LogError::NotVouched(2)));
     }
 }
 

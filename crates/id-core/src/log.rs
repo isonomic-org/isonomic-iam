@@ -131,9 +131,13 @@ pub trait BindingCheck {
     fn scheme(&self) -> &str;
     /// True when `binding.proof` is the account's signature over `id`.
     fn verify(&self, id: &PrincipalId, binding: &Binding) -> bool;
-    /// True when the account of `binding` agreed, when it was bound, to let
-    /// devices in, and `newcomer.vouch.proof` is its signature letting this
-    /// one in. A scheme whose accounts never do keeps this answer.
+    /// True when `binding` is an owner's: its account agreed, when it was
+    /// bound, to let devices in. A scheme with no owners keeps this answer.
+    fn owns(&self, _id: &PrincipalId, _binding: &Binding) -> bool {
+        false
+    }
+    /// True when `binding` is an owner's and `newcomer.vouch.proof` is its
+    /// signature letting this device in.
     fn vouches(&self, _id: &PrincipalId, _binding: &Binding, _newcomer: &Newcomer<'_>) -> bool {
         false
     }
@@ -266,6 +270,10 @@ pub struct State {
     pub next: Vec<Commitment>,
     /// Bound outside accounts, by scheme.
     pub bindings: BTreeMap<String, Binding>,
+    /// The schemes whose bound account is an owner now: its word alone lets
+    /// a device in. Only a person has any, and an entry signed by a recovery
+    /// key ends them all, except those it binds itself.
+    pub owners: BTreeSet<String>,
     /// The digest of the latest entry. This is what gets anchored later.
     pub head: Digest,
     pub seq: u64,
@@ -315,6 +323,7 @@ impl State {
             keys: BTreeMap::new(),
             next: Vec::new(),
             bindings: BTreeMap::new(),
+            owners: BTreeSet::new(),
             head,
             seq: 0,
             at: entry.at,
@@ -351,6 +360,9 @@ impl State {
         self.head = signed.id(DOMAIN);
         self.seq = n;
         self.at = entry.at;
+        if role == Role::Recovery {
+            self.owners.clear();
+        }
         self.run(entry, checks)
     }
 
@@ -359,7 +371,8 @@ impl State {
         entry.newcomer(&self.next, signer).is_some_and(|new| {
             let binding = self.bindings.get(&new.vouch.scheme);
             let check = checks.iter().find(|c| c.scheme() == new.vouch.scheme);
-            !self.keys.contains_key(new.key)
+            self.owners.contains(&new.vouch.scheme)
+                && !self.keys.contains_key(new.key)
                 && entry.at <= new.vouch.deadline
                 && binding
                     .zip(check)
@@ -381,13 +394,18 @@ impl State {
                 }
                 Op::Bind(binding) => {
                     let check = checks.iter().find(|c| c.scheme() == binding.scheme);
-                    if entry.seq == 0 || !check.is_some_and(|c| c.verify(&self.id, &binding)) {
-                        return Err(LogError::Binding(entry.seq));
+                    let check = check.filter(|c| c.verify(&self.id, &binding));
+                    let check = check.filter(|_| entry.seq > 0);
+                    let check = check.ok_or(LogError::Binding(entry.seq))?;
+                    self.owners.remove(&binding.scheme);
+                    if self.kind == Kind::Person && check.owns(&self.id, &binding) {
+                        self.owners.insert(binding.scheme.clone());
                     }
                     self.bindings.insert(binding.scheme.clone(), binding);
                 }
                 Op::Unbind(scheme) => {
                     self.bindings.remove(&scheme);
+                    self.owners.remove(&scheme);
                 }
                 Op::SetController(owner) => self.controller = Some(owner),
             }

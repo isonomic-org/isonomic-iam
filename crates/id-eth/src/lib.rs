@@ -225,8 +225,12 @@ impl BindingCheck for EthBinding {
         signed(binding, &binding_message(id)) || signed(binding, &owner_message(id))
     }
 
+    fn owns(&self, id: &PrincipalId, binding: &Binding) -> bool {
+        signed(binding, &owner_message(id))
+    }
+
     fn vouches(&self, id: &PrincipalId, binding: &Binding, newcomer: &Newcomer<'_>) -> bool {
-        signed(binding, &owner_message(id)) && join::signed_for(id, binding, newcomer)
+        self.owns(id, binding) && join::signed_for(id, binding, newcomer)
     }
 }
 
@@ -236,11 +240,10 @@ pub fn bound_address(state: &State) -> Option<Address> {
     binding.subject.as_slice().try_into().ok()
 }
 
-/// The Ethereum address bound to an identity as its owner, if it has one:
-/// the wallet whose signature alone can add a computer.
+/// The Ethereum address that owns an identity now, if one does: the wallet
+/// whose signature alone can add a computer. A wallet bound as the owner
+/// stops being it once the recovery kit signs an entry, until it is bound
+/// again.
 pub fn owner_address(state: &State) -> Option<Address> {
-    let binding = state.bindings.get(SCHEME)?;
-    signed(binding, &owner_message(&state.id))
-        .then(|| bound_address(state))
-        .flatten()
+    bound_address(state).filter(|_| state.owners.contains(SCHEME))
 }

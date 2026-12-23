@@ -118,8 +118,8 @@ recovery kit the person saved. They are not equals.
 - **A computer, the email login and the wallet are equals.** The email
   login's key counts as one more device of the account, and the wallet's
   signature as one device's, no more. None outranks another, and none can
-  reach the kit's standing. A computer the kit removed does not come back
-  on the wallet's signature alone.
+  reach the kit's standing. Once the kit is used, the wallet lets nobody in
+  until it is bound as the owner again (`docs/wallet-join.md`).
 - **The kit works under every rule.** It lets a new computer in whether
   Strict sign-in is on or off, and for a wallet account.
 
@@ -162,7 +162,7 @@ is shown, the account works out whether the person could get back in
 | Situation | What the person sees |
 | --- | --- |
 | Another computer stays in the account, or the kit is saved | Signing out goes ahead. |
-| Last computer, no kit, wallet account | A warning: the wallet brings the account back. |
+| Last computer, no kit, wallet account | A warning: the wallet brings the account back. If the log no longer has it as the owner, the kit is to be saved first (`Account::sign_out_guard_checked`). |
 | Last computer, no kit, email account with Strict sign-in off | A warning: signing in by email brings the account back. |
 | Last computer, no kit, email account with Strict sign-in on | The kit is to be saved first. Nothing else would bring the account back. |
 

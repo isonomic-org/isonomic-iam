@@ -9,7 +9,8 @@ mod common;
 use common::{key, wallet_state, Person, CHECKS};
 use iam_account::notice::{joins, verify_notice, Notice, NoticeError};
 use iam_account::{
-    devices, Account, AccountError, AccountState, JoinWay, KeyHolder, WalletJoin, WalletRefusal,
+    devices, Account, AccountError, AccountState, JoinWay, KeyHolder, SignOutGuard, WalletJoin,
+    WalletRefusal,
 };
 use id_core::log::{Log, LogError, Op, Role, MAX_ENTRIES, RECOVERY_ENTRIES};
 use id_core::Signer;
@@ -152,6 +153,66 @@ fn a_clock_behind_the_log_still_writes_the_entry() {
         .join_by_wallet(&mut p.log, &join, &sig, CHAIN, at - 1, &n.device)
         .expect("joined");
     assert_eq!(p.log.state().at, at);
+}
+
+#[test]
+fn a_deadline_before_the_logs_last_entry_has_passed() {
+    let (mut p, wallet, account) = wallet_account();
+    let n = newcomer(&p);
+    let mut join = request(&p.log, &wallet, &n);
+    join.deadline = p.log.state().at - 1;
+    let sig = wallet.sign_message(&join.message());
+    let expired = AccountError::WalletJoin(WalletRefusal::Expired);
+    let got = account.join_by_wallet(&mut p.log, &join, &sig, CHAIN, 1, &n.device);
+    assert_eq!(got, Err(expired));
+}
+
+#[test]
+fn the_kit_ends_the_wallets_way_in_and_the_account_stays() {
+    let (mut p, wallet, account) = wallet_account();
+    let guard = |p: &Person| account.sign_out_guard_checked(&p.log, false);
+    assert_eq!(guard(&p), Ok(SignOutGuard::WarnWalletBringsBack));
+    p.by_kit(vec![]);
+    let n = newcomer(&p);
+    let join = request(&p.log, &wallet, &n);
+    let sig = wallet.sign_message(&join.message());
+    let got = account.join_by_wallet(&mut p.log, &join, &sig, CHAIN, NOW, &n.device);
+    let wrong = AccountError::WalletJoin(WalletRefusal::WrongWallet);
+    assert_eq!(got, Err(wrong));
+    // The last computer is not told that the wallet brings it back.
+    assert_eq!(guard(&p), Ok(SignOutGuard::SaveKitFirst));
+    let saved = account.sign_out_guard_checked(&p.log, true);
+    assert_eq!(saved, Ok(SignOutGuard::Proceed));
+    // It is still the wallet's account, through an export too.
+    let bytes = p.state(account.clone()).export().expect("export");
+    let back = AccountState::import(&bytes, CHECKS).expect("import");
+    assert_eq!(back.account, account);
+    // Bound again, the wallet lets the computer in.
+    p.bind_owner(&wallet);
+    let join = request(&p.log, &wallet, &n);
+    let sig = wallet.sign_message(&join.message());
+    account
+        .join_by_wallet(&mut p.log, &join, &sig, CHAIN, NOW, &n.device)
+        .expect("joined");
+    let two = account.sign_out_guard_checked(&p.log, false);
+    assert_eq!(two, Ok(SignOutGuard::Proceed));
+}
+
+#[test]
+fn an_email_account_is_not_made_over_an_owner_wallet() {
+    let (mut p, _, account) = wallet_account();
+    let managed = p.commit_managed();
+    let sign_in = |p: &Person| {
+        let ana = common::email("ana@example.com");
+        p.local()
+            .sign_in_with_email_checked(ana, p.log.state(), &managed)
+    };
+    assert_eq!(sign_in(&p), Err(AccountError::OwnerWallet));
+    p.unbind();
+    assert!(sign_in(&p).is_ok());
+    let other = Person::new();
+    let foreign = account.sign_out_guard_checked(&other.log, false);
+    assert_eq!(foreign, Err(AccountError::OtherIdentity));
 }
 
 #[test]
