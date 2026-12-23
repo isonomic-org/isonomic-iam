@@ -19,6 +19,23 @@
   its own signer (rule 3); that owners use each key once is their
   practice, not a check.
 
+## 14 Dec 2026, account export and import
+
+- `AccountState::export` writes what a computer keeps about its account to
+  one versioned file: the key log, the kind of account, the email address,
+  the linked wallet, strict sign-in, "Only this device" and the managed
+  key's fingerprint. No private key and no recovery words; the format has
+  no field for one.
+- `AccountState::import` verifies the log from its first entry and replays
+  the settings through the account's own steps, so a file can only bring
+  back a state those steps reach for that log. Another version is refused
+  by name; version 1 refuses unknown fields.
+- Every export refusal has a fixed code (`code()`), as every other
+  `iam-account` error has; one raised by the key log or an account step has
+  that one's code.
+- The format is in `docs/account-export.md`; one export of each kind is
+  pinned in `crates/iam-account/tests/vectors/exports.txt`. No frozen format changes.
+
 ## 14 Dec 2026, the signed notice of a new computer
 
 - `iam_account::notice`: a computer can be sent a signed notice that a new
