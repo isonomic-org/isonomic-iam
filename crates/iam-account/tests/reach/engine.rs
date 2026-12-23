@@ -28,7 +28,7 @@ impl Engine {
             admissions: Vec::new(),
             signed_out_of: None,
             closed: false,
-            seen: Vec::new(),
+            seen: Shown::new(),
         };
         match start {
             Start::Local => {}
@@ -38,7 +38,7 @@ impl Engine {
         // The account was made before the test begins.
         e.chain = Chain::default();
         e.login = EmailLogin::default();
-        e.seen = devices(&e.log);
+        e.seen = Shown::caught_up(&e.log);
         e.reach = reach;
         e
     }
@@ -137,11 +137,9 @@ impl Engine {
     }
 
     /// The computers to show [`NEW_COMPUTER_NOTICE`] for, once each.
-    pub(super) fn notices(&mut self) -> Vec<(&'static str, Device)> {
-        let now = devices(&self.log);
-        let fresh = new_computers(&self.seen, &now);
-        self.seen = now;
-        fresh
+    pub(super) fn notices(&mut self) -> Vec<(&'static str, Join)> {
+        self.seen
+            .news(&self.log, &self.device.public_key())
             .into_iter()
             .map(|d| (NEW_COMPUTER_NOTICE, d))
             .collect()
