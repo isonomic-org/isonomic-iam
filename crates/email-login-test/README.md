@@ -5,7 +5,8 @@ A test program that stands in for the email login on one computer.
 **Test accounts only.** It protects nothing: the accounts' private keys are
 in a file in the clear, and any program on the computer can talk to it. It
 takes only addresses that can be nobody's: those that end in `.test`, and
-those at `example.com`. It sends no mail and listens on `127.0.0.1` alone.
+those at `example.com`. It sends no mail and listens on `127.0.0.1` alone. A real wallet can be
+used, but what it signs counts in test builds only.
 
 ## Starting it
 
@@ -76,6 +77,68 @@ sign-in had gone through: keep that log, and do not call `join`.
 To tell the person about new computers, call `Client::fetch` now and then
 and pass the log it returns to `notices`, with a `Shown` the app keeps. A
 computer that has just joined starts from `Shown::caught_up`.
+
+## Wallet accounts
+
+A person who lost their only computer still has their wallet. The new
+computer needs the account's key log before the wallet can let it in, so the
+program keeps the log and gives it out by the wallet's address. A key log
+holds no secret.
+
+```rust
+use email_login_test::{LocalService, TEST_CHAIN};
+
+// On the first computer: when the wallet is bound as the owner, and again
+// after every new entry.
+service.keep_wallet_log(&log)?;
+
+// On a new computer, once the wallet is connected.
+let Some(mut log) = service.wallet_log(&address)? else {
+    // The wallet has no account yet: make one here.
+};
+let account = Account::local(log.id().clone()).connect_wallet(log.state())?;
+let join = WalletJoin {
+    account: address,
+    wallet: address,
+    identity: log.id().clone(),
+    device_key: device_key.public_key(),
+    rotation_key: rotation_key.public_key().fingerprint(),
+    seq: log.state().seq + 1,
+    deadline: now + 600,
+    chain_id: TEST_CHAIN,
+};
+// The wallet signs `join.message()` as a personal message.
+account.join_by_wallet(&mut log, &join, &signature, TEST_CHAIN, now, &device_key)?;
+service.keep_wallet_log(&log)?;
+```
+
+The computer is signed in once the last call has succeeded. When it answers
+`NotAContinuation`, another computer was faster: read the log again and ask
+the wallet again. If its answer is lost, send the same log again.
+
+`wallet_log` answers `NotOwnerNow` when the wallet has an account but no say
+in it now, after a change by a recovery key or with another wallet in its
+place: it is not to get a second account. The program keeps logs of up to 64 KB, about a hundred sign-ins and sign-outs;
+`TooLong` means the test account is to be started anew, in an empty folder.
+
+To bind the wallet on the first computer, it signs
+`id_eth::owner_message(log.id())` as a personal message, and the log takes
+`Op::Bind(Binding { scheme: "eth", subject: address, proof: signature })` in
+an entry signed by the computer's rotation key.
+
+This works in test builds only. This crate turns on `wallet-join-draft` of
+`id-core`; a build without it refuses the entry, since its format is a draft
+(`docs/wallet-join.md`). An app must not have this crate in a release build.
+
+## Signing out of the only computer
+
+It works for both kinds of account, with a recovery key in the log or
+without: `iam_account::sign_out_entry`, then `Client::update` for an email
+account or `keep_wallet_log` for a wallet account. The code or the wallet
+then lets a computer with new keys in. `tests/way_back.rs` does each from
+beginning to end. An email account with strict sign-in on has no way back
+from its only computer but the kit, so turn it off first
+(`Account::sign_out_guard_checked` says which it is).
 
 ## Limits
 

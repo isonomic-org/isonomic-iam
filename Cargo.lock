@@ -291,7 +291,9 @@ dependencies = [
  "iam-account",
  "iam-email-login",
  "id-core",
+ "id-eth",
  "id-keys",
+ "serde",
 ]
 
 [[package]]

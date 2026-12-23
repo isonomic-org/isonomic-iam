@@ -1,6 +1,22 @@
 [workspace]
 resolver = "2"
 members = ["crates/*", "spikes/*"]
+# All but email-login-test, which turns on what only test builds may have.
+default-members = [
+    "crates/iam-account",
+    "crates/iam-bench",
+    "crates/iam-email-login",
+    "crates/id-check",
+    "crates/id-core",
+    "crates/id-eth",
+    "crates/id-grants",
+    "crates/id-keys",
+    "crates/id-recovery",
+    "crates/id-resource",
+    "crates/id-stream",
+    "crates/id-testkit",
+    "spikes/root",
+]
 
 [workspace.package]
 version = "0.0.0"

@@ -1,5 +1,17 @@
 # Progress
 
+## 23 Dec 2026, a wallet brings a lost account back, in test builds
+
+- `email-login-test` keeps the key logs of wallet accounts and gives them
+  out by the wallet's address, so a new computer can add itself on the
+  wallet's signature when no other computer is left.
+- That entry's format is still a draft. A key log takes it only in a build
+  with the feature `wallet-join-draft` of `id-core`; a normal build refuses
+  it, and CI checks that. The program keeps a wallet account's log only
+  when its wallet signed for a test chain.
+- Signing out of the only computer and coming back is tested from beginning
+  to end, by email code and by wallet, without a recovery kit.
+
 ## 23 Dec 2026, the email login's computer side, and a test program
 
 - `iam-email-login`: signed requests and answers, a six-digit code (ten
@@ -314,14 +326,5 @@
   format or code.
 - `isonomic-contracts` is still private, so the account's address and
   operations still wait, and `CONTRACTS_REF` stays at `9fe3a41`.
-
-## 14 Dec 2026, tighter dependency features
-
-- Shared dependencies are built without their default features: only
-  `alloc`, `derive` and `ecdsa` are switched on where they are used.
-  `once_cell` leaves `Cargo.lock` and the allow-list.
-- The fuzz crate forbids `unsafe` as the workspace does.
-- Member crates take their licence from the workspace. No dependency was
-  unused and no behaviour changes.
 
 Older entries are in `PROGRESS-older.md`.

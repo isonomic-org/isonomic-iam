@@ -16,5 +16,8 @@ ring.workspace = true
 serde.workspace = true
 serde_bytes.workspace = true
 
+[dev-dependencies]
+id-core = { workspace = true, features = ["wallet-join-draft"] }
+
 [lints]
 workspace = true

@@ -8,11 +8,13 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+iam-account.workspace = true
 iam-email-login.workspace = true
-id-core.workspace = true
+id-core = { workspace = true, features = ["wallet-join-draft"] }
+id-eth.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
-iam-account.workspace = true
 id-keys.workspace = true
 
 [lints]

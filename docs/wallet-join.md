@@ -16,7 +16,10 @@ kit's commitments.
 
 **The format is a draft and not frozen.** It is not part of the version 1
 formats and may change before any account relies on it; its second line
-says so.
+says so. Until it is final, only test builds write or read the entry: those
+with the feature `wallet-join-draft` of `id-core`, such as the test program
+`email-login-test`. A normal build refuses it (`LogError::NotVouched`), so
+no real account can hold one.
 
 The wallet signs it as a personal message (the same prefix as the `eth`
 binding in `docs/spec.md`). It is plain text, one field a line, so a

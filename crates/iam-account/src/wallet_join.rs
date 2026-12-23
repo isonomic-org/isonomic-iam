@@ -168,7 +168,8 @@ impl Account {
     ///
     /// [`AccountError::NotSignedIn`] for a local identity,
     /// [`AccountError::WrongKind`] for an email account, strict sign-in on
-    /// or off, [`AccountError::OtherIdentity`] when `log` is another
+    /// or off, [`AccountError::NeedsKitOrApproval`] in a normal build
+    /// ([`id_core::WALLET_JOIN_DRAFT`]), [`AccountError::OtherIdentity`] when `log` is another
     /// identity's, and [`AccountError::WalletJoin`] with the reason
     /// otherwise. The checks run in the order of [`WalletRefusal`]'s
     /// variants; [`WalletRefusal::OtherComputer`] is only given by
@@ -235,6 +236,10 @@ impl Account {
     /// kit's included, and adds the new computer's. Every other computer in
     /// the account reads of the join in the log. Nothing changes when a
     /// step is refused.
+    ///
+    /// The entry's format is a draft. Only a test build with `id-core`'s
+    /// feature `wallet-join-draft` writes or reads it; a normal build
+    /// refuses it with [`id_core::log::LogError::NotVouched`].
     ///
     /// # Errors
     ///
