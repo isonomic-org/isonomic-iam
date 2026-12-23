@@ -261,6 +261,23 @@ fn the_last_entries_stay_the_recovery_kits() {
 }
 
 #[test]
+fn a_late_answer_from_the_chain_needs_no_second_signature() {
+    let (mut p, wallet, account) = wallet_account();
+    let n = newcomer(&p);
+    let join = request(&p.log, &wallet, &n);
+    let sig = wallet.sign_join(&join);
+    // The block took it at the deadline, and the computer hears of it later.
+    let (block, heard) = (join.deadline, join.deadline + 5);
+    let late = account.join_by_wallet(&mut p.log, &join, &sig, &CONTRACT, heard, &n.keys());
+    let expired = AccountError::WalletJoin(WalletRefusal::Expired);
+    assert_eq!(late, Err(expired));
+    account
+        .join_by_wallet(&mut p.log, &join, &sig, &CONTRACT, block, &n.keys())
+        .expect("dated by the block");
+    assert_eq!(p.log.state().at, block);
+}
+
+#[test]
 fn an_account_with_an_email_added_is_joined_by_its_wallet_too() {
     let (p, state) = wallet_state();
     assert!(state.account.methods().email.is_some());

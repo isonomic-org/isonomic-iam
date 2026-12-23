@@ -6,7 +6,7 @@
 
 use id_core::log::{
     replay, BindingCheck, Commitment, Directory, Entry, Kind, Log, LogError, Op, Role, Vouch,
-    DOMAIN, VERSION,
+    DOMAIN, MAX_NUMBER_STEP, VERSION,
 };
 use id_core::{to_cbor, Digest, PublicKey, Signed, Signer};
 use id_eth::{
@@ -282,6 +282,50 @@ fn an_old_word_is_never_taken_again() {
             .is_ok();
         assert_eq!(got, fits, "{sequence}");
     }
+}
+
+#[test]
+fn no_word_uses_the_numbers_up() {
+    let mut log = log(true);
+    let word_with = |log: &Log, sequence| {
+        let mut join = join(log, &key(2).public_key());
+        join.sequence = sequence;
+        vouch(&join, &wallet())
+    };
+    for (sequence, fits) in [
+        (u64::MAX, false),
+        (MAX_NUMBER_STEP + 1, false),
+        (MAX_NUMBER_STEP, true),
+    ] {
+        let word = word_with(&log, sequence);
+        let got = log.append_vouched(fp(21), enc(7), word, 150, &key(2), CHECKS);
+        assert_eq!(got.is_ok(), fits, "{sequence}");
+    }
+    let state = log.state();
+    assert!(!state.takes_number(MAX_NUMBER_STEP));
+    assert!(state.takes_number(MAX_NUMBER_STEP + 1));
+    assert!(state.takes_number(2 * MAX_NUMBER_STEP));
+    assert!(!state.takes_number(2 * MAX_NUMBER_STEP + 1));
+}
+
+#[test]
+fn a_word_brings_no_removed_key_back() {
+    // Computer 2 came in with an approval and was taken out again; a word
+    // for it that was never used is still in time.
+    let mut log = log(true);
+    let unused = vouch(&join(&log, &key(2).public_key()), &wallet());
+    let add = vec![add(&key(2).public_key(), Some(enc(7)))];
+    log.append(add, vec![dev(13), rec()], 110, &key(12), CHECKS)
+        .expect("approved");
+    let out = vec![Op::RemoveKey(key(2).public_key())];
+    log.append(out, vec![dev(14), rec()], 120, &key(13), CHECKS)
+        .expect("taken out");
+    assert!(log.state().removed.contains(&key(2).public_key()));
+    let back = log.append_vouched(fp(22), enc(7), unused, 150, &key(2), CHECKS);
+    assert_eq!(back.err(), Some(LogError::NotVouched(4)));
+    let fresh = vouch(&join(&log, &key(3).public_key()), &wallet());
+    log.append_vouched(fp(23), enc(7), fresh, 150, &key(3), CHECKS)
+        .expect("another key");
 }
 
 #[test]

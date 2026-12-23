@@ -530,7 +530,7 @@ const REFUSALS: [(WalletRefusal, &str, &str); 16] = [
     ),
     (
         WalletRefusal::WrongSequence,
-        "the wallet's signature is spent",
+        "the wallet's signature is spent or its number is out of range",
         "wallet_join_wrong_sequence",
     ),
     (

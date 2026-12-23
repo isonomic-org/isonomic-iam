@@ -8,6 +8,10 @@ use super::{BindingCheck, Commitment, Entry, Op, Role, State};
 use crate::{Digest, PublicKey, Timestamp};
 use serde::{Deserialize, Serialize};
 
+/// How far above the last number the next one may be. So no word can use the
+/// numbers up: every entry a log can hold could skip this many.
+pub const MAX_NUMBER_STEP: u64 = 1 << 32;
+
 /// An outside account's word for one new device, carried by the entry that
 /// adds it. What the account signs is its scheme's own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,7 +24,8 @@ pub struct Vouch {
     #[serde(rename = "a", with = "serde_bytes")]
     pub account: Vec<u8>,
     /// The number of this word. Each one in a log is above the one before,
-    /// so an old word is never taken again. Numbers may be skipped.
+    /// so an old word is never taken again. Numbers may be skipped, up to
+    /// [`MAX_NUMBER_STEP`] at once.
     #[serde(rename = "n")]
     pub sequence: u64,
     /// The last time at which the word counts.
@@ -74,6 +79,14 @@ impl Entry {
 }
 
 impl State {
+    /// Whether an owner's word may carry this number next: above the last
+    /// one, and not further above it than [`MAX_NUMBER_STEP`].
+    #[must_use]
+    pub fn takes_number(&self, number: u64) -> bool {
+        self.vouched.is_none_or(|last| number > last)
+            && number - self.vouched.unwrap_or(0) <= MAX_NUMBER_STEP
+    }
+
     /// True when an account this log binds lets the entry's signer in.
     pub(super) fn vouched(
         &self,
@@ -86,8 +99,9 @@ impl State {
             let check = checks.iter().find(|c| c.scheme() == new.vouch.scheme);
             self.owners.contains(&new.vouch.scheme)
                 && !self.keys.contains_key(new.key)
+                && !self.removed.contains(new.key)
                 && entry.at <= new.vouch.deadline
-                && self.vouched.is_none_or(|last| new.vouch.sequence > last)
+                && self.takes_number(new.vouch.sequence)
                 && binding
                     .zip(check)
                     .is_some_and(|(b, c)| c.vouches(&self.id, b, &new))

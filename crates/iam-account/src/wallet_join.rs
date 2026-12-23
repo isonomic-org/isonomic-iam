@@ -25,7 +25,6 @@
 //! in it, and it carries the wallet's signature, which
 //! key log rule 2 takes in place of a rotation key.
 
-use crate::managed::{decoded, taken_out_before};
 use crate::{Account, AccountError, Admission, JoinWay, SignOutGuard};
 use id_core::log::{Log, Vouch, MAX_ENTRIES, RECOVERY_ENTRIES};
 use id_core::{Digest, Signer, Timestamp};
@@ -61,7 +60,8 @@ pub enum WalletRefusal {
     WrongContract,
     /// The deadline has passed, or is before the log's last entry.
     Expired,
-    /// The number is not above the last one the log took.
+    /// The number is not above the last one the log took, or is too far
+    /// above it ([`id_core::log::MAX_NUMBER_STEP`]).
     WrongSequence,
     /// The device key is one of the account's already.
     AlreadyIn,
@@ -122,7 +122,7 @@ impl fmt::Display for WalletRefusal {
             WalletRefusal::WrongChain => "the wallet signed for another chain",
             WalletRefusal::WrongContract => "the wallet signed for another contract",
             WalletRefusal::Expired => "the wallet's signature has expired",
-            WalletRefusal::WrongSequence => "the wallet's signature is spent",
+            WalletRefusal::WrongSequence => "the wallet's signature is spent or its number is out of range",
             WalletRefusal::AlreadyIn => "the computer is in the account already",
             WalletRefusal::RemovedComputer => {
                 "the computer's key was taken out; new keys, the recovery kit or an approval are needed"
@@ -184,6 +184,10 @@ impl Account {
     /// computer into this wallet account, checked offline against `log`,
     /// this account's verified key log, for the `contract` in use at `now`.
     ///
+    /// Where the contract has taken the admission already, `now` is the time
+    /// of the block that took it, so a slow answer from the chain does not
+    /// make the wallet sign again.
+    ///
     /// The wallet is the one the log binds, and its signature is recovered
     /// with no call to the chain. The computer comes in as a device, so the
     /// recovery kit can remove it again, as any other. Nothing is written;
@@ -234,17 +238,13 @@ impl Account {
         if now.max(log.state().at) > join.deadline {
             return refuse(WalletRefusal::Expired);
         }
-        if log
-            .state()
-            .vouched
-            .is_some_and(|last| join.sequence <= last)
-        {
+        if !log.state().takes_number(join.sequence) {
             return refuse(WalletRefusal::WrongSequence);
         }
         if log.state().keys.contains_key(&join.device_key) {
             return refuse(WalletRefusal::AlreadyIn);
         }
-        if taken_out_before(&decoded(log), &join.device_key, u64::MAX) {
+        if log.state().removed.contains(&join.device_key) {
             return refuse(WalletRefusal::RemovedComputer);
         }
         if !join.device_key.has_valid_len() {

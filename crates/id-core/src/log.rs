@@ -36,7 +36,7 @@ mod directory;
 pub use directory::Directory;
 
 mod vouch;
-pub use vouch::{Newcomer, Vouch};
+pub use vouch::{Newcomer, Vouch, MAX_NUMBER_STEP};
 
 /// The signing and hashing domain of log entries.
 pub const DOMAIN: &str = "log";
@@ -222,6 +222,9 @@ pub struct State {
     /// The number of the last owner's word an entry was let in on
     /// ([`Vouch::sequence`]). The next one has to be above it.
     pub vouched: Option<u64>,
+    /// The signing keys entries took out. An owner's word brings none of
+    /// them back; a committed rotation key can.
+    pub removed: BTreeSet<PublicKey>,
     /// The digest of the latest entry. This is what gets anchored later.
     pub head: Digest,
     pub seq: u64,
@@ -273,6 +276,7 @@ impl State {
             bindings: BTreeMap::new(),
             owners: BTreeSet::new(),
             vouched: None,
+            removed: BTreeSet::new(),
             head,
             seq: 0,
             at: entry.at,
@@ -319,6 +323,11 @@ impl State {
     }
 
     fn run(&mut self, entry: Entry, checks: &[&dyn BindingCheck]) -> Result<(), LogError> {
+        let out = entry.ops.iter().filter_map(|op| match op {
+            Op::RemoveKey(key) if self.keys.contains_key(key) => Some(key.clone()),
+            _ => None,
+        });
+        let out: Vec<PublicKey> = out.collect();
         for op in entry.ops {
             match op {
                 Op::AddKey { key, enc } => {
@@ -348,6 +357,8 @@ impl State {
                 Op::SetController(owner) => self.controller = Some(owner),
             }
         }
+        let gone = out.into_iter().filter(|key| !self.keys.contains_key(key));
+        self.removed.extend(gone);
         self.next = entry.next;
         Ok(())
     }

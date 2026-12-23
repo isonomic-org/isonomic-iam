@@ -62,7 +62,7 @@ offline and in this order; the first failure is the answer:
 | The chain is the one the caller is on | `wallet_join_wrong_chain` |
 | The contract is the one the caller uses there | `wallet_join_wrong_contract` |
 | `now`, and the `at` of the log's last entry, are not after `deadline` | `wallet_join_expired` |
-| `sequence` is above the last one in the log | `wallet_join_wrong_sequence` |
+| `sequence` is above the last one in the log, by 2^32 at most | `wallet_join_wrong_sequence` |
 | The device key is not in the account now | `wallet_join_already_in` |
 | The device key was never taken out of the account | `wallet_join_removed_computer` |
 | The device key has its scheme's length | `wallet_join_bad_device_key` |
@@ -80,7 +80,8 @@ What each line stops:
   with the ones the caller uses.
 - **Another time.** The deadline is signed. The number only goes up in a log,
   so a signature that was used, or an older one that never was, is refused
-  from then on. Numbers may be skipped.
+  from then on. Numbers may be skipped, but no more than 2^32 at once, so no
+  signature can use them up.
 - **A second form of the signature.** A high-`s` signature is refused by
   name (`id_eth::recover_hash_strict`), so each signature has one form.
 - **A removed computer.** Its key does not come back on the wallet alone;
@@ -111,8 +112,8 @@ in place of a committed rotation key. Any verifier of the key log checks
 it offline, by this part of key log rule 2:
 
 1. The identity is a person. The entry's only change is one `add`, of the
-   key that signs it with an encryption key, and the identity does not hold
-   that key already.
+   key that signs it with an encryption key. The identity does not hold
+   that key, and no entry ever took it out.
 2. Its `next` is the `next` of the entry before, in the same order, and
    then one new commitment under the role `device`. So the wallet can
    never touch the recovery kit's commitments, or anyone else's.
@@ -122,7 +123,7 @@ it offline, by this part of key log rule 2:
    | --- | --- |
    | `s` | The binding scheme, `eth` |
    | `a` | The account's address, 20 bytes |
-   | `n` | `sequence`, above that of every such entry before |
+   | `n` | `sequence`, above that of the last such entry by 2^32 at most; the first is 2^32 at most |
    | `exp` | `deadline`. The entry's `at` is not after it. |
    | `c` | The chain ID |
    | `x` | The contract's address, 20 bytes |
@@ -139,8 +140,8 @@ A log without one is read as before, and an earlier reader refuses one
 that has it. A sign-in notice for it names the wallet's way (`way` 4), and
 no other.
 
-The key log does not know the caller's chain and contract, the time now,
-whether a key was removed before or what kind an encryption key is.
+The key log does not know the caller's chain and contract, the time now or
+what kind an encryption key is.
 `Account` checks those on the computer that
 joins, and a reader of the log cannot tell that it did. So:
 
@@ -152,8 +153,6 @@ joins, and a reader of the log cannot tell that it did. So:
 - Even then, the computer it names can use it to make a branch that a
   verifier with no copy of the log takes for the real one, as an unused
   rotation key can (`docs/spec.md`, the key log).
-- A removed computer that skips the check needs a fresh signature from the
-  wallet, which could as well name a fresh key.
 
 ### The log and the chain
 
@@ -161,7 +160,10 @@ The log decides who is in the account. A recovery kit's entry ends the
 wallet's right to add computers (below), and the contract may not know of
 it, so a record on the chain alone does not make a computer a member. The log
 cannot see that the chain refused an admission either: send it to the chain
-first, then write the entry.
+first, then write the entry. Once the chain has it, pass the time of that
+block as `now`, so an answer that comes after the deadline does not make the
+wallet sign again. That works until the log has a later entry than the
+deadline.
 
 ## The owner wallet
 

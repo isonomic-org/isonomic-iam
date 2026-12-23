@@ -134,7 +134,7 @@ class Log:
 
     def __init__(self, lines, name, count):
         self.keys, self.eth, self.owner, self.seq = set(), None, None, -1
-        self.owned = False
+        self.owned, self.gone = False, set()
         self.last_word = -1  # the number of the last wallet's word
         self.next, self.at, self.head = [], 0, None
         for n in range(count):
@@ -161,14 +161,14 @@ class Log:
         need(self.owned and self.kind == "person", "rule 2: the wallet is a person's owner now")
         need(len(body["ops"]) == 1 and set(body["ops"][0]) == {"add"}, "rule 2: one add alone")
         need(key_of(body["ops"][0]["add"]["k"]) == env.key, "rule 2: signed by the key it adds")
-        need(env.key not in self.keys, "rule 2: a new device")
+        need(env.key not in self.keys | self.gone, "rule 2: a new device")
         enc = body["ops"][0]["add"].get("e")
         need(enc, "rule 2: with an encryption key")
         need(nxt[:-1] == self.next and nxt[-1][1] == "device", "rule 2: one more commitment")
         need(nxt[-1][0] not in [k for k, _ in self.next], "rule 2: a new rotation key")
         need(body["at"] <= word["exp"], "rule 2: before the deadline")
         need(len(word["a"]) == 20 and len(word["x"]) == 20, "rule 2: two addresses")
-        need(word["n"] > self.last_word, "rule 2: a number above the last")
+        need(self.last_word < word["n"] <= max(self.last_word, 0) + 2**32, "rule 2: a number above the last")
         self.last_word = word["n"]
         need(int.from_bytes(word["p"][32:64], "big") <= K256.n // 2, "rule 2: one signature form")
         digest = admission_hash(word, self.eth["a"], self.first, env.key, enc)
@@ -204,6 +204,7 @@ class Log:
             need("recovery" in roles or recovery == before, "rule 4: only a recovery key")
             self.owned = self.owned and "recovery" not in roles
             need("recovery" in roles or n < 4096 - 64, "rule 6: kept for a recovery key")
+        held = set(self.keys)
         for op in body["ops"]:
             need(isinstance(op, dict) and len(op) == 1, "one change per item")
             (what, arg), = op.items()
@@ -217,6 +218,7 @@ class Log:
                 self.proofs.append((n, arg))
             else:
                 raise Bad(f"a change with no check here: {what}")
+        self.gone |= held - self.keys
         need(n > 0 or env.key in self.keys, "rule 1: signed by a key the first entry adds")
         self.next, self.at, self.head, self.seq = nxt, body["at"], env.id, n
 
