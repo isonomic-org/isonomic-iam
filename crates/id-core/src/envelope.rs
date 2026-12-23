@@ -65,6 +65,11 @@ impl Signed {
         Digest::of(domain, &self.payload)
     }
 
+    /// The signature bytes.
+    pub(crate) fn signature(&self) -> &[u8] {
+        &self.sig
+    }
+
     /// Encodes the envelope for storage or transport.
     pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
         to_cbor(self)

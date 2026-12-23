@@ -52,6 +52,21 @@
 - The format is in `docs/account-export.md`; one export of each kind is
   pinned in `crates/iam-account/tests/vectors/exports.txt`. No frozen format changes.
 
+## 14 Dec 2026, benchmarks
+
+- `iam-bench`: benchmarks of appending to and verifying a key log, making
+  and opening a recovery kit, and signing in (email sign-in, a new
+  computer let in with the email code, connecting a wallet, reading the
+  account's computers). Baseline numbers in `docs/benchmarks.md`.
+  Run with `cargo bench -p iam-bench`.
+- `Directory::accept` verifies only the new entries of a continuation of a
+  log it knows: one more entry on a 256-entry log went from 15 ms to
+  0.24 ms. Its answers do not change: known bindings are checked again
+  with the checkers passed in, and entries whose bytes differ from the
+  ones it accepted, signature included, are verified in full. `Directory`
+  moved to its own file, `crates/id-core/src/log/directory.rs`. Tested in
+  `crates/id-core/tests/directory.rs`.
+
 ## 14 Dec 2026, the signed notice of a new computer
 
 - `iam_account::notice`: a computer can be sent a signed notice that a new

@@ -9,7 +9,7 @@ use id_core::{
 };
 use ring::rand::SystemRandom;
 use ring::signature::{EcdsaKeyPair, Ed25519KeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 struct Ed(Ed25519KeyPair);
@@ -133,6 +133,70 @@ fn every_dependency_is_on_the_allow_list() {
         .filter(|name| !allow.contains(name))
         .collect();
     assert!(extra.is_empty(), "not on docs/deps-allow.txt: {extra:?}");
+}
+
+/// The packages after the benchmark heading of `docs/deps-allow.txt` are for
+/// `iam-bench` alone. Every other crate of the workspace, with everything it
+/// depends on (development and build dependencies included), stays inside
+/// the list above that heading.
+#[test]
+fn only_the_benchmarks_use_the_benchmark_packages() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let allow = std::fs::read_to_string(root.join("docs/deps-allow.txt")).expect("allow-list");
+    let (library, bench) = allow
+        .split_once("# Benchmarks only")
+        .expect("a benchmark section");
+    let names = |text: &str| -> BTreeSet<String> {
+        let lines = text.lines().map(str::trim);
+        let lines = lines.filter(|l| !l.is_empty() && !l.starts_with('#'));
+        lines.map(String::from).collect()
+    };
+    let library = names(library);
+    assert!(names(bench).contains("criterion"));
+    let lock = std::fs::read_to_string(root.join("Cargo.lock")).expect("Cargo.lock");
+    // Each package's name, whether it is in the workspace, and its
+    // dependencies' names.
+    let mut packages: BTreeMap<String, (bool, BTreeSet<String>)> = BTreeMap::new();
+    for block in lock.split("[[package]]").skip(1) {
+        let field = |key: &str| {
+            let prefix = format!("{key} = \"");
+            let line = block.lines().find_map(|l| l.strip_prefix(prefix.as_str()));
+            line.and_then(|l| l.strip_suffix('"')).map(String::from)
+        };
+        let name = field("name").expect("a name");
+        let local = field("source").is_none();
+        let deps = block
+            .lines()
+            .skip_while(|l| !l.starts_with("dependencies = ["))
+            .skip(1)
+            .take_while(|l| !l.starts_with(']'))
+            .filter_map(|l| l.trim().trim_end_matches(',').strip_prefix('"'))
+            .filter_map(|d| d.trim_end_matches('"').split(' ').next())
+            .map(String::from);
+        let entry = packages.entry(name).or_default();
+        entry.0 |= local;
+        entry.1.extend(deps);
+    }
+    let mut todo: Vec<String> = packages
+        .iter()
+        .filter(|(name, (local, _))| *local && name.as_str() != "iam-bench")
+        .map(|(name, _)| name.clone())
+        .collect();
+    assert!(
+        todo.iter().any(|n| n == "id-core"),
+        "workspace crates found"
+    );
+    let mut reached = BTreeSet::new();
+    while let Some(name) = todo.pop() {
+        if reached.insert(name.clone()) {
+            todo.extend(packages.get(&name).into_iter().flat_map(|p| p.1.clone()));
+        }
+    }
+    let outside: Vec<&String> = reached.difference(&library).collect();
+    assert!(
+        outside.is_empty(),
+        "used outside the benchmarks but listed for them only: {outside:?}"
+    );
 }
 
 /// Whatever is sealed can be stored: an envelope too large to encode is
