@@ -1,0 +1,19 @@
+[package]
+name = "email-login-test"
+description = "A test program that stands in for the email login on one computer. Test accounts only."
+version.workspace = true
+edition.workspace = true
+license = "GPL-3.0-or-later"
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+iam-email-login.workspace = true
+id-core.workspace = true
+
+[dev-dependencies]
+iam-account.workspace = true
+id-keys.workspace = true
+
+[lints]
+workspace = true
