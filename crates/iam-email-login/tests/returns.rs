@@ -7,11 +7,13 @@
 mod common;
 
 use common::*;
-use iam_account::devices;
+use iam_account::notice::Shown;
+use iam_account::sign_out_entry;
 use iam_email_login::mock::MockService;
 use iam_email_login::{notices, LoginError, Refusal, Verified, Way};
-use id_core::log::Op;
+use id_core::log::{Kind, Log, Op};
 use id_core::Signer;
+use id_eth::{EthBinding, EthKey};
 
 #[test]
 fn an_approved_computer_is_not_shown_as_let_in_by_the_code() {
@@ -30,14 +32,9 @@ fn an_approved_computer_is_not_shown_as_let_in_by_the_code() {
     let now = mock.now();
     let held = c1.fetch(&mut mock, &first.log, now).expect("fetch");
     let own = first.device.public_key();
-    let shown = notices(
-        &devices(&first.log),
-        &devices(&held.log),
-        &held.admissions,
-        &own,
-    );
+    let shown = notices(&mut Shown::new(), &held.log, &held.admissions, &own);
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].device.key, theirs);
+    assert_eq!(shown[0].join.computer, theirs);
     assert_eq!(shown[0].way, Way::KitOrComputer);
 }
 
@@ -91,20 +88,20 @@ fn an_account_never_grows_past_what_can_be_sent() {
     // takes no longer log.
     let mut n = 0;
     let stopped = loop {
-        let mut longer = log.clone();
+        let (mut longer, mut latest) = (log.clone(), rotation.clone());
         for _ in 0..8 {
             n += 1;
             let fresh = key(&first.store, &format!("again-{n}"));
             let mut next = longer.state().next.clone();
-            next.retain(|c| *c != dev(&rotation));
+            next.retain(|c| *c != dev(&latest));
             next.push(dev(&fresh));
             longer
-                .append(Vec::new(), next, T0, &rotation, &[])
+                .append(Vec::new(), next, T0, &latest, &[])
                 .expect("append");
-            rotation = fresh;
+            latest = fresh;
         }
         match c1.update(&mut mock, &log, &longer, T0) {
-            Ok(true) => log = longer,
+            Ok(true) => (log, rotation) = (longer, latest),
             other => break other,
         }
     };
@@ -122,6 +119,38 @@ fn an_account_never_grows_past_what_can_be_sent() {
         }
     }
     assert_eq!(last, Err(LoginError::Refused(Refusal::TooLarge)));
+    // There is room left to take a computer out.
     let now = mock.now();
-    c1.fetch(&mut mock, &log, now).expect("still sent whole");
+    let held = c1.fetch(&mut mock, &log, now).expect("still sent whole");
+    let mut next = held.log.state().next.clone();
+    next.retain(|c| *c != dev(&rotation));
+    let mut out = held.log.clone();
+    sign_out_entry(&mut out, &first.device, next, now, &rotation, &[]).expect("out");
+    assert_eq!(c1.update(&mut mock, &held.log, &out, now), Ok(true));
+}
+
+#[test]
+fn a_name_that_grows_in_lower_case_is_refused() {
+    let mut mock = MockService::new(T0);
+    let c = computer(&store(), "c");
+    let address = email(&format!("{}@home.test", "\u{130}".repeat(30)));
+    let asked = client(&c.device).begin(&mut mock, &address, T0);
+    assert_eq!(asked, Err(LoginError::Refused(Refusal::BadEmail)));
+}
+
+#[test]
+fn an_identity_a_wallet_owns_does_not_become_an_email_account() {
+    let mut mock = MockService::new(T0);
+    let store = store();
+    let (c, wallet) = (computer(&store, "c"), EthKey::from_seed(&[7; 32]));
+    let add = vec![Op::add(c.device.public_key())];
+    let next = vec![dev(&c.rotation)];
+    let mut log = Log::create(Kind::Person, None, add, next, T0, &c.device).expect("log");
+    let bind = vec![Op::Bind(wallet.bind_owner(log.id()))];
+    let r2 = key(&store, "r2");
+    log.append(bind, vec![dev(&r2)], T0, &c.rotation, &[&EthBinding])
+        .expect("bind");
+    let (challenge, _) = sign_in(&mut mock, &c.device, &email(ADDRESS));
+    let asked = client(&c.device).new_account(&mut mock, &challenge, &log, T0);
+    assert_eq!(asked, Err(LoginError::OwnerWallet));
 }

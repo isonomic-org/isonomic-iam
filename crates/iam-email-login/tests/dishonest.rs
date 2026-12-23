@@ -134,6 +134,16 @@ impl Forged {
 
 /// A log entry made by hand, after `log`.
 fn entry(log: &Log, ops: Vec<Op>, next: Vec<Commitment>, signer: &dyn Signer) -> Signed {
+    entry_at(log, ops, next, signer, log.state().at)
+}
+
+fn entry_at(
+    log: &Log,
+    ops: Vec<Op>,
+    next: Vec<Commitment>,
+    signer: &dyn Signer,
+    at: u64,
+) -> Signed {
     let state = log.state();
     let body = Entry {
         version: id_core::log::VERSION,
@@ -142,7 +152,7 @@ fn entry(log: &Log, ops: Vec<Op>, next: Vec<Commitment>, signer: &dyn Signer) ->
         genesis: None,
         ops,
         next,
-        at: state.at,
+        at,
         vouch: None,
     };
     let payload = to_cbor(&body).expect("encode");
@@ -197,7 +207,7 @@ fn an_honest_entry_from_the_forged_account_is_taken() {
 #[test]
 fn an_entry_that_does_more_than_let_this_computer_in_is_refused() {
     type Make = fn(&Forged, &Computer) -> Signed;
-    let cases: [(&str, Make); 9] = [
+    let cases: [(&str, Make); 10] = [
         ("drops the recovery commitment", |f, c| {
             let mut next = f.honest_next(c);
             next.retain(|x| *x != Commitment::recovery(&f.kit.public_key()));
@@ -265,6 +275,10 @@ fn an_entry_that_does_more_than_let_this_computer_in_is_refused() {
                 Op::RemoveKey(f.device.public_key()),
             ];
             entry(&f.log, ops, f.honest_next(c), &f.managed)
+        }),
+        ("is dated far ahead", |f, c| {
+            let add = vec![Op::add(c.device.public_key())];
+            entry_at(&f.log, add, f.honest_next(c), &f.managed, T0 + 301)
         }),
         ("is signed by a computer's rotation key", |f, c| {
             // The log would take it: that key is committed.

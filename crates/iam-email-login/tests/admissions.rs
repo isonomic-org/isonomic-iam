@@ -183,9 +183,7 @@ fn a_log_without_the_managed_key_is_not_sent() {
     let challenge = c.begin(&mut mock, &mail, T0).expect("begin");
     let code = mock.last_code(&mail).expect("code");
     c.verify(&mut mock, &challenge, &code, T0).expect("verify");
-    let m = c
-        .new_account(&mut mock, &challenge, log.id(), T0)
-        .expect("new");
+    let m = c.new_account(&mut mock, &challenge, &log, T0).expect("new");
     let r = c.register(&mut mock, &challenge, &log, m, T0);
     assert_eq!(r, Err(LoginError::NotManaged));
 

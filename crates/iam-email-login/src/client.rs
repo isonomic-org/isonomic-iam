@@ -6,13 +6,13 @@
 use crate::wire::entry_of;
 use crate::{
     AccountCopy, AdmissionRecord, Answer, Approval, Call, Challenge, Code, Found, LoginError,
-    Reply, Request, Service,
+    Reply, Request, Service, CLOCK_SKEW_SECS,
 };
 use iam_account::managed::{admission_next, has_managed, Handover};
 use iam_account::{Email, Reach};
 use id_core::log::{BindingCheck, Commitment, Log, Op};
-use id_core::{Digest, PrincipalId, PublicKey, Signed, Signer, Timestamp};
-use id_eth::EthBinding;
+use id_core::{Digest, PublicKey, Signed, Signer, Timestamp};
+use id_eth::{owner_address, EthBinding};
 
 /// The checks a key log's wallet bindings are verified with.
 pub(crate) const CHECKS: &[&dyn BindingCheck] = &[&EthBinding];
@@ -131,7 +131,7 @@ impl<'a> Client<'a> {
     ) -> Result<Verified, LoginError> {
         let call = Call::Verify {
             challenge: challenge.id,
-            code: code.digits().to_string(),
+            code: code.clone().into(),
         };
         match self.ask(service, call, at)? {
             Answer::Verified(Found::NoAccount) => Ok(Verified::NoAccount),
@@ -142,20 +142,21 @@ impl<'a> Client<'a> {
         }
     }
 
-    /// First sign-in: asks for the first managed key of the identity `id`
-    /// and returns its fingerprint. The computer then commits it with
+    /// First sign-in: asks for the first managed key of the identity whose
+    /// key log is `log` and returns its fingerprint. The computer then commits it with
     /// [`iam_account::managed::commit_managed_entry`] and calls
     /// [`Client::register`].
     pub fn new_account(
         &self,
         service: &mut dyn Service,
         challenge: &Challenge,
-        id: &PrincipalId,
+        log: &Log,
         at: Timestamp,
     ) -> Result<Digest, LoginError> {
+        no_owner(log)?;
         let call = Call::NewAccount {
             challenge: challenge.id,
-            id: id.clone(),
+            id: log.id().clone(),
         };
         match self.ask(service, call, at)? {
             Answer::ManagedKey(key) => Ok(key),
@@ -165,10 +166,12 @@ impl<'a> Client<'a> {
 
     /// First sign-in, last step: sends the key log that now commits the
     /// managed key. Afterwards the address signs in to this identity, and
-    /// [`iam_account::Account::sign_in_with_email`] records it here.
+    /// [`iam_account::Account::sign_in_with_email_checked`] records it here.
     ///
     /// The log is checked first: this computer must be in it and it must
-    /// commit `managed`.
+    /// commit `managed`. An identity a wallet owns does not become an email
+    /// account: [`LoginError::OwnerWallet`], here and from
+    /// [`Client::new_account`].
     pub fn register(
         &self,
         service: &mut dyn Service,
@@ -181,6 +184,7 @@ impl<'a> Client<'a> {
         if !has_managed(log.state(), &managed) {
             return Err(LoginError::NotManaged);
         }
+        no_owner(log)?;
         let call = Call::Register {
             challenge: challenge.id,
             log: log.entries().to_vec(),
@@ -200,7 +204,8 @@ impl<'a> Client<'a> {
     /// The entry the email login signed is accepted only if it is exactly
     /// this admission: signed by the managed key, adding this computer's
     /// device key and nothing else, committing `rotation` and the next
-    /// managed key, and leaving every other commitment as it was.
+    /// managed key, leaving every other commitment as it was, and not dated
+    /// ahead of this computer's clock.
     ///
     /// If the account's log moved on after `held` was read, the email login
     /// signs nothing and answers [`crate::Refusal::NotAContinuation`]:
@@ -234,6 +239,8 @@ impl<'a> Client<'a> {
         let own = self.device.public_key();
         let fresh = |key: &Digest| !before.next.iter().any(|c| c.key == *key);
         if entry.signer().fingerprint() != held.managed
+            // A date far ahead would hold up every entry after it.
+            || body.at > before.at.max(at.saturating_add(CLOCK_SKEW_SECS))
             || body.ops != [Op::add(own.clone())]
             || before.keys.contains_key(&own)
             || then == rotation
@@ -350,6 +357,13 @@ impl<'a> Client<'a> {
         } else {
             Err(LoginError::NotThisAccount)
         }
+    }
+}
+
+fn no_owner(log: &Log) -> Result<(), LoginError> {
+    match owner_address(log.state()) {
+        None => Ok(()),
+        Some(_) => Err(LoginError::OwnerWallet),
     }
 }
 

@@ -69,6 +69,10 @@ If the answer to `join` or `register` is lost, sign in again with a new
 code. When this computer is already in the key log `verify` returns, the
 sign-in had gone through: keep that log, and do not call `join`.
 
+To tell the person about new computers, call `Client::fetch` now and then
+and pass the log it returns to `notices`, with a `Shown` the app keeps. A
+computer that has just joined starts from `Shown::caught_up`.
+
 ## Limits
 
 The same as the email login's: a code lasts ten minutes and takes five
@@ -76,5 +80,5 @@ tries, a new one can be asked for after 30 seconds, five an hour and ten a
 day go to one address, and three new computers a day join one account on the
 code alone. A sign-in under way when the program stops has to start over.
 
-To begin again with nothing, stop the program and delete its folder. The
+Capital letters do not make another address. To begin again with nothing, stop the program and delete its folder. The
 app has to forget its account too: the program no longer knows it.

@@ -4,7 +4,10 @@
 //! The notice every computer of an account shows when a new one signs in.
 
 use crate::AdmissionRecord;
-use iam_account::{Device, NEW_COMPUTER_NOTICE};
+use iam_account::notice::{Join, Shown};
+use iam_account::NEW_COMPUTER_NOTICE;
+use id_core::log::Log;
+use id_core::PublicKey;
 
 /// How a new computer got into the account, as far as this computer can
 /// tell.
@@ -20,10 +23,12 @@ pub enum Way {
 /// One new computer to tell the person about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewComputer {
-    /// The computer, from the verified key log.
-    pub device: Device,
+    /// The computer and the entry that let it in, from the verified log.
+    pub join: Join,
     /// How it got in.
     pub way: Way,
+    /// False when it has left the account since.
+    pub still_in: bool,
 }
 
 impl NewComputer {
@@ -33,42 +38,35 @@ impl NewComputer {
     }
 }
 
-/// The notices to show: the computers in `now` that were not in `seen`,
-/// oldest first, without this computer's own key `own`.
+/// The notices to show: every computer that joined in `log` and is not in
+/// `shown` yet, oldest first, without this computer's own key `own`. All
+/// are remembered in `shown`, which the caller keeps across restarts; a
+/// computer that joins an account starts with [`Shown::caught_up`].
 ///
-/// `seen` is the list this computer last showed, `now` is the list read
-/// from the key log just fetched and verified, and `admissions` is what
-/// the email login said about the computers it let in. A computer is only
-/// ever listed because the verified log holds it; an admission the log
-/// does not show adds no notice.
+/// A computer that joined and left again since the last look is listed
+/// too. `log` is the key log just fetched and verified, and `admissions` is
+/// what the email login said about the computers it let in: they only say
+/// how a computer got in. An admission the log does not show adds no
+/// notice.
 pub fn notices(
-    seen: &[Device],
-    now: &[Device],
+    shown: &mut Shown,
+    log: &Log,
     admissions: &[AdmissionRecord],
-    own: &id_core::PublicKey,
+    own: &PublicKey,
 ) -> Vec<NewComputer> {
-    // A computer is new when `seen` holds no computer with the same key
-    // added by the same entry, so a key that left and came back counts.
-    now.iter()
-        .filter(|device| {
-            !seen
-                .iter()
-                .any(|s| s.key == device.key && s.added_in == device.added_in)
-        })
-        .filter(|device| device.key != *own)
-        .cloned()
-        .map(|device| {
-            let by_code = admissions
-                .iter()
-                .any(|a| a.device == device.key && a.seq == device.added_in);
-            NewComputer {
-                device,
-                way: if by_code {
-                    Way::EmailCode
-                } else {
-                    Way::KitOrComputer
-                },
-            }
-        })
-        .collect()
+    let told = |join: Join| {
+        let by_code = admissions
+            .iter()
+            .any(|a| a.device == join.computer && a.seq == join.seq);
+        NewComputer {
+            way: if by_code {
+                Way::EmailCode
+            } else {
+                Way::KitOrComputer
+            },
+            still_in: log.state().keys.contains_key(&join.computer),
+            join,
+        }
+    };
+    shown.news(log, own).into_iter().map(told).collect()
 }

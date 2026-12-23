@@ -9,6 +9,7 @@ mod common;
 
 use common::*;
 use iam_account::managed::{has_managed, remove_managed_entry};
+use iam_account::notice::Shown;
 use iam_account::{devices, sign_out_entry, Account, AccountKind, Reach};
 use iam_email_login::mock::{MailKind, MockService};
 use iam_email_login::{
@@ -84,27 +85,21 @@ fn the_other_computers_are_told_of_the_new_one() {
         .fetch(&mut mock, &first.log, now)
         .expect("fetch");
     let own = first.device.public_key();
-    let shown = notices(
-        &devices(&first.log),
-        &devices(&held.log),
-        &held.admissions,
-        &own,
-    );
+    let mut seen = Shown::caught_up(&first.log);
+    let shown = notices(&mut seen, &held.log, &held.admissions, &own);
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].device.key, second.device.public_key());
+    assert!(shown[0].still_in);
+    assert_eq!(shown[0].join.computer, second.device.public_key());
     assert_eq!(shown[0].way, Way::EmailCode);
     assert_eq!(shown[0].text(), "A new computer signed in to your account");
 
     // Read once, it is not shown again.
-    let now_seen = devices(&held.log);
-    assert!(notices(&now_seen, &now_seen, &held.admissions, &own).is_empty());
+    assert!(notices(&mut seen, &held.log, &held.admissions, &own).is_empty());
 
-    // The new computer is told of the first one, not of itself.
+    // The new computer is not told of itself.
     let theirs = second.device.public_key();
-    let shown = notices(&[], &devices(&joined.log), &held.admissions, &theirs);
-    assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].device.key, own);
-    assert_eq!(shown[0].way, Way::KitOrComputer);
+    let shown = notices(&mut Shown::new(), &joined.log, &held.admissions, &theirs);
+    assert!(shown.is_empty());
 }
 
 #[test]
@@ -115,8 +110,9 @@ fn a_computer_that_signed_out_and_came_back_is_shown_again() {
     let now = mock.now();
     let held = c1.fetch(&mut mock, &first.log, now).expect("fetch");
     // The first computer has shown the second one already.
-    let shown_before = devices(&held.log);
-    assert!(notices(&shown_before, &shown_before, &held.admissions, &own).is_empty());
+    let mut seen = Shown::caught_up(&held.log);
+    // A third computer has not looked since before it joined.
+    let mut asleep = Shown::caught_up(&first.log);
 
     // The second computer signs out.
     let mut after = joined.log.clone();
@@ -129,12 +125,17 @@ fn a_computer_that_signed_out_and_came_back_is_shown_again() {
         Ok(true)
     );
     let held = c1.fetch(&mut mock, &held.log, now).expect("fetch");
-    let while_out = devices(&held.log);
-    assert_eq!(while_out.len(), 1);
+    assert_eq!(devices(&held.log).len(), 1);
     assert!(
-        notices(&shown_before, &while_out, &held.admissions, &own).is_empty(),
+        notices(&mut seen, &held.log, &held.admissions, &own).is_empty(),
         "a computer leaving is no notice"
     );
+    // It came and went, and is told of all the same.
+    let shown = notices(&mut asleep, &held.log, &held.admissions, &own);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].join.computer, second.device.public_key());
+    assert_eq!(shown[0].way, Way::EmailCode);
+    assert!(!shown[0].still_in);
 
     // The keys it had stay out; with new ones it signs in again.
     mock.advance(60);
@@ -151,13 +152,10 @@ fn a_computer_that_signed_out_and_came_back_is_shown_again() {
     let now = mock.now();
     let held = c1.fetch(&mut mock, &held.log, now).expect("fetch");
 
-    // Told of it whether it last looked while the computer was out or before.
-    for seen in [&while_out, &shown_before] {
-        let shown = notices(seen, &devices(&held.log), &held.admissions, &own);
-        assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0].device.key, theirs);
-        assert_eq!(shown[0].way, Way::EmailCode);
-    }
+    let shown = notices(&mut seen, &held.log, &held.admissions, &own);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].join.computer, theirs);
+    assert_eq!(shown[0].way, Way::EmailCode);
 }
 
 #[test]
@@ -175,9 +173,9 @@ fn an_admission_the_log_does_not_show_adds_no_notice() {
         at: now,
     });
     let own = first.device.public_key();
-    let shown = notices(&devices(&first.log), &devices(&held.log), &admissions, &own);
+    let shown = notices(&mut Shown::new(), &held.log, &admissions, &own);
     assert_eq!(shown.len(), 1);
-    assert_ne!(shown[0].device.key, ghost.public_key());
+    assert_ne!(shown[0].join.computer, ghost.public_key());
 }
 
 #[test]
@@ -198,7 +196,6 @@ fn a_computer_signs_out_and_the_email_login_keeps_up() {
         .fetch(&mut mock, &first.log, now)
         .expect("fetch");
     assert_eq!(devices(&held.log).len(), 1);
-    assert!(held.admissions.is_empty(), "no admission record left");
     assert_eq!(held.log.entries(), after.entries());
 
     let refused = leaving.fetch(&mut mock, &after, now).err();
@@ -269,7 +266,7 @@ fn strict_sign_in_needs_an_approval_from_a_computer_in_the_account() {
         .approve(&first.log, theirs.clone(), now - APPROVAL_SECS - 1)
         .expect("approve");
     let another_account = Approval {
-        account: other_identity(&first.store, "elsewhere"),
+        account: other_identity(&first.store, "elsewhere").id().clone(),
         device: theirs.clone(),
         at: now,
     }

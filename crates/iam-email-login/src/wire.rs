@@ -88,7 +88,7 @@ pub enum Call {
         #[serde(rename = "c")]
         challenge: ChallengeId,
         #[serde(rename = "code")]
-        code: String,
+        code: crate::TypedCode,
     },
     /// First sign-in with this address: make the first managed key for the
     /// identity `id` and say its fingerprint.

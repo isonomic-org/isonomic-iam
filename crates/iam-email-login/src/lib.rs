@@ -44,7 +44,7 @@ mod wire;
 
 pub use client::{Client, Held, Joined, Verified};
 pub use code::{
-    Challenge, Code, ADMISSIONS_PER_DAY, APPROVAL_SECS, CLOCK_SKEW_SECS, CODES_PER_DAY,
+    Challenge, Code, TypedCode, ADMISSIONS_PER_DAY, APPROVAL_SECS, CLOCK_SKEW_SECS, CODES_PER_DAY,
     CODES_PER_HOUR, CODE_DIGITS, CODE_SECS, CODE_TRIES, RESEND_SECS,
 };
 pub use notice::{notices, NewComputer, Way};
@@ -88,6 +88,8 @@ pub enum LoginError {
     Log(id_core::log::LogError),
     /// The key log does not commit the managed key it is said to.
     NotManaged,
+    /// A wallet owns this identity, so it does not become an email account.
+    OwnerWallet,
     /// The entry the email login signed is not exactly this computer's
     /// admission: it must add this computer's device key, commit its
     /// rotation key, hand the managed key on, and leave the rest alone.
@@ -114,6 +116,7 @@ impl fmt::Display for LoginError {
             LoginError::BadAnswer => write!(f, "the email login's answer was not understood"),
             LoginError::Log(e) => write!(f, "key log: {e}"),
             LoginError::NotManaged => write!(f, "the key log does not commit the managed key"),
+            LoginError::OwnerWallet => write!(f, "a wallet owns this identity"),
             LoginError::BadAdmission => {
                 write!(f, "the entry does more or less than let this computer in")
             }

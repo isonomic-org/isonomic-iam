@@ -7,7 +7,7 @@ mod common;
 
 use common::*;
 use iam_email_login::{
-    AccountCopy, AdmissionRecord, Answer, Approval, Call, ChallengeId, Found, Refusal, Reply,
+    AccountCopy, AdmissionRecord, Answer, Approval, Call, ChallengeId, Code, Found, Refusal, Reply,
     Request, DOMAIN, VERSION,
 };
 use id_core::log::{Kind, Log, Op};
@@ -37,7 +37,7 @@ fn calls(log: &Log, approval: &Signed) -> Vec<Call> {
         },
         Call::Verify {
             challenge: c,
-            code: "123456".into(),
+            code: Code::parse("123456").expect("code").into(),
         },
         Call::NewAccount {
             challenge: c,

@@ -12,8 +12,8 @@ use iam_account::managed::{commit_managed_entry, commitment};
 use iam_account::{devices, sign_out_entry};
 use iam_email_login::mock::MockService;
 use iam_email_login::{
-    Answer, Call, ChallengeId, Found, LoginError, Refusal, Reply, Request, Service, Unreachable,
-    CLOCK_SKEW_SECS,
+    Answer, Call, ChallengeId, Code, Found, LoginError, Refusal, Reply, Request, Service,
+    Unreachable, CLOCK_SKEW_SECS,
 };
 use id_core::log::{Commitment, Kind, Log, Op};
 use id_core::{Digest, Signer};
@@ -57,7 +57,7 @@ fn again(mock: &mut MockService, request: &[u8]) -> Answer {
 fn which_calls_are_taken_once() {
     let store = store();
     let d = key(&store, "d");
-    let id = other_identity(&store, "id");
+    let id = other_identity(&store, "id").id().clone();
     let challenge = ChallengeId([1; 16]);
     let digest = d.public_key().fingerprint();
     let calls = [
@@ -70,7 +70,7 @@ fn which_calls_are_taken_once() {
         (
             Call::Verify {
                 challenge,
-                code: "123456".into(),
+                code: Code::parse("123456").expect("code").into(),
             },
             true,
         ),
@@ -228,7 +228,7 @@ fn a_registration_sent_again_is_refused_for_its_used_code() {
     c.verify(&mut mock, &challenge, &code, T0).expect("verify");
     let mut first = first_log(&store, &d);
     let m = c
-        .new_account(&mut mock, &challenge, first.0.id(), T0)
+        .new_account(&mut mock, &challenge, &first.0, T0)
         .expect("new");
     first.commit(m);
     let mut tap = Tap::new(&mut mock);

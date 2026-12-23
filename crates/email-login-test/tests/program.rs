@@ -99,7 +99,7 @@ fn first_sign_in(service: &mut dyn Service, folder: &Path, address: &str) -> (St
     let found = client.verify(service, &asked, &code(folder), at);
     assert!(matches!(found, Ok(Verified::NoAccount)));
     let managed = client
-        .new_account(service, &asked, log.id(), at)
+        .new_account(service, &asked, &log, at)
         .expect("managed key");
     let next = vec![own(&r2), commitment(managed), kit];
     commit_managed_entry(&mut log, managed, next, at, &r1, &[]).expect("commit");

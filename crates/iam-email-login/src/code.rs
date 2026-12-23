@@ -5,6 +5,7 @@
 
 use crate::LoginError;
 use id_core::Timestamp;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// How many digits a code has.
@@ -57,6 +58,31 @@ impl Code {
 impl fmt::Debug for Code {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Code(******)")
+    }
+}
+
+/// The code as it is sent, not yet known to be six digits. Its `Debug` form
+/// shows nothing of it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TypedCode(String);
+
+impl TypedCode {
+    /// What was sent.
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<Code> for TypedCode {
+    fn from(code: Code) -> Self {
+        TypedCode(code.0)
+    }
+}
+
+impl fmt::Debug for TypedCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TypedCode(******)")
     }
 }
 

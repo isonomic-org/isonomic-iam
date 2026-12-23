@@ -3,7 +3,7 @@
 
 //! Letting a new computer in.
 
-use super::{refuse, Mail, MailKind, MockService};
+use super::{refuse, Mail, MailKind, MockService, RESERVE};
 use crate::client::CHECKS;
 use crate::{
     AdmissionRecord, Answer, Approval, ChallengeId, Refusal, ADMISSIONS_PER_DAY, APPROVAL_SECS,
@@ -24,7 +24,7 @@ impl MockService {
     fn has_room(&self, id: &PrincipalId, log: &Log) -> Result<bool, Refusal> {
         let copy = to_cbor(&self.copy(id)?).map_err(|_| Refusal::TooLarge)?;
         let next = to_cbor(&log.state().next).map_err(|_| Refusal::TooLarge)?;
-        Ok(copy.len() + next.len() + ENTRY_BYTES <= MAX_BYTES)
+        Ok(copy.len() + next.len() + ENTRY_BYTES + RESERVE <= MAX_BYTES)
     }
 
     /// True when `approval` is a fresh approval of `device` for `account`,

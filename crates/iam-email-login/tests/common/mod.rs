@@ -68,10 +68,10 @@ pub fn computer(store: &Arc<dyn KeyStore>, name: &str) -> Computer {
 
 /// A local identity of its own, for a computer that will not be in the
 /// account.
-pub fn other_identity(store: &Arc<dyn KeyStore>, name: &str) -> PrincipalId {
+pub fn other_identity(store: &Arc<dyn KeyStore>, name: &str) -> Log {
     let c = computer(store, name);
     let add = Op::add(c.device.public_key());
-    let log = Log::create(
+    Log::create(
         Kind::Person,
         None,
         vec![add],
@@ -79,8 +79,7 @@ pub fn other_identity(store: &Arc<dyn KeyStore>, name: &str) -> PrincipalId {
         1,
         &c.device,
     )
-    .expect("log");
-    log.id().clone()
+    .expect("log")
 }
 
 /// The first computer, after its first sign-in with email.
@@ -132,7 +131,7 @@ pub fn first_sign_in(mock: &mut MockService, address: &str) -> First {
             Ok(Verified::NoAccount) => {}
             other => panic!("expected no account, got {other:?}"),
         }
-        let m = c.new_account(mock, &challenge, log.id(), now).expect("new");
+        let m = c.new_account(mock, &challenge, &log, now).expect("new");
         let next = vec![dev(&rotation), commitment(m), rec];
         commit_managed_entry(&mut log, m, next, now, &r1, &[]).expect("commit");
         c.register(mock, &challenge, &log, m, now)

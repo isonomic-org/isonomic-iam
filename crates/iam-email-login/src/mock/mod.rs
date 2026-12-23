@@ -95,6 +95,10 @@ pub struct MockService {
     seen: BTreeMap<Digest, Timestamp>,
 }
 
+/// The room in an account's copy that only entries taking a computer out
+/// may use.
+const RESERVE: usize = 8 * 1024;
+
 fn refuse<T>(why: Refusal) -> Result<T, Refusal> {
     Err(why)
 }
@@ -196,7 +200,7 @@ impl MockService {
         }
         match request.call {
             Call::Begin { email } => self.begin(&email, device),
-            Call::Verify { challenge, code } => self.verify(challenge, &code, &device),
+            Call::Verify { challenge, code } => self.verify(challenge, code.text(), &device),
             Call::NewAccount { challenge, id } => self.new_account(challenge, id, &device),
             Call::Register { challenge, log } => self.register(challenge, log, &device),
             Call::Join {
@@ -217,6 +221,8 @@ impl MockService {
             return refuse(Refusal::TestAddressOnly);
         }
         let email = account_name(&email);
+        // Lower case can be longer.
+        Email::parse(&email).map_err(|_| Refusal::BadEmail)?;
         let same = |p: &Pending| p.email == email && p.device == device;
         if let Some(open) = self.pending.values().find(|p| same(p)) {
             if self.now < open.resend_at {
@@ -409,13 +415,16 @@ impl MockService {
                 log: log.clone(),
                 ..self.copy(&state.id)?
             };
-            if Reply::encode(Answer::Account(copy)).is_err() {
-                return refuse(Refusal::TooLarge);
+            // The last part of the room is kept for taking a computer out.
+            let old = replay(&row.log, CHECKS).map_err(|_| Refusal::BadLog)?;
+            let takes_out = old.keys.keys().any(|key| !state.keys.contains_key(key));
+            let room = MAX_BYTES - if takes_out { 0 } else { RESERVE };
+            match Reply::encode(Answer::Account(copy)) {
+                Ok(bytes) if bytes.len() <= room => {}
+                _ => return refuse(Refusal::TooLarge),
             }
             let row = self.accounts.get_mut(&state.id).ok_or(Refusal::NoAccount)?;
             row.log = log;
-            row.admissions
-                .retain(|a| state.keys.contains_key(&a.device));
             return Ok(Answer::Updated { managed: true });
         }
         // The log no longer commits the managed key: forget the account,
