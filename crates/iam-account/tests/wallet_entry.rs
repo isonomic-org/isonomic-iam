@@ -9,8 +9,8 @@ mod common;
 use common::{key, wallet_state, Person, CHECKS};
 use iam_account::notice::{joins, verify_notice, Notice, NoticeError};
 use iam_account::{
-    devices, Account, AccountError, AccountState, JoinWay, KeyHolder, SignOutGuard, WalletJoin,
-    WalletRefusal,
+    devices, sign_out_entry, sign_out_next, Account, AccountError, AccountState, JoinWay,
+    KeyHolder, SignOutGuard, WalletJoin, WalletRefusal,
 };
 use id_core::log::{Log, LogError, Op, Role, MAX_ENTRIES, RECOVERY_ENTRIES};
 use id_core::Signer;
@@ -247,4 +247,42 @@ fn an_account_with_an_email_added_is_joined_by_its_wallet_too() {
     assert!(state.account.methods().email.is_some());
     assert!(state.account.admit(JoinWay::Wallet).is_ok());
     assert!(id_eth::owner_address(p.log.state()).is_some());
+}
+
+#[test]
+fn the_last_computer_that_signed_out_comes_back_on_the_wallet_with_new_keys() {
+    let (mut p, wallet, account) = wallet_account();
+    let first = newcomer_named(&p, "first");
+    // This test holds only a computer's keys it made, so the one the
+    // account began with leaves and `first` is the last.
+    let join = request(&p.log, &wallet, &first);
+    let sig = wallet.sign_message(&join.message());
+    account
+        .join_by_wallet(&mut p.log, &join, &sig, CHAIN, NOW, &first.device)
+        .expect("joined");
+    let began = devices(&p.log)[0].key.clone();
+    let next = sign_out_next(p.log.state(), &p.rotation.public_key().fingerprint());
+    p.log
+        .append(vec![Op::RemoveKey(began)], next, NOW, &p.rotation, CHECKS)
+        .expect("the first one leaves");
+    let guard = account.sign_out_guard_checked(&p.log, false);
+    assert_eq!(guard, Ok(SignOutGuard::WarnWalletBringsBack));
+    let next = sign_out_next(p.log.state(), &first.rotation.public_key().fingerprint());
+    let (device, rotation) = (&first.device, &first.rotation);
+    sign_out_entry(&mut p.log, device, next, NOW, rotation, CHECKS).expect("out");
+    assert!(devices(&p.log).is_empty());
+
+    // The keys it had stay out; with new ones the wallet brings it back.
+    let again = Newcomer {
+        device: first.device.clone(),
+        rotation: key(&p.store, "again"),
+    };
+    for (n, comes_in) in [(again, false), (newcomer_named(&p, "second"), true)] {
+        let join = request(&p.log, &wallet, &n);
+        let sig = wallet.sign_message(&join.message());
+        let got = account.join_by_wallet(&mut p.log, &join, &sig, CHAIN, NOW, &n.device);
+        let removed = AccountError::WalletJoin(WalletRefusal::RemovedComputer);
+        assert_eq!(got.err(), (!comes_in).then_some(removed));
+    }
+    assert_eq!(devices(&p.log).len(), 1);
 }

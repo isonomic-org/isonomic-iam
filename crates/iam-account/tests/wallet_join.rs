@@ -510,7 +510,7 @@ const REFUSALS: [(WalletRefusal, &str, &str); 13] = [
     ),
     (
         WalletRefusal::RemovedComputer,
-        "the computer was removed; the recovery kit or an approval is needed",
+        "the computer's key was taken out; new keys, the recovery kit or an approval are needed",
         "wallet_join_removed_computer",
     ),
     (

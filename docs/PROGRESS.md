@@ -59,7 +59,9 @@
   and whether the log has room for a way back.
 - An owner wallet that is not the account's is seen by every computer
   (`Account::wrong_owner`) and ends with the computer that is removed
-  (`Account::remove_computer`).
+  (`Account::remove_computer`). The account still exports and imports
+  meanwhile, and `Account::other_owners` says when an imported account's
+  address is worth a check by the person.
 - `id-eth`: `recover_strict` refuses high-`s` signatures.
 
 ## 23 Dec 2026, the sign-in page

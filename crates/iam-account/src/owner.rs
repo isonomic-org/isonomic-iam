@@ -92,11 +92,43 @@ impl Account {
         )))
     }
 
+    /// The wallets other than this wallet account's that its log has had as
+    /// the owner at any time, in the order they were first bound. Empty for
+    /// an email account and a local identity.
+    ///
+    /// The log does not say which of its owners the account lives at: an
+    /// export file says so, and a file can be wrong. So after an import, a
+    /// computer that finds one here shows the person the account's address
+    /// ([`Account::wallet_address`]) and asks whether it is theirs, before
+    /// it relies on [`Account::wrong_owner`].
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::OtherIdentity`] when `log` is another identity's.
+    pub fn other_owners(&self, log: &Log) -> Result<Vec<Address>, AccountError> {
+        self.same_identity(log.state())?;
+        let Some(own) = self.wallet_address() else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        for (wallet, owns) in bound_ever(log) {
+            if owns && wallet != own && !out.contains(&wallet) {
+                out.push(wallet);
+            }
+        }
+        Ok(out)
+    }
+
     /// The changes that remove the computer with the device key `key`, for
     /// one entry: its key goes, and with it an owner wallet that is not the
     /// account's ([`Account::end_wrong_owner`]), which that computer may
     /// have bound to come back with. The recovery kit's entry ends every
     /// owner by itself; an entry signed by another computer does not.
+    ///
+    /// These changes take out the device key only. The entry's `next` must
+    /// also leave out the removed computer's rotation key: while that stays
+    /// committed, the computer can still sign entries. The log does not say
+    /// which commitment is whose, so this cannot check it.
     ///
     /// # Errors
     ///
@@ -111,4 +143,26 @@ impl Account {
         ops.extend(end);
         Ok(ops)
     }
+}
+
+/// Every wallet `log` has bound, in order, and whether it was as the owner.
+/// Each was proved from both sides when the log was verified.
+pub(crate) fn bound_ever(log: &Log) -> Vec<(Address, bool)> {
+    let mut out = Vec::new();
+    for signed in log.entries() {
+        // The log was verified when it was opened, so every entry decodes.
+        let Ok(entry) = from_cbor::<Entry>(signed.payload()) else {
+            continue;
+        };
+        for op in &entry.ops {
+            let Op::Bind(b) = op else { continue };
+            if b.scheme != id_eth::SCHEME {
+                continue;
+            }
+            if let Ok(wallet) = Address::try_from(b.subject.as_slice()) {
+                out.push((wallet, EthBinding.owns(log.id(), b)));
+            }
+        }
+    }
+    out
 }

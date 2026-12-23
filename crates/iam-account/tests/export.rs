@@ -186,9 +186,9 @@ fn export_refuses_settings_that_do_not_fit_the_log() {
     let account = state.account.unlink_wallet(p.log.state()).expect("unlink");
     round_trip(&p.state(account));
 
-    // A wallet account whose log binds another wallet now.
-    let (mut p, state) = wallet_state();
-    p.bind_owner(&EthKey::generate());
+    // An email account whose log binds another wallet now, no owner.
+    let (mut p, state) = email_state();
+    p.bind(&EthKey::generate());
     assert_eq!(
         p.state(state.account).export(),
         Err(ExportError::Inconsistent)

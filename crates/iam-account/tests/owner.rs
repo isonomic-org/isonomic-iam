@@ -7,7 +7,8 @@
 
 mod common;
 
-use common::{email, email_state, key, Person, CHECKS};
+use ciborium::Value;
+use common::{email, email_state, key, with, Person, CHECKS};
 use iam_account::{Account, AccountError, AccountState, SignOutGuard};
 use id_core::log::{Op, MAX_ENTRIES, RECOVERY_ENTRIES};
 use id_core::Signer;
@@ -167,4 +168,54 @@ fn strict_sign_in_asks_for_the_kit_as_before() {
     let (p, state) = email_state();
     let guard = state.account.sign_out_guard_checked(&p.log, false);
     assert_eq!(guard, Ok(SignOutGuard::SaveKitFirst));
+}
+
+#[test]
+fn a_wallet_account_exports_whatever_wallet_its_log_binds_now() {
+    let thief = EthKey::generate();
+    let ends: [fn(&mut Person, &EthKey); 3] = [
+        |p, thief| p.bind_owner(thief),
+        |p, thief| p.bind(thief),
+        |p, _| p.unbind(),
+    ];
+    for (i, end) in ends.into_iter().enumerate() {
+        let (mut p, wallet, account) = wallet_account();
+        end(&mut p, &thief);
+        let bytes = p.state(account.clone()).export().expect("export");
+        let back = AccountState::import(&bytes, CHECKS).expect("import");
+        assert_eq!(back.account, account);
+        assert_eq!(back.account.wallet_address(), Some(wallet.address()));
+        let wrong = back.account.wrong_owner(back.log.state());
+        assert_eq!(wrong, Ok((i == 0).then(|| thief.address())));
+    }
+    // An email account too, while an owner has its linked wallet's place.
+    let (mut p, account) = email_account(Some(&EthKey::generate()));
+    p.bind_owner(&thief);
+    let bytes = p.state(account.clone()).export().expect("export");
+    let back = AccountState::import(&bytes, CHECKS).expect("import");
+    assert_eq!(back.account, account);
+}
+
+#[test]
+fn a_file_that_names_another_owner_as_the_account_s_is_noticed() {
+    let (mut p, wallet, account) = wallet_account();
+    assert_eq!(account.other_owners(&p.log), Ok(vec![]));
+    let thief = EthKey::generate();
+    p.bind_owner(&thief);
+    p.bind_owner(&thief);
+    assert_eq!(account.other_owners(&p.log), Ok(vec![thief.address()]));
+    // The same log, with the other wallet written in as the account's: the
+    // log cannot refuse it, and nothing is a wrong owner for it.
+    let bytes = p.state(account).export().expect("export");
+    let named = Some(Value::Bytes(thief.address().to_vec()));
+    let back = AccountState::import(&with(&bytes, "wallet", named), CHECKS).expect("import");
+    assert_eq!(back.account.wrong_owner(back.log.state()), Ok(None));
+    let others = back.account.other_owners(&back.log);
+    assert_eq!(others, Ok(vec![wallet.address()]), "so the person is asked");
+
+    let (p, email) = email_account(None);
+    assert_eq!(email.other_owners(&p.log), Ok(vec![]));
+    let foreign = Person::new().log;
+    let refused = Err(AccountError::OtherIdentity);
+    assert_eq!(email.other_owners(&foreign), refused);
 }

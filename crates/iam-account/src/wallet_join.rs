@@ -22,9 +22,10 @@
 //! The new device key signs it, and it carries the wallet's signature, which
 //! key log rule 2 takes in place of a rotation key.
 
+use crate::managed::{decoded, taken_out_before};
 use crate::{Account, AccountError, Admission, JoinWay, SignOutGuard};
-use id_core::log::{Entry, Log, Op, Vouch, MAX_ENTRIES, RECOVERY_ENTRIES};
-use id_core::{from_cbor, PublicKey, Signer, Timestamp};
+use id_core::log::{Log, Vouch, MAX_ENTRIES, RECOVERY_ENTRIES};
+use id_core::{Signer, Timestamp};
 use id_eth::{EthBinding, SigError};
 pub use id_eth::{WalletJoin, WALLET_JOIN_HEADER};
 use std::fmt;
@@ -57,8 +58,10 @@ pub enum WalletRefusal {
     WrongSequence,
     /// The device key is one of the account's already.
     AlreadyIn,
-    /// The device key was in the account and was removed. Only the
-    /// recovery kit or an approval brings it back.
+    /// The device key was in the account and was taken out, by whom the log
+    /// does not say. Only the recovery kit or an approval brings that key
+    /// back; a computer that signed itself out joins with new keys, as
+    /// after [`crate::sign_out_entry`] it has.
     RemovedComputer,
     /// The device key does not have its scheme's length.
     BadDeviceKey,
@@ -107,7 +110,7 @@ impl fmt::Display for WalletRefusal {
             WalletRefusal::WrongSequence => "the wallet's signature is spent or out of turn",
             WalletRefusal::AlreadyIn => "the computer is in the account already",
             WalletRefusal::RemovedComputer => {
-                "the computer was removed; the recovery kit or an approval is needed"
+                "the computer's key was taken out; new keys, the recovery kit or an approval are needed"
             }
             WalletRefusal::BadDeviceKey => "the computer's key is malformed",
             WalletRefusal::OtherComputer => "the wallet let in another computer",
@@ -117,22 +120,6 @@ impl fmt::Display for WalletRefusal {
             WalletRefusal::NotTheWallet => "the signature is not the wallet's",
         })
     }
-}
-
-/// True when `key` was a device key of `log` once and is not now.
-fn was_removed(log: &Log, key: &PublicKey) -> bool {
-    let mut held = false;
-    for signed in log.entries() {
-        // The log was verified when it was opened, so every entry decodes.
-        let Ok(entry) = from_cbor::<Entry>(signed.payload()) else {
-            continue;
-        };
-        held |= entry
-            .ops
-            .iter()
-            .any(|op| matches!(op, Op::RemoveKey(k) if k == key));
-    }
-    held && !log.state().keys.contains_key(key)
 }
 
 impl Account {
@@ -222,7 +209,7 @@ impl Account {
         if log.state().keys.contains_key(&join.device_key) {
             return refuse(WalletRefusal::AlreadyIn);
         }
-        if was_removed(log, &join.device_key) {
+        if taken_out_before(&decoded(log), &join.device_key, u64::MAX) {
             return refuse(WalletRefusal::RemovedComputer);
         }
         if !join.device_key.has_valid_len() {

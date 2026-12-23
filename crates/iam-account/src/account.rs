@@ -191,7 +191,8 @@ pub enum SignOutGuard {
     /// Another computer stays in the account, or the kit is saved.
     Proceed,
     /// The last computer leaves with no kit saved, and the wallet brings
-    /// the account back.
+    /// the account back, to this computer too: with new keys, since a
+    /// device key taken out of an account stays out.
     WarnWalletBringsBack,
     /// The last computer leaves with no kit saved, and signing in by email
     /// brings the account back.
@@ -375,17 +376,15 @@ impl Account {
         if id_eth::owner_address(log).is_none() {
             return Err(AccountError::NotOwnerWallet);
         }
-        self.at_wallet(log)
+        Ok(self.at_wallet(self.bound_wallet(log)?))
     }
 
-    /// A wallet account at the wallet `log` binds, an owner now or not: one
-    /// written down before may have lost its owner to the recovery kit.
-    pub(crate) fn at_wallet(&self, log: &State) -> Result<Self, AccountError> {
-        let wallet = self.bound_wallet(log)?;
+    /// A wallet account at `wallet`.
+    pub(crate) fn at_wallet(&self, wallet: Address) -> Self {
         let mut next = self.clone();
         next.kind = AccountKind::Wallet;
         next.methods.wallet = Some(wallet);
-        Ok(next)
+        next
     }
 
     /// An email account links a wallet as one more key. The address of the
@@ -404,15 +403,14 @@ impl Account {
         self.need(AccountKind::Email)?;
         self.bound_wallet(log)?;
         self.no_owner(log)?;
-        self.with_linked(log)
+        Ok(self.with_linked(self.bound_wallet(log)?))
     }
 
-    /// An email account with the wallet `log` binds linked, an owner or not.
-    pub(crate) fn with_linked(&self, log: &State) -> Result<Self, AccountError> {
-        let wallet = self.bound_wallet(log)?;
+    /// An email account with `wallet` linked.
+    pub(crate) fn with_linked(&self, wallet: Address) -> Self {
         let mut next = self.clone();
         next.methods.wallet = Some(wallet);
-        Ok(next)
+        next
     }
 
     /// An email account unlinks its wallet, once `log` no longer binds it.
@@ -574,7 +572,7 @@ impl Account {
         id_eth::owner_address(log).map_or(Ok(()), |_| Err(AccountError::OwnerWallet))
     }
 
-    fn bound_wallet(&self, log: &State) -> Result<Address, AccountError> {
+    pub(crate) fn bound_wallet(&self, log: &State) -> Result<Address, AccountError> {
         self.same_identity(log)?;
         id_eth::bound_address(log).ok_or(AccountError::NoWallet)
     }

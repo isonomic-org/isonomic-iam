@@ -56,7 +56,7 @@ offline and in this order; the first failure is the answer:
 | `now`, and the `at` of the log's last entry, are not after `Valid until` | `wallet_join_expired` |
 | `Position` is the next position of the log | `wallet_join_wrong_sequence` |
 | The device key is not in the account now | `wallet_join_already_in` |
-| The device key was never removed from the account | `wallet_join_removed_computer` |
+| The device key was never taken out of the account | `wallet_join_removed_computer` |
 | The device key has its scheme's length | `wallet_join_bad_device_key` |
 | The signature is not a contract wallet's (below) | `wallet_join_contract_wallet` |
 | The signature is 65 well-formed bytes, last byte 0, 1, 27 or 28 | `wallet_join_malformed_signature` |
@@ -76,7 +76,10 @@ What each line stops:
   name (`id_eth::recover_strict`), so each signature has one form.
 - **A removed computer.** Its key does not come back on the wallet alone;
   the recovery kit or an approval can bring it back, or it joins with a
-  fresh key.
+  fresh key. The log does not say who took a key out, so this holds for a
+  computer that signed itself out too: signing out leaves it with new keys,
+  and with those the wallet brings it back. A removal of a key that was not
+  in the account does not count.
 
 ## Contract wallets
 
@@ -177,7 +180,14 @@ account has none.
   account's can add computers" (`WRONG_OWNER_NOTICE`).
 - **Removing a computer ends it.** `Account::remove_computer` gives the
   changes for the entry: the computer's key goes, and with it such a wallet.
-  `Account::end_wrong_owner` gives the second part alone.
+  `Account::end_wrong_owner` gives the second part alone. The entry's `next`
+  also has to leave out the removed computer's rotation key, or it could
+  still sign; the log does not say which one that is, so the caller does it.
+- **Exports go on.** An account is written and read while such a wallet is
+  bound in its own wallet's place. The file says which wallet the account
+  lives at, and the log cannot tell a wrong one: where
+  `Account::other_owners` names another past owner after an import, the
+  person is shown the account's address and asked.
 - **The account's own wallet comes back** from its earlier binding in the
   log, with no new signature: as the owner for a wallet account, unless the
   kit or an unbinding had ended it before, and as one more key for an email
