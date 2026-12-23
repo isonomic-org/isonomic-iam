@@ -24,6 +24,7 @@ use iam_account::managed::has_managed;
 use iam_account::Email;
 use id_core::log::{replay, State};
 use id_core::{to_cbor, Digest, KeyAlg, PrincipalId, PublicKey, Signed, Signer, Timestamp};
+use id_eth::owner_address;
 use id_keys::StoredKey;
 use keys::PlainKeys;
 use ring::rand::SystemRandom;
@@ -98,6 +99,11 @@ pub struct MockService {
 /// The room in an account's copy that only entries taking a computer out
 /// may use.
 const RESERVE: usize = 8 * 1024;
+
+/// Whether the account's copy can be sent in `room` bytes.
+fn fits(copy: AccountCopy, room: usize) -> bool {
+    Reply::encode(Answer::Account(copy)).is_ok_and(|bytes| bytes.len() <= room)
+}
 
 fn refuse<T>(why: Refusal) -> Result<T, Refusal> {
     Err(why)
@@ -354,8 +360,18 @@ impl MockService {
         let (id, key) = (id.clone(), key.public_key().fingerprint());
         let email = pending.email.clone();
         let state = replay(&log, CHECKS).map_err(|_| Refusal::BadLog)?;
-        if state.id != id || !has_managed(&state, &key) {
+        let owned = owner_address(&state).is_some();
+        if state.id != id || !has_managed(&state, &key) || owned {
             return refuse(Refusal::BadLog);
+        }
+        let copy = AccountCopy {
+            log: log.clone(),
+            managed: key,
+            strict: false,
+            admissions: Vec::new(),
+        };
+        if !fits(copy, MAX_BYTES - RESERVE) {
+            return refuse(Refusal::TooLarge);
         }
         if !state.keys.contains_key(device) {
             return refuse(Refusal::NotAComputer);
@@ -419,9 +435,8 @@ impl MockService {
             let old = replay(&row.log, CHECKS).map_err(|_| Refusal::BadLog)?;
             let takes_out = old.keys.keys().any(|key| !state.keys.contains_key(key));
             let room = MAX_BYTES - if takes_out { 0 } else { RESERVE };
-            match Reply::encode(Answer::Account(copy)) {
-                Ok(bytes) if bytes.len() <= room => {}
-                _ => return refuse(Refusal::TooLarge),
+            if !fits(copy, room) {
+                return refuse(Refusal::TooLarge);
             }
             let row = self.accounts.get_mut(&state.id).ok_or(Refusal::NoAccount)?;
             row.log = log;

@@ -7,6 +7,7 @@
 mod common;
 
 use common::*;
+use iam_account::managed::{commit_managed_entry, commitment};
 use iam_account::notice::Shown;
 use iam_account::sign_out_entry;
 use iam_email_login::mock::MockService;
@@ -153,4 +154,55 @@ fn an_identity_a_wallet_owns_does_not_become_an_email_account() {
     let (challenge, _) = sign_in(&mut mock, &c.device, &email(ADDRESS));
     let asked = client(&c.device).new_account(&mut mock, &challenge, &log, T0);
     assert_eq!(asked, Err(LoginError::OwnerWallet));
+}
+
+#[test]
+fn once_a_wallet_owns_the_account_the_code_alone_lets_nobody_in() {
+    let mut mock = MockService::new(T0);
+    let first = first_sign_in(&mut mock, ADDRESS);
+    let wallet = EthKey::from_seed(&[7; 32]);
+    let (c1, r) = (client(&first.device), key(&first.store, "r-owner"));
+    let mut next = first.log.state().next.clone();
+    next.retain(|c| *c != dev(&first.rotation));
+    next.push(dev(&r));
+    let bind = vec![Op::Bind(wallet.bind_owner(first.log.id()))];
+    let mut log = first.log.clone();
+    log.append(bind, next, T0, &first.rotation, &[&EthBinding])
+        .expect("bind");
+    assert_eq!(c1.update(&mut mock, &first.log, &log, T0), Ok(true));
+    mock.advance(60);
+    let second = computer(&first.store, "second");
+    let refused = join(&mut mock, &second, &first.email, None).err();
+    assert_eq!(refused, Some(LoginError::Refused(Refusal::NeedsApproval)));
+    mock.advance(60);
+    let approval = c1.approve(&log, second.device.public_key(), mock.now());
+    let approval = approval.expect("approve");
+    join(&mut mock, &second, &first.email, Some(approval)).expect("join");
+}
+
+#[test]
+fn a_log_too_long_for_more_computers_is_not_registered() {
+    let mut mock = MockService::new(T0);
+    let store = store();
+    let (c, mut last) = (computer(&store, "c"), key(&store, "r0"));
+    let add = vec![Op::add(c.device.public_key())];
+    let next = vec![dev(&last)];
+    let mut log = Log::create(Kind::Person, None, add, next, T0, &c.device).expect("log");
+    let bytes = |log: &Log| id_core::to_cbor(&log.entries().to_vec()).map_or(0, |b| b.len());
+    while bytes(&log) < 57 * 1024 {
+        let fresh = key(&store, &format!("r{}", log.entries().len()));
+        log.append(Vec::new(), vec![dev(&fresh)], T0, &last, &[])
+            .expect("append");
+        last = fresh;
+    }
+    let (challenge, _) = sign_in(&mut mock, &c.device, &email(ADDRESS));
+    let cl = client(&c.device);
+    let managed = cl
+        .new_account(&mut mock, &challenge, &log, T0)
+        .expect("key");
+    let next = vec![dev(&c.rotation), commitment(managed)];
+    commit_managed_entry(&mut log, managed, next, T0, &last, &[]).expect("commit");
+    let sent = cl.register(&mut mock, &challenge, &log, managed, T0);
+    assert_eq!(sent, Err(LoginError::Refused(Refusal::TooLarge)));
+    assert_eq!(mock.account_of(&email(ADDRESS)), None);
 }
