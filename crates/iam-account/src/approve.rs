@@ -27,6 +27,7 @@ use crate::request::{JoinCode, JoinRequest, SignedJoinRequest, CODE_SECONDS};
 use crate::{Account, AccountError, JoinWay};
 use id_core::log::{BindingCheck, Commitment, Log, Op, Role, State};
 use id_core::{Digest, PrincipalId, PublicKey, Signer, Timestamp};
+use std::sync::{Arc, OnceLock};
 
 /// How many wrong codes an offer takes before it closes.
 pub const CODE_TRIES: u8 = 5;
@@ -48,8 +49,8 @@ pub enum JoinRefused {
     OtherAccount,
     /// The key asking is already one of the account's computers.
     AlreadyIn,
-    /// The request is not signed by the key it names, or names a rotation
-    /// key the account already has.
+    /// The request is not signed by the key it names, or names a key the
+    /// account already has in another place.
     BadRequest,
     /// The person said no on the computer that was asked.
     Declined,
@@ -94,6 +95,21 @@ fn refused<T>(why: JoinRefused) -> Result<T, AccountError> {
     Err(AccountError::Join(why))
 }
 
+/// What became of a request that matched the offer. The first answer stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    /// The computer was let in.
+    Approved,
+    /// The person said no.
+    Declined,
+    /// The offer was closed before the person answered.
+    Closed,
+}
+
+/// The answer to one request, empty while the person has not given one. The
+/// offer and the request it took share it, so each sees what the other did.
+type SharedAnswer = Arc<OnceLock<Answer>>;
+
 /// A code on show on a computer already in the account, waiting for one
 /// request. It is kept on that computer only, and there is one of it: a
 /// copy would give its tries again.
@@ -107,9 +123,8 @@ pub struct Offer {
     open: bool,
     /// The IDs of the requests with a wrong code, one for each try used.
     wrong: Vec<Digest>,
-    /// The ID of the request that used the code, and whether the person
-    /// said no to it.
-    taken: Option<(Digest, bool)>,
+    /// The ID of the request that used the code, and the answer to it.
+    taken: Option<(Digest, SharedAnswer)>,
 }
 
 impl Offer {
@@ -173,11 +188,14 @@ impl Offer {
         self.open && now < self.expires
     }
 
-    /// Closes the offer: the person left the screen. Its code is dead, and
-    /// a request that waited for an answer is told [`JoinRefused::Closed`].
+    /// Closes the offer: the person left the screen. Its code is dead. A
+    /// request that waited for an answer can no longer be approved, and is
+    /// told [`JoinRefused::Closed`]; one that had its answer keeps it.
     pub fn close(&mut self) {
         self.open = false;
-        self.taken = self.taken.filter(|(_, declined)| *declined);
+        if let Some((_, answer)) = &self.taken {
+            let _ = answer.set(Answer::Closed);
+        }
     }
 
     /// Checks a request against the offer at `now`, with the account's key
@@ -187,13 +205,16 @@ impl Offer {
     /// Only a request that is properly signed and for this account is
     /// compared with the code, and only a wrong code there uses a try; the
     /// last one closes the offer. The same request sent again uses no
-    /// second try. One that was taken is told what became of it:
-    /// [`JoinRefused::StillWaiting`], [`JoinRefused::Declined`], or
-    /// [`JoinRefused::AlreadyIn`] once it was approved. The time is this
-    /// computer's alone, so a new computer with a wrong clock can join. The code comes before the
-    /// account's keys: a wrong code uses a try even when the key asking is
-    /// already in the account, so a request without the code does not learn
-    /// which keys are in it. Once the code's time is up every request is
+    /// second try. One that was taken is told what became of it, also after
+    /// the code's time is up: [`JoinRefused::Declined`], or
+    /// [`JoinRefused::AlreadyIn`] once it was approved. While the person has
+    /// not answered it is told [`JoinRefused::StillWaiting`].
+    ///
+    /// The time is this computer's alone, so a new computer with a wrong
+    /// clock can join. The code comes before the account's keys: a wrong
+    /// code uses a try even when the key asking is already in the account,
+    /// so a request without the code does not learn which keys are in it.
+    /// Once the code's time is up every other request is
     /// [`JoinRefused::Expired`], whatever closed the offer.
     pub fn receive(
         &mut self,
@@ -204,22 +225,24 @@ impl Offer {
         if state.id != self.account {
             return Err(AccountError::OtherIdentity);
         }
-        if now >= self.expires {
+        let late = now >= self.expires;
+        if late {
             self.open = false;
+        }
+        if let Some(answer) = self.answered(request) {
+            let is_in = state.keys.contains_key(&request.request().key);
+            return refused(match answer {
+                Some(Answer::Declined) => JoinRefused::Declined,
+                _ if is_in => JoinRefused::AlreadyIn,
+                Some(Answer::Approved | Answer::Closed) => JoinRefused::Closed,
+                None if late => JoinRefused::Expired,
+                None => JoinRefused::StillWaiting,
+            });
+        }
+        if late {
             return refused(JoinRefused::Expired);
         }
         if !self.open {
-            let same = |id: Digest| id == request.id() && request.verify().is_ok();
-            if let Some((_, declined)) = self.taken.filter(|(id, _)| same(*id)) {
-                let key = &request.request().key;
-                return refused(if declined {
-                    JoinRefused::Declined
-                } else if state.keys.contains_key(key) {
-                    JoinRefused::AlreadyIn
-                } else {
-                    JoinRefused::StillWaiting
-                });
-            }
             return refused(if self.tries == 0 {
                 JoinRefused::NoTriesLeft
             } else {
@@ -247,14 +270,22 @@ impl Offer {
         }
         fits(state, asked)?;
         self.open = false;
-        self.taken = Some((request.id(), false));
+        let answer = SharedAnswer::default();
+        self.taken = Some((request.id(), answer.clone()));
         Ok(Pending {
-            id: request.id(),
             request: asked.clone(),
             approver: self.approver.clone(),
             expires: self.expires,
-            used: false,
+            answer,
         })
+    }
+
+    /// When `request` is the one that used the code, sent again: the answer
+    /// to it so far.
+    fn answered(&self, request: &SignedJoinRequest) -> Option<Option<Answer>> {
+        let (id, answer) = self.taken.as_ref()?;
+        let same = *id == request.id() && request.verify().is_ok();
+        same.then(|| answer.get().copied())
     }
 }
 
@@ -264,9 +295,10 @@ fn fits(state: &State, asked: &JoinRequest) -> Result<(), AccountError> {
         return refused(JoinRefused::AlreadyIn);
     }
     // A device key signs everything the computer does; the rotation key is
-    // another one, used once.
-    let device = asked.rotation == asked.key.fingerprint() || is_device(state, &asked.rotation);
-    if device || committed(state, &asked.rotation) {
+    // another one, used once. Neither is one the account already commits.
+    let key = asked.key.fingerprint();
+    let device = asked.rotation == key || is_device(state, &asked.rotation);
+    if device || committed(state, &asked.rotation) || committed(state, &key) {
         return refused(JoinRefused::BadRequest);
     }
     Ok(())
@@ -281,11 +313,10 @@ fn is_device(state: &State, key: &Digest) -> bool {
 /// Only [`Offer::receive`] makes one, and it lets one computer in once.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Pending {
-    id: Digest,
     request: JoinRequest,
     approver: PublicKey,
     expires: Timestamp,
-    used: bool,
+    answer: SharedAnswer,
 }
 
 impl Pending {
@@ -312,11 +343,9 @@ impl Pending {
 
     /// The person said no. The request is gone, the account's log is as it
     /// was, and the new computer is told [`JoinRefused::Declined`], also
-    /// when it sends the request to `offer`, the one it came from, again.
-    pub fn refuse(self, offer: &mut Offer) -> JoinRefused {
-        if let Some((id, declined)) = &mut offer.taken {
-            *declined |= *id == self.id && !self.used;
-        }
+    /// when it sends the request to the offer again.
+    pub fn refuse(self) -> JoinRefused {
+        let _ = self.answer.set(Answer::Declined);
         JoinRefused::Declined
     }
 }
@@ -347,13 +376,18 @@ pub fn approval_next(
 /// login's and the recovery kit's stay as they were.
 ///
 /// It needs no network; the entry reaches the chain when either computer
-/// is next online. It is refused at or after [`Pending::expires`], when
-/// the key got into the account in the meantime, when the approving computer
-/// left it in the meantime, and when signed by a recovery key, which is the
-/// kit's own way in. Nothing changes if it is
-/// refused, and `pending` may be tried again while it is in time. Once it
-/// let the computer in it is used up ([`JoinRefused::Closed`]): a computer
-/// taken out again needs a new code.
+/// is next online. It is refused at or after [`Pending::expires`], when the
+/// offer was closed ([`Offer::close`]), when the key got into the account in
+/// the meantime, when the approving computer left it in the meantime, and
+/// when signed by a recovery key, which is the kit's own way in. Nothing
+/// changes if it is refused, and `pending` may be tried again while it is in
+/// time. Once it let the computer in it is used up
+/// ([`JoinRefused::Closed`]): a computer taken out again needs a new code.
+///
+/// `now` is this computer's clock, which says whether the approval is in
+/// time. The entry carries the same time, or the last entry's when that is
+/// later: another computer's clock may be ahead, and a log's times never go
+/// back.
 ///
 /// The log does not say which device commitment is a computer's and which
 /// the email login's, so the caller passes this computer's own rotation key.
@@ -363,7 +397,7 @@ pub fn approval_entry<'a>(
     log: &'a mut Log,
     pending: &mut Pending,
     own_next: Digest,
-    at: Timestamp,
+    now: Timestamp,
     rotation_key: &dyn Signer,
     checks: &[&dyn BindingCheck],
 ) -> Result<&'a State, AccountError> {
@@ -372,10 +406,10 @@ pub fn approval_entry<'a>(
     if state.id != asked.account {
         return Err(AccountError::OtherIdentity);
     }
-    if pending.used {
+    if pending.answer.get().is_some() {
         return refused(JoinRefused::Closed);
     }
-    if at >= pending.expires {
+    if now >= pending.expires {
         return refused(JoinRefused::Expired);
     }
     if !state.keys.contains_key(&pending.approver) {
@@ -392,9 +426,10 @@ pub fn approval_entry<'a>(
     }
     let next = approval_next(state, signer, own_next, asked.rotation);
     let ops = vec![Op::add(asked.key.clone())];
+    let at = now.max(state.at);
     let state = log
         .append(ops, next, at, rotation_key, checks)
         .map_err(AccountError::Log)?;
-    pending.used = true;
+    let _ = pending.answer.set(Answer::Approved);
     Ok(state)
 }

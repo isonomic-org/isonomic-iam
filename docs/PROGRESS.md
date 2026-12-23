@@ -15,10 +15,11 @@
   `signed_formats` fuzz target; the ten-minute run with it is still to do.
 - `Offer::receive` refuses a request that is badly signed, for another
   account, for a key already in the account, or with the wrong code, and
-  every request once the code's time is up by its own clock. Only a wrong
+  every new request once the code's time is up by its own clock. Only a wrong
   code uses one of five tries; the last closes the offer. A code takes one
   request: a match uses the offer up. A request sent again uses no second
-  try, and one that matched is told what became of it.
+  try, and one that matched is told what became of it, also later.
+  `Offer::close` cancels an approval that still waits.
 - The match gives a `Pending` with the key's fingerprint for the person
   to compare. `Pending::refuse` drops it and changes nothing.
   `approval_entry` is the one entry, signed by the approving computer's

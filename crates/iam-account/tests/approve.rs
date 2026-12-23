@@ -490,7 +490,7 @@ fn refusing_uses_up_the_offer_and_changes_nothing() {
     let pending = offer
         .receive(&request, h.log.state(), 1000)
         .expect("receive");
-    assert_eq!(pending.refuse(&mut offer), JoinRefused::Declined);
+    assert_eq!(pending.refuse(), JoinRefused::Declined);
     assert_eq!(snapshot(&h.log), before);
     // Sent again, the request is told so, on a closed screen too.
     for _ in 0..2 {

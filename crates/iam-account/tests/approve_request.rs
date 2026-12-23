@@ -6,7 +6,8 @@
 
 use iam_account::{
     approval_entry, Account, AccountError, JoinCode, JoinRefused, JoinRequest, Offer,
-    SignedJoinRequest, CODE_DIGITS, CODE_TRIES, JOIN_REQUEST_DOMAIN, JOIN_REQUEST_VERSION,
+    SignedJoinRequest, CODE_DIGITS, CODE_SECONDS, CODE_TRIES, JOIN_REQUEST_DOMAIN,
+    JOIN_REQUEST_VERSION,
 };
 use id_core::log::{BindingCheck, Commitment, Kind, Log, Op, State};
 use id_core::{to_cbor, Digest, KeyAlg, PrincipalId, PublicKey, Signed, Signer, Timestamp};
@@ -353,4 +354,113 @@ fn every_refusal_has_its_own_words() {
         assert_eq!(AccountError::Join(why).to_string(), shown);
         assert!(codes.insert(why.code()), "{why:?} repeats its code");
     }
+}
+
+/// A new computer's request with the right code.
+fn ask(h: &Home, name: &str, c: JoinCode) -> (PublicKey, SignedJoinRequest) {
+    let (d, r) = (key(&h.store, name), key(&h.store, &format!("{name}-r")));
+    let request = JoinRequest::new(h.id(), d.public_key(), fp(&r), c);
+    (d.public_key(), request.sign(&d).expect("sign"))
+}
+
+fn told(offer: &mut Offer, request: &SignedJoinRequest, h: &Home, now: Timestamp) -> JoinRefused {
+    match offer.receive(request, h.log.state(), now) {
+        Err(AccountError::Join(why)) => why,
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+#[test]
+fn closing_the_offer_cancels_the_approval_that_waits() {
+    let mut h = wallet_home();
+    let c = code("123456");
+    let (_, request) = ask(&h, "d", c);
+    let mut offer = h.offer(c, 1000);
+    let mut pending = offer
+        .receive(&request, h.log.state(), 1000)
+        .expect("receive");
+    offer.close();
+    let before = snapshot(&h.log);
+    let own_next = fp(&key(&h.store, "r3"));
+    let got = approval_entry(&mut h.log, &mut pending, own_next, 1001, &h.rot, CHECKS);
+    let closed = Err(AccountError::Join(JoinRefused::Closed));
+    assert_eq!(got.map(|_| ()), closed);
+    assert_eq!(snapshot(&h.log), before, "nothing changed");
+    // A no after that changes nothing either.
+    pending.refuse();
+    assert_eq!(told(&mut offer, &request, &h, 1002), JoinRefused::Closed);
+}
+
+#[test]
+fn an_answer_is_told_after_the_code_s_time_too() {
+    let mut h = wallet_home();
+    let c = code("123456");
+    let late = 1000 + CODE_SECONDS;
+
+    let (_, no) = ask(&h, "no", c);
+    let mut offer = h.offer(c, 1000);
+    let pending = offer.receive(&no, h.log.state(), 1000).expect("receive");
+    pending.refuse();
+    offer.close();
+    assert_eq!(told(&mut offer, &no, &h, late), JoinRefused::Declined);
+    // Any other request learns only that the time is up.
+    let (_, other) = ask(&h, "other", c);
+    assert_eq!(told(&mut offer, &other, &h, late), JoinRefused::Expired);
+
+    // With no answer in time, the time is what it is told.
+    let (_, none) = ask(&h, "none", c);
+    let mut offer = h.offer(c, 1000);
+    let pending = offer.receive(&none, h.log.state(), 1000).expect("receive");
+    assert_eq!(
+        told(&mut offer, &none, &h, late - 1),
+        JoinRefused::StillWaiting
+    );
+    assert_eq!(told(&mut offer, &none, &h, late), JoinRefused::Expired);
+    drop(pending);
+
+    let (device, yes) = ask(&h, "yes", c);
+    let mut offer = h.offer(c, 1000);
+    let mut pending = offer.receive(&yes, h.log.state(), 1000).expect("receive");
+    let r3 = key(&h.store, "r3");
+    approval_entry(&mut h.log, &mut pending, fp(&r3), 1001, &h.rot, CHECKS).expect("approve");
+    offer.close();
+    assert_eq!(told(&mut offer, &yes, &h, late), JoinRefused::AlreadyIn);
+    // Taken out again, it needs a new code.
+    let next = h.log.state().next.clone().into_iter();
+    let next = next.filter(|n| n.key != fp(&h.kit)).collect::<Vec<_>>();
+    let kit2 = Commitment::recovery(&key(&h.store, "kit2").public_key());
+    let next = [next, vec![kit2]].concat();
+    let ops = vec![Op::RemoveKey(device)];
+    h.log.append(ops, next, 1002, &h.kit, CHECKS).expect("kit");
+    assert_eq!(told(&mut offer, &yes, &h, late), JoinRefused::Closed);
+}
+
+#[test]
+fn an_approval_follows_an_entry_dated_ahead_of_this_clock() {
+    // The log's last entry is dated 110; this computer's clock says 50.
+    let mut h = wallet_home();
+    let c = code("123456");
+    let (device, request) = ask(&h, "d", c);
+    let mut offer = h.offer(c, 40);
+    let mut pending = offer.receive(&request, h.log.state(), 45).expect("receive");
+    let r3 = key(&h.store, "r3");
+    let state =
+        approval_entry(&mut h.log, &mut pending, fp(&r3), 50, &h.rot, CHECKS).expect("approve");
+    assert!(state.keys.contains_key(&device));
+    assert_eq!(state.at, 110, "times in a log never go back");
+}
+
+#[test]
+fn a_device_key_the_account_commits_already_is_refused() {
+    let h = wallet_home();
+    let c = code("123456");
+    let mut offer = h.offer(c, 1000);
+    let r = key(&h.store, "r");
+    for committed in [&h.rot, &h.kit] {
+        let request = JoinRequest::new(h.id(), committed.public_key(), fp(&r), c);
+        let request = request.sign(committed).expect("sign");
+        let why = told(&mut offer, &request, &h, 1000);
+        assert_eq!(why, JoinRefused::BadRequest);
+    }
+    assert!(offer.is_open(1000));
 }
