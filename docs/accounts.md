@@ -143,11 +143,10 @@ email login and the account's other computers.
 ## Signing out
 
 Signing out removes this computer from the account, and the computer goes
-back to a local identity of its own (`sign_out_entry`). The computer proves
-that it holds the device key it takes out, so it can take out only itself,
-and every other computer's place, the email login's and the kit's stay as
-they were. Before the button is shown, the account works out whether the person could get back in
-(`Account::sign_out_guard`):
+back to a local identity of its own (`sign_out_entry`). Every other
+computer's place, the email login's and the kit's stay as they were. Before
+the button is shown, the account works out whether the person could get back
+in (`Account::sign_out_guard`):
 
 | Situation | What the person sees |
 | --- | --- |
@@ -155,6 +154,15 @@ they were. Before the button is shown, the account works out whether the person 
 | Last computer, no kit, wallet account | A warning: the wallet brings the account back. |
 | Last computer, no kit, email account with Strict sign-in off | A warning: signing in by email brings the account back. |
 | Last computer, no kit, email account with Strict sign-in on | The kit is to be saved first. Nothing else would bring the account back. |
+
+The computer checks that it holds the device key it takes out, so its own
+sign-out takes out no other. That check is made on the computer and is not in
+the log. Near the end of a very long log only the recovery kit can sign, and
+there the kit signs the computer out. A device key taken out of an account stays out
+(`managed::admit_entry`): a computer that signs in by email again later does
+so with new keys, and the account's other computers show it as a new
+computer. They also show every computer that is taken out (`review`), since
+the log does not say which computer signed the removal.
 
 ## The chain line
 

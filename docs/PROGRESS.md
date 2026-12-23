@@ -1,14 +1,36 @@
 # Progress
 
-## 23 Dec 2026, signing out takes out only this computer
+## 23 Dec 2026, signing out near a log's end, and a found fork stays shown
 
-- `sign_out_entry` takes the computer's device key as a signer and checks
-  that it can sign, so one computer cannot take out another. The entry's
-  commitments are exactly the current ones without the signing key's:
-  every other computer's, the email login's and the recovery commitments
-  stay. A recovery key does not sign a computer out.
+- In the entries kept for the recovery kit, `sign_out_entry` takes the kit's
+  key: no other key can sign there. Before them it still refuses it.
+- A device key store that fails to sign reads `log_signing_failed`, not
+  `not_a_device`. The proof that the computer holds its device key is a check
+  on the computer, not a rule of the log, and the docs say so.
 - With "Only this device" on, a fork already found still reads "Fork
   found" instead of "Checking paused".
+
+## 23 Dec 2026, a security review of the account crate
+
+- `sign_out_entry` takes the computer's device key as a signer and checks
+  that it can sign. It takes out only the signing key's commitment: every
+  other computer's, the email login's and the recovery commitments must
+  stay, and a recovery key does not sign a computer out.
+- `remove_managed_entry` must leave at least one recovery commitment.
+  The kit can take the managed key out whichever roles its own key is
+  committed under.
+- `admit_entry` refuses a device key that was ever taken out of the account.
+  A removal of a key that was not in the account does not count.
+  A computer that signed out signs in by email again with new keys.
+- `review` checks entries a computer fetched against the account's own
+  steps and reports what goes further: commitments of others dropped, more
+  added than a step does or one added again under another role, more than
+  one key added or removed, a computer removed, a removed key back, an
+  encryption key changed, a wallet bound or unbound, a new owner, the kit
+  used, a date far ahead, and a log close to the entries kept for the kit.
+  Entries are placed by their own `seq`. The first email sign-in is no
+  concern, however many computers the account has.
+- No frozen format or key-log rule changed.
 
 ## 23 Dec 2026, the end of a key log is kept for the recovery kit
 

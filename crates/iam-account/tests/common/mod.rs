@@ -18,13 +18,13 @@ pub const CHECKS: &[&dyn BindingCheck] = &[&EthBinding];
 
 pub struct Person {
     pub log: Log,
-    store: Arc<dyn KeyStore>,
-    rotation: StoredKey,
-    kit: StoredKey,
+    pub store: Arc<dyn KeyStore>,
+    pub rotation: StoredKey,
+    pub kit: StoredKey,
     managed: Option<Digest>,
 }
 
-fn key(store: &Arc<dyn KeyStore>, label: &str) -> StoredKey {
+pub fn key(store: &Arc<dyn KeyStore>, label: &str) -> StoredKey {
     StoredKey::generate(store.clone(), KeyAlg::P256, label).expect("key")
 }
 
