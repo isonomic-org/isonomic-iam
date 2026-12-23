@@ -10,6 +10,25 @@
 - `isonomic-contracts` is still private, so the account's address and
   operations still wait, and `CONTRACTS_REF` stays at `9fe3a41`.
 
+## 14 Dec 2026, tighter dependency features
+
+- Shared dependencies are built without their default features: only
+  `alloc`, `derive` and `ecdsa` are switched on where they are used.
+  `once_cell` leaves `Cargo.lock` and the allow-list.
+- The fuzz crate forbids `unsafe` as the workspace does.
+- Member crates take their licence from the workspace. No dependency was
+  unused and no behaviour changes.
+
+## 14 Dec 2026, the account crate documented
+
+- Every public item of `iam-account` has rustdoc, and the crate warns on a
+  missing one (`missing_docs`), which the clippy check turns into a
+  failure. Each function that can refuse lists its errors, and the crate
+  page has a table of where to look and an example that runs as a test.
+- `docs/accounts.md` explains accounts in product terms: local, email and
+  wallet accounts, adding a new computer, Strict sign-in, why the recovery
+  kit comes first, "Only this device", signing out and the chain line.
+
 ## 14 Dec 2026, the managed key's entries made exact
 
 - `managed::admit_entry` takes the joining computer's device key and its
