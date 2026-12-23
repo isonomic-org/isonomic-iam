@@ -15,7 +15,7 @@
 use id_check::{check, Context, Decision, Reason, Request, World};
 use id_core::log::{Commitment, Directory, Kind, Log, Op, Vouch};
 use id_core::{KeyAlg, KeyResolver, PrincipalId, PublicKey, Signed, Signer, Timestamp};
-use id_eth::{bound_address, owner_address, AdmissionContract, EthBinding, EthKey, WalletJoin};
+use id_eth::{bound_address, owner_address, EthBinding, EthKey, WalletJoin};
 use id_grants::{verify_chain, Action, Grant, GrantId, Revocations, SignedGrant};
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
 use id_resource::{ResourceId, ResourceLookup, ResourceMeta, Selector};
@@ -190,28 +190,25 @@ fn write() -> String {
     let join = WalletJoin {
         account: owner.address(),
         wallet: owner.address(),
+        identity: joined.id().clone(),
         device_key: device.public_key(),
-        encryption_key: [&[2, 4][..], &[37; 64]].concat(),
-        sequence: 5,
+        rotation_key: w4.public_key().fingerprint(),
+        encryption_key: vec![37; 32],
+        seq: 2,
         deadline: 900,
-        contract: AdmissionContract {
-            chain_id: 8453,
-            address: [0xad; 20],
-        },
+        chain_id: 8453,
     };
     let vouch = Vouch {
         scheme: id_eth::SCHEME.to_string(),
         account: join.account.to_vec(),
-        sequence: join.sequence,
         deadline: join.deadline,
-        chain_id: join.contract.chain_id,
-        contract: join.contract.address.to_vec(),
-        proof: owner.sign_join(&join),
+        chain_id: join.chain_id,
+        proof: owner.sign_message(&join.message()),
     };
     joined
         .append_vouched(
-            w4.public_key().fingerprint(),
-            join.encryption_key,
+            join.rotation_key,
+            Some(vec![37; 32]),
             vouch,
             300,
             &device,

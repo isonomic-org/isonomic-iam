@@ -35,9 +35,6 @@ pub use error::LogError;
 mod directory;
 pub use directory::Directory;
 
-mod vouch;
-pub use vouch::{Newcomer, Vouch};
-
 /// The signing and hashing domain of log entries.
 pub const DOMAIN: &str = "log";
 /// The only entry version this crate reads and writes.
@@ -146,6 +143,43 @@ pub trait BindingCheck {
     }
 }
 
+/// An outside account's word for one new device, carried by the entry that
+/// adds it. What the account signs is its scheme's own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vouch {
+    /// The scheme of the account, which the log binds.
+    #[serde(rename = "s")]
+    pub scheme: String,
+    /// The account on the chain it signed for, as the scheme writes one. It
+    /// is not the outside account itself, which the log's binding names.
+    #[serde(rename = "a", with = "serde_bytes")]
+    pub account: Vec<u8>,
+    /// The last time at which the word counts.
+    #[serde(rename = "exp")]
+    pub deadline: Timestamp,
+    /// The chain the account signed for.
+    #[serde(rename = "c")]
+    pub chain_id: u64,
+    /// The account's signature.
+    #[serde(rename = "p", with = "serde_bytes")]
+    pub proof: Vec<u8>,
+}
+
+/// What an outside account has to have signed for a [`Vouch`] to hold.
+#[derive(Clone, Copy, Debug)]
+pub struct Newcomer<'a> {
+    /// The device key the entry adds, which also signs it.
+    pub key: &'a PublicKey,
+    /// The rotation key the entry commits to for the device.
+    pub rotation: &'a Digest,
+    /// The encryption key the entry adds with it, never empty.
+    pub enc: Option<&'a [u8]>,
+    /// The entry's position.
+    pub seq: u64,
+    /// The word itself.
+    pub vouch: &'a Vouch,
+}
+
 /// One change to an identity.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Op {
@@ -203,6 +237,32 @@ pub struct Entry {
     pub vouch: Option<Vouch>,
 }
 
+impl Entry {
+    /// The new device and its rotation key, when this entry has the one
+    /// shape an outside account can vouch for: it adds its own signer, and
+    /// commits to what `before` held, in that order, then to one key more
+    /// under the role `device`.
+    fn newcomer(&self, before: &[Commitment], signer: &PublicKey) -> Option<Newcomer<'_>> {
+        let [Op::AddKey { key, enc }] = self.ops.as_slice() else {
+            return None;
+        };
+        let (new, kept) = self.next.split_last()?;
+        let enc = enc.as_ref().map(|e| e.as_slice());
+        let fits = key == signer
+            && enc != Some(&[])
+            && kept == before
+            && new.role == Role::Device
+            && before.iter().all(|c| c.key != new.key);
+        Some(Newcomer {
+            key,
+            rotation: &new.key,
+            enc,
+            seq: self.seq,
+            vouch: self.vouch.as_ref().filter(|_| fits)?,
+        })
+    }
+}
+
 /// What a verified log says about its identity right now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
@@ -219,9 +279,6 @@ pub struct State {
     /// a device in. Only a person has any, and an entry signed by a recovery
     /// key ends them all, except those it binds itself.
     pub owners: BTreeSet<String>,
-    /// The number of the last owner's word an entry was let in on
-    /// ([`Vouch::sequence`]). The next one has to be above it.
-    pub vouched: Option<u64>,
     /// The digest of the latest entry. This is what gets anchored later.
     pub head: Digest,
     pub seq: u64,
@@ -272,7 +329,6 @@ impl State {
             next: Vec::new(),
             bindings: BTreeMap::new(),
             owners: BTreeSet::new(),
-            vouched: None,
             head,
             seq: 0,
             at: entry.at,
@@ -312,10 +368,21 @@ impl State {
         if role == Role::Recovery {
             self.owners.clear();
         }
-        if let Some(vouch) = &entry.vouch {
-            self.vouched = Some(vouch.sequence);
-        }
         self.run(entry, checks)
+    }
+
+    /// True when an account this log binds lets the entry's signer in.
+    fn vouched(&self, entry: &Entry, signer: &PublicKey, checks: &[&dyn BindingCheck]) -> bool {
+        entry.newcomer(&self.next, signer).is_some_and(|new| {
+            let binding = self.bindings.get(&new.vouch.scheme);
+            let check = checks.iter().find(|c| c.scheme() == new.vouch.scheme);
+            self.owners.contains(&new.vouch.scheme)
+                && !self.keys.contains_key(new.key)
+                && entry.at <= new.vouch.deadline
+                && binding
+                    .zip(check)
+                    .is_some_and(|(b, c)| c.vouches(&self.id, b, &new))
+        })
     }
 
     fn run(&mut self, entry: Entry, checks: &[&dyn BindingCheck]) -> Result<(), LogError> {
@@ -444,14 +511,20 @@ impl Log {
     pub fn append_vouched(
         &mut self,
         rotation: Digest,
-        enc: Vec<u8>,
+        enc: Option<Vec<u8>>,
         vouch: Vouch,
         at: Timestamp,
         device_key: &dyn Signer,
         checks: &[&dyn BindingCheck],
     ) -> Result<&State, LogError> {
         let key = device_key.public_key();
-        let (ops, next) = vouch::parts(&self.state.next, key, enc, rotation);
+        let enc = enc.map(ByteBuf::from);
+        let ops = vec![Op::AddKey { key, enc }];
+        let mut next = self.state.next.clone();
+        next.push(Commitment {
+            key: rotation,
+            role: Role::Device,
+        });
         self.add(ops, next, at, Some(vouch), device_key, checks)
     }
 

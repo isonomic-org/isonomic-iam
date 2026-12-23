@@ -15,9 +15,7 @@
 
 mod join;
 
-pub use join::{
-    AdmissionContract, WalletJoin, ADMISSION_DOMAIN_NAME, ADMISSION_DOMAIN_VERSION, ADMISSION_TYPE,
-};
+pub use join::{WalletJoin, WALLET_JOIN_HEADER};
 
 use id_core::log::{Binding, BindingCheck, Newcomer, State};
 use id_core::PrincipalId;
@@ -81,19 +79,15 @@ fn signed(binding: &Binding, message: &[u8]) -> bool {
 /// The address that signed `msg` as a personal message, if `sig` is a
 /// well-formed 65-byte signature. The last byte may be 0, 1, 27 or 28.
 pub fn recover(msg: &[u8], sig: &[u8]) -> Option<Address> {
-    recover_hash(&message_hash(msg), sig)
-}
-
-fn recover_hash(hash: &[u8; 32], sig: &[u8]) -> Option<Address> {
     let (rs, v) = sig.split_at_checked(64)?;
     let [v] = v else { return None };
     let recovery = RecoveryId::from_byte(if *v >= 27 { v - 27 } else { *v })?;
     let sig = Signature::from_slice(rs).ok()?;
-    let key = VerifyingKey::recover_from_prehash(hash, &sig, recovery).ok()?;
+    let key = VerifyingKey::recover_from_prehash(&message_hash(msg), &sig, recovery).ok()?;
     Some(address_of(&key))
 }
 
-/// Why [`recover_hash_strict`] refused a signature.
+/// Why [`recover_strict`] refused a signature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SigError {
     /// Not 65 bytes, a last byte other than 0, 1, 27 or 28, or no key
@@ -104,7 +98,7 @@ pub enum SigError {
     HighS,
 }
 
-/// The address that signed `hash`, such as a typed-data digest, refusing the
+/// The address that signed `msg` as a personal message, refusing the
 /// second, high-`s` form of a signature by name. Use it where a signature
 /// is checked once and must have exactly one form.
 ///
@@ -112,14 +106,14 @@ pub enum SigError {
 ///
 /// [`SigError::HighS`] for a high-`s` signature, [`SigError::Malformed`]
 /// for anything else that does not recover.
-pub fn recover_hash_strict(hash: &[u8; 32], sig: &[u8]) -> Result<Address, SigError> {
+pub fn recover_strict(msg: &[u8], sig: &[u8]) -> Result<Address, SigError> {
     let rs = sig.get(..64).filter(|_| sig.len() == 65);
     let parsed = rs.and_then(|rs| Signature::from_slice(rs).ok());
     let parsed = parsed.ok_or(SigError::Malformed)?;
     if parsed.normalize_s().is_some() {
         return Err(SigError::HighS);
     }
-    recover_hash(hash, sig).ok_or(SigError::Malformed)
+    recover(msg, sig).ok_or(SigError::Malformed)
 }
 
 /// The address a contract gets when a factory deploys it with a salt: the
@@ -188,13 +182,9 @@ impl EthKey {
     /// Signs a personal message the way wallets do: 65 bytes, ending in 27
     /// or 28.
     pub fn sign_message(&self, msg: &[u8]) -> Vec<u8> {
-        self.sign_hash(&message_hash(msg))
-    }
-
-    fn sign_hash(&self, hash: &[u8; 32]) -> Vec<u8> {
         let (sig, recovery) = self
             .0
-            .sign_prehash_recoverable(hash)
+            .sign_prehash_recoverable(&message_hash(msg))
             .expect("signing a 32-byte hash");
         let mut out = sig.to_bytes().to_vec();
         out.push(27 + recovery.to_byte());
@@ -240,7 +230,7 @@ impl BindingCheck for EthBinding {
     }
 
     fn vouches(&self, id: &PrincipalId, binding: &Binding, newcomer: &Newcomer<'_>) -> bool {
-        self.owns(id, binding) && join::signed_for(binding, newcomer)
+        self.owns(id, binding) && join::signed_for(id, binding, newcomer)
     }
 }
 

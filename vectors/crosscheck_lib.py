@@ -192,33 +192,9 @@ def eth_address(pt):
 
 def eth_recover(msg, sig):
     """The address whose key signed `msg` as a personal message."""
-    prefix = b"\x19Ethereum Signed Message:\n" + str(len(msg)).encode()
-    return eth_recover_hash(keccak256(prefix + msg), sig)
-
-
-def admission_hash(word, wallet, key, enc):
-    """The typed data (EIP-712) a wallet signs to let a device in."""
-    def h(*parts):
-        return keccak256(b"".join(parts))
-
-    def pad(value):
-        return value.rjust(32, b"\0") if isinstance(value, bytes) else value.to_bytes(32, "big")
-
-    domain = h(
-        h(b"EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
-        h(b"IsonomicAccountAdmissions"), h(b"1"), pad(word["c"]), pad(word["x"]))
-    body = h(
-        h(b"Admission(address account,address wallet,bytes key,bytes encryptionKey,"
-          b"uint64 sequence,uint64 deadline)"),
-        pad(word["a"]), pad(wallet), h({"ed25519": b"\1", "p256": b"\2"}[key[0]], key[1]), h(enc),
-        pad(word["n"]), pad(word["exp"]))
-    return h(b"\x19\x01", domain, body)
-
-
-def eth_recover_hash(digest, sig):
-    """The address whose key signed the 32 bytes `digest`."""
     need(len(sig) == 65 and sig[64] in (0, 1, 27, 28), "an Ethereum signature is 65 bytes")
-    z = int.from_bytes(digest, "big")
+    z = int.from_bytes(
+        keccak256(b"\x19Ethereum Signed Message:\n" + str(len(msg)).encode() + msg), "big")
     r, s = int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:64], "big")
     need(0 < r < K256.n and 0 < s < K256.n, "Ethereum signature out of range")
     y = pow(r**3 + 7, (K256.p + 1) // 4, K256.p)

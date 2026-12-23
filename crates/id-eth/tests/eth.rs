@@ -116,12 +116,11 @@ fn an_identity_binds_its_ethereum_key_from_both_sides() {
 
 #[test]
 fn a_strict_recovery_takes_one_form_of_each_signature() {
-    use id_eth::{keccak256, recover_hash_strict, SigError};
+    use id_eth::{recover_strict, SigError};
     let key = EthKey::generate();
     let msg = b"one form";
     let sig = key.sign_message(msg);
-    let hash = keccak256(&[b"\x19Ethereum Signed Message:\n8", msg]);
-    assert_eq!(recover_hash_strict(&hash, &sig), Ok(key.address()));
+    assert_eq!(recover_strict(msg, &sig), Ok(key.address()));
     // n - s with the other last byte: the second form of the same signature.
     const ORDER: [u8; 32] = [
         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -136,12 +135,12 @@ fn a_strict_recovery_takes_one_form_of_each_signature() {
         high[32 + i] = u8::try_from(d.rem_euclid(256)).expect("a byte");
     }
     high[64] = if sig[64] == 27 { 28 } else { 27 };
-    assert_eq!(recover_hash_strict(&hash, &high), Err(SigError::HighS));
+    assert_eq!(recover_strict(msg, &high), Err(SigError::HighS));
     for bad in [
         &sig[..64],
         &[0u8; 65][..],
         &[sig.clone(), vec![0]].concat()[..],
     ] {
-        assert_eq!(recover_hash_strict(&hash, bad), Err(SigError::Malformed));
+        assert_eq!(recover_strict(msg, bad), Err(SigError::Malformed));
     }
 }

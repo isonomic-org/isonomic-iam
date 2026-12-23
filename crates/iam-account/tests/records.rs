@@ -12,7 +12,7 @@
 //! line already in it is a change of format.
 
 use iam_account::notice::{self, Notice, SignedNotice};
-use iam_account::{Account, AdmissionContract, JoinWay, JoiningKeys, WalletJoin};
+use iam_account::{Account, JoinWay, WalletJoin};
 use id_core::log::{self, BindingCheck, Commitment, Entry, Genesis, Kind, Log, Op};
 use id_core::transfer::{self, Consent, SignedConsent};
 use id_core::{from_cbor, to_cbor, PrincipalId, Signed, Signer};
@@ -127,26 +127,20 @@ fn wallet_joined() -> Log {
     let account = Account::local(log.id().clone())
         .connect_wallet(log.state())
         .expect("wallet account");
-    let contract = AdmissionContract {
-        chain_id: 8453,
-        address: [0xad; 20],
-    };
     let join = WalletJoin {
         account: wallet.address(),
         wallet: wallet.address(),
+        identity: log.id().clone(),
         device_key: key(64).public_key(),
-        encryption_key: [&[2, 4][..], &[66; 64]].concat(),
-        sequence: 0,
+        rotation_key: key(65).public_key().fingerprint(),
+        encryption_key: vec![66; 32],
+        seq: 2,
         deadline: 900,
-        contract,
+        chain_id: 8453,
     };
-    let keys = JoiningKeys {
-        device: &key(64),
-        rotation: key(65).public_key().fingerprint(),
-    };
-    let sig = wallet.sign_join(&join);
+    let sig = wallet.sign_message(&join.message());
     account
-        .join_by_wallet(&mut log, &join, &sig, &contract, 120, &keys)
+        .join_by_wallet(&mut log, &join, &sig, 8453, 120, &key(64))
         .expect("join");
     log
 }

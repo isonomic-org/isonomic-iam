@@ -110,7 +110,7 @@ pub use join::{Admission, JoinRule, JoinWay, KeyHolder};
 pub use owner::WRONG_OWNER_NOTICE;
 pub use reach::{Gate, Reach, Step};
 pub use status::{anchor_status, confirmed_len, Anchor, AnchorStatus, ChainStatus, Network};
-pub use wallet_join::{AdmissionContract, JoiningKeys, WalletJoin, WalletRefusal};
+pub use wallet_join::{WalletJoin, WalletRefusal, WALLET_JOIN_HEADER};
 
 use std::fmt;
 
