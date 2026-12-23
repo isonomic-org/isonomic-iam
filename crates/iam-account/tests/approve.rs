@@ -433,10 +433,14 @@ fn every_refusal_has_its_own_words() {
         Declined,
     ];
     let mut seen = std::collections::BTreeSet::new();
+    let mut codes = std::collections::BTreeSet::new();
     for why in all {
         assert!(!why.words().is_empty());
         assert!(seen.insert(why.words()), "{why:?} repeats words");
-        assert_eq!(AccountError::Join(why).to_string(), why.words());
+        let (first, rest) = why.words().split_at(1);
+        let shown = format!("{}{rest}", first.to_lowercase());
+        assert_eq!(AccountError::Join(why).to_string(), shown);
+        assert!(codes.insert(why.code()), "{why:?} repeats its code");
     }
 }
 

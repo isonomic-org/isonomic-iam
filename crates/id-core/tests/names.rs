@@ -21,6 +21,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("crates/id-keys/src/macos.rs", "\"isonomic-id\""),
     ("crates/id-keys/src/macos.rs", "\"isonomic-id:probe\""),
     ("crates/id-recovery/src/lib.rs", "\"isonomic-id/v1\""),
+    ("crates/id-recovery/tests/edge.rs", "b\"isonomic-id/v1\""),
     ("docs/spec.md", "\"isonomic-id/v1/\""),
     ("docs/spec.md", "`Isonomic ID binding v1`"),
     ("docs/spec.md", "`isonomic-id/v1`"),
@@ -69,14 +70,62 @@ fn files(root: &Path, dir: &Path, out: &mut Vec<String>) {
     }
 }
 
-/// The earlier name, in either spelling, found in `line` (any case).
+/// Whether `c` continues a word. Only letters and digits do: an underscore,
+/// hyphen or other mark after the name still leaves the name standing, as in
+/// a code identifier built from it.
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric()
+}
+
+/// Whether `needle` occurs in `haystack` as a whole word, alone or with a
+/// plural `s`: not directly preceded by a letter or digit, and not directly
+/// followed by one once a plural `s` is taken off.
+fn contains_word(haystack: &str, needle: &str) -> bool {
+    haystack.match_indices(needle).any(|(i, m)| {
+        let before = haystack[..i].chars().next_back();
+        let rest = &haystack[i + m.len()..];
+        let rest = rest.strip_prefix('s').unwrap_or(rest);
+        !before.is_some_and(is_word) && !rest.chars().next().is_some_and(is_word)
+    })
+}
+
+/// The earlier name, in either spelling, found in `line` (any case), on word
+/// boundaries, including its plural.
 fn has_earlier_name(line: &str) -> bool {
     let lower = line.to_lowercase();
     // Spelled in two parts so that a search of the sources finds only the
     // list above.
     let product = ["isonomic", " id"].concat();
     let slug = ["isonomic", "-id"].concat();
-    lower.contains(&product) || lower.contains(&slug)
+    contains_word(&lower, &product) || contains_word(&lower, &slug)
+}
+
+#[test]
+fn the_earlier_name_matches_on_word_boundaries() {
+    let product = ["Isonomic", " ID"].concat();
+    let slug = ["isonomic", "-id"].concat();
+    assert!(has_earlier_name(&format!("see {product} here")));
+    assert!(has_earlier_name(&format!("{product}.")));
+    assert!(has_earlier_name(&format!("crate {slug}-core")));
+    assert!(!has_earlier_name("Isonomic identity"));
+    assert!(!has_earlier_name("isonomic idle"));
+    assert!(!has_earlier_name("isonomic-identity"));
+    assert!(!has_earlier_name("nonisonomic id"));
+    assert!(!has_earlier_name("isonomic idsx"));
+}
+
+#[test]
+fn the_earlier_name_matches_plural_and_suffixed_forms() {
+    let product = ["Isonomic", " ID"].concat();
+    let slug = ["isonomic", "-id"].concat();
+    assert!(has_earlier_name(&format!("two {product}s here")));
+    assert!(has_earlier_name(&format!("{product}s.")));
+    assert!(has_earlier_name(&format!("{slug}s")));
+    assert!(has_earlier_name(&format!("crate {slug}s-core")));
+    assert!(has_earlier_name(&format!("{slug}_v2")));
+    assert!(has_earlier_name(&format!("let x = {slug}_x;")));
+    assert!(has_earlier_name(&format!("{slug}s_x")));
+    assert!(has_earlier_name(&format!("_{slug}")));
 }
 
 #[test]

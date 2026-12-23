@@ -53,6 +53,21 @@ pub enum JoinRefused {
 }
 
 impl JoinRefused {
+    /// A short fixed name for the refusal, for code that tells refusals
+    /// apart. The words of [`JoinRefused::words`] are for people; this is not.
+    pub fn code(self) -> &'static str {
+        match self {
+            JoinRefused::Expired => "join_expired",
+            JoinRefused::WrongCode => "join_wrong_code",
+            JoinRefused::NoTriesLeft => "join_no_tries_left",
+            JoinRefused::Closed => "join_closed",
+            JoinRefused::OtherAccount => "join_other_account",
+            JoinRefused::AlreadyIn => "join_already_in",
+            JoinRefused::BadRequest => "join_bad_request",
+            JoinRefused::Declined => "join_declined",
+        }
+    }
+
     /// The refusal in plain words, for either computer to show.
     pub fn words(self) -> &'static str {
         match self {
