@@ -24,6 +24,11 @@
 //! ([`KeyHolder`], [`managed`]). "Only this device" pauses the chain checks
 //! and every call to the email login ([`Reach`]).
 //!
+//! What a computer keeps about its account, the key log and the settings
+//! and never a secret, is written to one versioned file and read back
+//! ([`AccountState`]); reading verifies the log and holds the settings to
+//! it.
+//!
 //! A computer can also be sent a signed notice of a join before it reads
 //! the log. It is checked against the log, and each join is shown once
 //! ([`notice`]).
@@ -85,6 +90,7 @@
 
 mod account;
 mod devices;
+mod export;
 mod join;
 pub mod managed;
 pub mod notice;
@@ -93,6 +99,7 @@ mod status;
 
 pub use account::{Account, AccountKind, Email, Method, SignInMethods, SignOutGuard};
 pub use devices::{devices, sign_out_entry, Device, NEW_COMPUTER_NOTICE};
+pub use export::{AccountState, ExportError, EXPORT_FORMAT, EXPORT_VERSION, MAX_EXPORT_BYTES};
 pub use join::{Admission, JoinRule, JoinWay, KeyHolder};
 pub use reach::{Gate, Reach, Step};
 pub use status::{anchor_status, confirmed_len, Anchor, AnchorStatus, ChainStatus, Network};
