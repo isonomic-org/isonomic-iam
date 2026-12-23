@@ -249,3 +249,44 @@ fn a_computer_that_kept_only_the_newer_log_sends_that() {
     assert_eq!(c1.update(&mut mock, &log, &log, T0), Ok(true));
     c1.fetch(&mut mock, &log, T0).expect("fetch");
 }
+
+#[test]
+fn a_computer_the_kit_took_out_does_not_register_the_older_log() {
+    let mut mock = MockService::new(T0);
+    let first = first_sign_in(&mut mock, ADDRESS);
+    let (fresh, kit2) = (computer(&first.store, "fresh"), key(&first.store, "kit-2"));
+    // The kit takes out the stolen computer and the managed key.
+    let mut after = first.log.clone();
+    let recovery = id_core::log::Commitment::recovery(&kit2.public_key());
+    let ops = vec![
+        Op::add(fresh.device.public_key()),
+        Op::RemoveKey(first.device.public_key()),
+    ];
+    let next = vec![dev(&fresh.rotation), recovery];
+    after.append(ops, next, T0, &first.kit, &[]).expect("kit");
+    let back = client(&fresh.device);
+    assert_eq!(back.update(&mut mock, &first.log, &after, T0), Ok(false));
+    let bytes = mock.save().expect("save");
+    let mut mock = MockService::restore(&bytes, T0).expect("restore");
+
+    let mut register = |c: &Computer, log: &Log, address: &str| {
+        let kept = log.state().next.clone();
+        let (challenge, _) = sign_in(&mut mock, &c.device, &email(address));
+        let cl = client(&c.device);
+        let managed = cl.new_account(&mut mock, &challenge, log, T0).expect("key");
+        let r = key(&first.store, &format!("again-{address}"));
+        let mut next = kept;
+        next.retain(|x| *x != dev(&c.rotation));
+        next.extend([dev(&r), commitment(managed)]);
+        let mut log = log.clone();
+        commit_managed_entry(&mut log, managed, next, T0, &c.rotation, &[]).expect("commit");
+        cl.register(&mut mock, &challenge, &log, managed, T0)
+    };
+    let stolen = Computer {
+        device: first.device.clone(),
+        rotation: first.rotation.clone(),
+    };
+    let refused = Err(LoginError::Refused(Refusal::NotAContinuation));
+    assert_eq!(register(&stolen, &first.log, "thief@home.test"), refused);
+    assert_eq!(register(&fresh, &after, "ana@home.test"), Ok(()));
+}

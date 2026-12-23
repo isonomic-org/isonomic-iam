@@ -110,12 +110,14 @@ impl<'a> Client<'a> {
         match self.ask(service, Call::Begin { email }, at)? {
             Answer::CodeSent {
                 challenge,
-                expires_at,
-                resend_at,
+                expires_in,
+                resend_in,
             } => Ok(Challenge {
                 id: challenge,
-                expires_at,
-                resend_at,
+                // In this computer's time, which may not be the email
+                // login's.
+                expires_at: at.saturating_add(expires_in),
+                resend_at: at.saturating_add(resend_in),
             }),
             _ => Err(LoginError::BadAnswer),
         }

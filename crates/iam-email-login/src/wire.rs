@@ -305,9 +305,10 @@ pub enum Refusal {
     /// nobody's. Only the stand-in answers this.
     #[serde(rename = "test-address-only")]
     TestAddressOnly,
-    /// A code was sent a moment ago; another can be sent at this time.
+    /// A code was sent a moment ago; another can be sent after this
+    /// many seconds.
     #[serde(rename = "too-soon")]
-    TooSoon(Timestamp),
+    TooSoon(u64),
     /// Too many codes were sent to this address. Try again later.
     #[serde(rename = "too-many-codes")]
     TooManyCodes,
@@ -381,7 +382,9 @@ impl fmt::Display for Refusal {
             Refusal::TestAddressOnly => {
                 write!(f, "test accounts only: use an address that ends in .test")
             }
-            Refusal::TooSoon(at) => write!(f, "a code was just sent; ask again at {at}"),
+            Refusal::TooSoon(secs) => {
+                write!(f, "a code was just sent; ask again in {secs} seconds")
+            }
             Refusal::TooManyCodes => write!(f, "too many codes sent to this address"),
             Refusal::NoChallenge => write!(f, "the code is used up or too old"),
             Refusal::OtherComputer => write!(f, "the code was asked for on another computer"),
@@ -414,12 +417,12 @@ pub enum Answer {
     CodeSent {
         #[serde(rename = "c")]
         challenge: ChallengeId,
-        /// The code is good until this time.
+        /// The code is good for this many seconds.
         #[serde(rename = "exp")]
-        expires_at: Timestamp,
-        /// Another code can be asked for from this time.
+        expires_in: u64,
+        /// Another code can be asked for after this many seconds.
         #[serde(rename = "again")]
-        resend_at: Timestamp,
+        resend_in: u64,
     },
     /// The code was right.
     #[serde(rename = "verified")]

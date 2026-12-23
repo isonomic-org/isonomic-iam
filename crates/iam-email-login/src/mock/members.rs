@@ -8,26 +8,24 @@ use crate::client::CHECKS;
 use crate::{AccountCopy, Answer, Refusal, MAX_BYTES};
 use iam_account::managed::has_managed;
 use id_core::log::{replay, Role, State};
-use id_core::{Digest, PrincipalId, PublicKey, Signed, Signer};
+use id_core::{PrincipalId, PublicKey, Signed, Signer};
 
-/// Whether the managed key `key`, which `log` commits after its first `held`
-/// entries and no longer at its end, was taken out by the recovery kit.
-fn kit_took_out(log: &[Signed], held: usize, key: &Digest) -> bool {
-    let Ok(mut before) = replay(&log[..held], CHECKS) else {
-        return false;
-    };
+/// The entries `log` has after its first `held`, each with the state after
+/// it and whether the recovery kit signed it. `log` verifies as a whole.
+fn added(log: &[Signed], held: usize) -> Result<Vec<(State, bool)>, Refusal> {
+    let at = |len: usize| replay(&log[..len], CHECKS).map_err(|_| Refusal::BadLog);
+    let mut next = at(held)?.next;
+    let mut out = Vec::new();
     for (i, entry) in log.iter().enumerate().skip(held) {
-        let Ok(after) = replay(&log[..=i], CHECKS) else {
-            return false;
-        };
-        if !has_managed(&after, key) {
-            let signer = entry.signer().fingerprint();
-            let kit = |c: &id_core::log::Commitment| c.key == signer && c.role == Role::Recovery;
-            return before.next.iter().any(kit);
-        }
-        before = after;
+        let signer = entry.signer().fingerprint();
+        let kit = next
+            .iter()
+            .any(|c| c.key == signer && c.role == Role::Recovery);
+        let after = at(i + 1)?;
+        next.clone_from(&after.next);
+        out.push((after, kit));
     }
-    false
+    Ok(out)
 }
 
 impl MockService {
@@ -71,10 +69,12 @@ impl MockService {
                 log: log.clone(),
                 ..self.copy(&state.id)?
             };
-            // The last part of the room is kept for taking a computer out.
+            // The last part of the room is kept for the kit and for taking
+            // a computer out.
             let old = replay(&row.log, CHECKS).map_err(|_| Refusal::BadLog)?;
             let takes_out = old.keys.keys().any(|key| !state.keys.contains_key(key));
-            let room = MAX_BYTES - if takes_out { 0 } else { RESERVE };
+            let kit = added(&log, row.log.len())?.iter().any(|(_, kit)| *kit);
+            let room = MAX_BYTES - if takes_out || kit { 0 } else { RESERVE };
             if !fits(copy, room) {
                 return refuse(Refusal::TooLarge);
             }
@@ -85,9 +85,12 @@ impl MockService {
         // The log no longer commits the managed key. Only the kit may take
         // it out: then forget the account, its address and the key.
         let key = row.managed.public_key().fingerprint();
-        if !kit_took_out(&log, row.log.len(), &key) {
+        let added = added(&log, row.log.len())?;
+        let by_kit = added.iter().find(|(state, _)| !has_managed(state, &key));
+        if !by_kit.is_some_and(|(_, kit)| *kit) {
             return refuse(Refusal::BadLog);
         }
+        self.left.insert(state.id.clone(), (log.len(), state.head));
         if let Some(row) = self.accounts.remove(&state.id) {
             self.emails.remove(&row.email);
             let _ = row.managed.destroy();

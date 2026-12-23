@@ -115,7 +115,7 @@ fn a_new_code_waits_thirty_seconds_and_replaces_the_old() {
     assert!(!old.can_resend(now));
     assert_eq!(old.resend_in(now), 1);
     let r = c.begin(&mut mock, &mail, now);
-    assert_eq!(r.err(), refused(Refusal::TooSoon(old.resend_at)));
+    assert_eq!(r.err(), refused(Refusal::TooSoon(1)));
 
     mock.advance(1);
     let now = mock.now();
@@ -200,4 +200,37 @@ fn a_request_that_is_not_one_is_refused() {
         assert_eq!(answer, Answer::Refused(Refusal::BadRequest));
     }
     assert!(mock.outbox().is_empty());
+}
+
+#[test]
+fn a_clock_that_is_off_shows_the_right_wait() {
+    let mut mock = MockService::new(T0);
+    let device = key(&store(), "d");
+    for (i, at) in [T0 - 240, T0 + 240].into_iter().enumerate() {
+        let to = email(&format!("a{i}@home.test"));
+        let asked = client(&device).begin(&mut mock, &to, at).expect("begin");
+        assert_eq!(asked.resend_in(at), RESEND_SECS);
+        assert!(!asked.expired(at + CODE_SECS - 1));
+        assert!(asked.expired(at + CODE_SECS));
+    }
+}
+
+#[test]
+fn a_request_from_a_clock_that_was_ahead_is_still_used_up() {
+    use iam_email_login::{Answer, Call, Reply, Request, Service};
+    let hour = 3600;
+    let mut mock = MockService::new(T0 + hour);
+    let device = key(&store(), "d");
+    let call = Call::Begin {
+        email: ADDRESS.into(),
+    };
+    let request = Request::seal(call, T0 + hour, &device).expect("seal");
+    mock.call(&request).expect("answer");
+    mock.set_now(T0);
+    client(&device)
+        .begin(&mut mock, &email("ben@home.test"), T0)
+        .expect("begin");
+    mock.set_now(T0 + hour);
+    let answer = Reply::decode(&mock.call(&request).expect("answer"));
+    assert_eq!(answer, Ok(Answer::Refused(Refusal::Repeated)));
 }

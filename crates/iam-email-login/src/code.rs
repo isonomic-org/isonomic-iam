@@ -92,7 +92,7 @@ impl fmt::Debug for TypedCode {
 pub struct Challenge {
     /// Names this request for a code in the steps that follow.
     pub id: crate::ChallengeId,
-    /// The code is good until this time.
+    /// The code is good until this time on this computer's clock.
     pub expires_at: Timestamp,
     /// Another code can be asked for from this time.
     pub resend_at: Timestamp,

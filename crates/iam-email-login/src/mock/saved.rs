@@ -14,7 +14,7 @@ use crate::AdmissionRecord;
 use iam_account::managed::has_managed;
 use iam_account::Email;
 use id_core::log::replay;
-use id_core::{from_cbor, to_cbor, Digest, Error, KeyAlg, Signed, Signer, Timestamp};
+use id_core::{from_cbor, to_cbor, Digest, Error, KeyAlg, PrincipalId, Signed, Signer, Timestamp};
 use id_keys::StoredKey;
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +42,12 @@ enum Record {
         entries: usize,
     },
     Entry(Signed),
+    /// An identity whose managed key the kit took out.
+    Left {
+        id: PrincipalId,
+        len: usize,
+        head: Digest,
+    },
     /// When codes were sent to an address.
     Sent {
         email: String,
@@ -113,6 +119,13 @@ impl MockService {
             for entry in &row.log {
                 put(&Record::Entry(entry.clone()))?;
             }
+        }
+        for (id, (len, head)) in &self.left {
+            put(&Record::Left {
+                id: id.clone(),
+                len: *len,
+                head: *head,
+            })?;
         }
         for (email, times) in &self.sent {
             put(&Record::Sent {
@@ -191,6 +204,9 @@ impl MockService {
                         let_in,
                     };
                     mock.accounts.insert(state.id, row);
+                }
+                Record::Left { id, len, head } => {
+                    mock.left.insert(id, (len, head));
                 }
                 Record::Sent { email, times } => {
                     mock.sent.insert(email, times);

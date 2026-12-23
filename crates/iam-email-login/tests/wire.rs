@@ -91,7 +91,7 @@ fn refusals() -> Vec<Refusal> {
         Refusal::Clock,
         Refusal::BadEmail,
         Refusal::TestAddressOnly,
-        Refusal::TooSoon(T0),
+        Refusal::TooSoon(9),
         Refusal::TooManyCodes,
         Refusal::NoChallenge,
         Refusal::OtherComputer,
@@ -238,8 +238,8 @@ fn every_answer_and_refusal_round_trips() {
     let mut answers = vec![
         Answer::CodeSent {
             challenge: ChallengeId([1; 16]),
-            expires_at: T0 + 600,
-            resend_at: T0 + 30,
+            expires_in: 600,
+            resend_in: 30,
         },
         Answer::Verified(Found::NoAccount),
         Answer::Verified(Found::Account(copy.clone())),

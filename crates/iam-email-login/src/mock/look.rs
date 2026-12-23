@@ -4,9 +4,7 @@
 //! What a test sees and sets, and the way in for a computer's requests.
 
 use super::{account_name, Mail, MailKind, MockService};
-use crate::{
-    Answer, Code, Refusal, Reply, Service, Unreachable, CLOCK_SKEW_SECS, CODE_SECS, RESEND_SECS,
-};
+use crate::{Answer, Code, Refusal, Reply, Service, Unreachable, CODE_SECS, RESEND_SECS};
 use iam_account::Email;
 use id_core::{PrincipalId, Signed, Timestamp};
 use id_keys::KeyStore;
@@ -24,16 +22,15 @@ impl MockService {
 
     /// Sets the clock to `now`. When that is back in time, what was
     /// written down for later than now counts from now: a clock that was
-    /// wrong once does not shut anybody out after it is put right.
+    /// wrong once does not shut anybody out after it is put right. The
+    /// requests that may not come again keep their times: a copy made then
+    /// would count again once the clock gets there.
     pub fn set_now(&mut self, now: Timestamp) {
         if now < self.now {
             let sent = self.sent.values_mut();
             let let_in = self.accounts.values_mut().map(|row| &mut row.let_in);
             for time in sent.chain(let_in).flatten() {
                 *time = now.min(*time);
-            }
-            for until in self.seen.values_mut() {
-                *until = (now + 2 * CLOCK_SKEW_SECS).min(*until);
             }
             for open in self.pending.values_mut() {
                 open.expires_at = (now + CODE_SECS).min(open.expires_at);

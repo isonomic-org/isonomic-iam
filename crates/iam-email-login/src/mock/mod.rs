@@ -91,6 +91,9 @@ pub struct MockService {
     sent: BTreeMap<String, Vec<Timestamp>>,
     accounts: BTreeMap<PrincipalId, Row>,
     emails: BTreeMap<String, PrincipalId>,
+    /// The identities whose managed key the kit took out, each with how
+    /// long its key log was then and its head.
+    left: BTreeMap<PrincipalId, (usize, Digest)>,
     outbox: Vec<Mail>,
     /// The calls that may come only once, by digest, with the last time
     /// the clock window takes them.
@@ -145,6 +148,7 @@ impl MockService {
             sent: BTreeMap::new(),
             accounts: BTreeMap::new(),
             emails: BTreeMap::new(),
+            left: BTreeMap::new(),
             outbox: Vec::new(),
             seen: BTreeMap::new(),
         }
@@ -233,7 +237,7 @@ impl MockService {
         let same = |p: &Pending| p.email == email && p.device == device;
         if let Some(open) = self.pending.values().find(|p| same(p)) {
             if self.now < open.resend_at {
-                return refuse(Refusal::TooSoon(open.resend_at));
+                return refuse(Refusal::TooSoon(open.resend_at - self.now));
             }
         }
         let times = self.sent.entry(email.clone()).or_default();
@@ -247,7 +251,6 @@ impl MockService {
         self.forget(|_, p| !same(p));
         let (code, salt) = (self.new_code(), self.random());
         let challenge = ChallengeId(self.random());
-        let (expires_at, resend_at) = (self.now + CODE_SECS, self.now + RESEND_SECS);
         self.pending.insert(
             challenge,
             Pending {
@@ -255,8 +258,8 @@ impl MockService {
                 device,
                 salt,
                 code: code_digest(&salt, &code),
-                expires_at,
-                resend_at,
+                expires_at: self.now + CODE_SECS,
+                resend_at: self.now + RESEND_SECS,
                 tries: CODE_TRIES,
                 stage: Stage::Open,
             },
@@ -268,8 +271,8 @@ impl MockService {
         });
         Ok(Answer::CodeSent {
             challenge,
-            expires_at,
-            resend_at,
+            expires_in: CODE_SECS,
+            resend_in: RESEND_SECS,
         })
     }
 
@@ -368,6 +371,14 @@ impl MockService {
         if state.id != id || !has_managed(&state, &key) || owned {
             return refuse(Refusal::BadLog);
         }
+        // An identity that left comes back with the log it left with or a
+        // longer one, so nobody it took out comes back with an older one.
+        if let Some((len, head)) = self.left.get(&id) {
+            let then = log.get(..*len).and_then(|log| replay(log, CHECKS).ok());
+            if then.is_none_or(|state| state.head != *head) {
+                return refuse(Refusal::NotAContinuation);
+            }
+        }
         let copy = AccountCopy {
             log: log.clone(),
             managed: key,
@@ -389,6 +400,7 @@ impl MockService {
         let Stage::Reserved(id, managed) = pending.stage else {
             return refuse(Refusal::NotVerified);
         };
+        self.left.remove(&id);
         self.emails.insert(pending.email.clone(), id.clone());
         self.accounts.insert(
             id,
