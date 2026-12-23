@@ -23,10 +23,10 @@
 use iam_account::managed::{
     admission_next, admit_entry, commit_managed_entry, managed, Handover, Joining,
 };
+use iam_account::notice::{Join, Shown};
 use iam_account::{
-    anchor_status, devices, new_computers, sign_out_entry, Account, AccountError, AccountKind,
-    Admission, Anchor, AnchorStatus, ChainStatus, Device, Email, Gate, JoinWay, Network, Reach,
-    Step, NEW_COMPUTER_NOTICE,
+    anchor_status, devices, sign_out_entry, Account, AccountError, AccountKind, Admission, Anchor,
+    AnchorStatus, ChainStatus, Email, Gate, JoinWay, Network, Reach, Step, NEW_COMPUTER_NOTICE,
 };
 use id_core::log::{BindingCheck, Commitment, Kind, Log, Op, State, DOMAIN};
 use id_core::{Digest, KeyAlg, Signer};
@@ -181,7 +181,7 @@ struct Engine {
     admissions: Vec<Admission>,
     signed_out_of: Option<Log>,
     closed: bool,
-    seen: Vec<Device>,
+    seen: Shown,
 }
 
 /// Everything a refused step must leave as it was.

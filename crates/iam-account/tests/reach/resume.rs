@@ -174,8 +174,8 @@ fn a_computer_that_joined_while_paused_is_shown_once_after_resume() {
     let shown = e.notices();
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].0, NEW_COMPUTER_NOTICE);
-    assert_eq!(shown[0].1.key, d2.public_key());
-    assert_eq!(shown[0].1.added_at, at);
+    assert_eq!(shown[0].1.computer, d2.public_key());
+    assert_eq!(shown[0].1.at, at);
     e.run(Path::ChainCheck).expect("check");
     assert!(e.notices().is_empty(), "not again once seen");
 }
