@@ -29,7 +29,9 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
+
+mod error;
+pub use error::LogError;
 
 /// The signing and hashing domain of log entries.
 pub const DOMAIN: &str = "log";
@@ -177,89 +179,6 @@ pub struct Entry {
     #[serde(rename = "at")]
     pub at: Timestamp,
 }
-
-/// Why a log was refused. Numbers are entry positions, from zero.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LogError {
-    Empty,
-    TooLong,
-    /// The entry does not decode, has the wrong version or position, adds a
-    /// key whose length does not match its scheme, or is too large to be
-    /// encoded.
-    Malformed(u64),
-    BadSignature(u64),
-    /// The entry does not follow the one before it.
-    BrokenChain(u64),
-    /// The first entry is not signed by a key it adds.
-    GenesisSigner,
-    /// The signer was not committed to by the previous entry.
-    NotCommitted(u64),
-    /// The entry commits again to the rotation key that signed it.
-    Reused(u64),
-    /// A device rotation key tried to change the recovery commitments.
-    RecoveryChanged(u64),
-    /// A binding has no checker, its proof does not verify, or it is in the
-    /// first entry.
-    Binding(u64),
-    /// The key store refused to sign.
-    Signing,
-    /// The log shown is not a continuation of the one accepted before. It
-    /// parts ways at entry `at`; `by_recovery` says whether the competing
-    /// entry was signed by a recovery key. A person decides what to do.
-    Fork {
-        at: u64,
-        by_recovery: bool,
-    },
-}
-
-impl fmt::Display for LogError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            LogError::Empty => write!(f, "the log has no entries"),
-            LogError::TooLong => write!(f, "the log has more than {MAX_ENTRIES} entries"),
-            LogError::Malformed(n) => write!(
-                f,
-                "entry {n} is malformed: it does not decode, has the wrong version or \
-                 position, adds a key of the wrong length, or is too large"
-            ),
-            LogError::BadSignature(n) => write!(f, "the signature of entry {n} does not verify"),
-            LogError::BrokenChain(n) => {
-                write!(f, "entry {n} does not follow the entry before it")
-            }
-            LogError::GenesisSigner => {
-                write!(f, "the first entry is not signed by a key it adds")
-            }
-            LogError::NotCommitted(n) => write!(
-                f,
-                "entry {n} is signed by a key the entry before it did not commit to"
-            ),
-            LogError::Reused(n) => write!(
-                f,
-                "entry {n} commits again to the rotation key that signed it"
-            ),
-            LogError::RecoveryChanged(n) => write!(
-                f,
-                "entry {n} changes the recovery keys but is signed by a device key"
-            ),
-            LogError::Binding(n) => write!(
-                f,
-                "entry {n} has a binding that has no checker, does not verify, or is in the \
-                 first entry"
-            ),
-            LogError::Signing => write!(f, "the key store refused to sign the entry"),
-            LogError::Fork { at, by_recovery } => {
-                let role = if *by_recovery { "recovery" } else { "device" };
-                write!(
-                    f,
-                    "the log parts ways with the one accepted before at entry {at}, \
-                     with an entry signed by a {role} key"
-                )
-            }
-        }
-    }
-}
-
-impl std::error::Error for LogError {}
 
 /// What a verified log says about its identity right now.
 #[derive(Clone, Debug, PartialEq, Eq)]
