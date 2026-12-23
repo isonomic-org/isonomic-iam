@@ -14,6 +14,7 @@ export interface Eip1193Provider {
 export type WalletProblem =
   | "none" // no wallet in this browser
   | "cancelled" // the person declined in the wallet
+  | "wrong_chain" // the wallet is on another chain and did not switch
   | "failed"; // the wallet answered with something else
 
 export class WalletError extends Error {
@@ -46,10 +47,25 @@ export class Wallet {
     return this.signature(await this.call("personal_sign", [hex, address]));
   }
 
-  /** Asks for the one signature that admits the key. */
+  /** Asks for the one signature that admits the key. Wallets refuse typed
+   * data for a chain they are not on, so it is asked to switch first. */
   async signAdmission(a: Admission): Promise<string> {
+    await this.switchChain(a.chainId);
     const data = JSON.stringify(typedData(a));
     return this.signature(await this.call("eth_signTypedData_v4", [a.wallet, data]));
+  }
+
+  private async switchChain(chainId: bigint): Promise<void> {
+    if (!this.provider) throw new WalletError("none");
+    const wanted = `0x${chainId.toString(16)}`;
+    const now = await this.call("eth_chainId", []);
+    if (typeof now === "string" && BigInt(now) === chainId) return;
+    try {
+      await this.provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: wanted }] });
+    } catch (e) {
+      if ((e as { code?: unknown } | null)?.code === 4001) throw new WalletError("cancelled");
+      throw new WalletError("wrong_chain");
+    }
   }
 
   private signature(v: unknown): string {

@@ -28,7 +28,7 @@ export const TEXT = {
   whichAccount: "Which account should the computer join?",
   walletWillSign:
     "Approving asks your wallet for one signature that lets this computer's key into the account.",
-  alreadyAdmitted: "This account already took the computer's key. Approving finishes the sign-in.",
+  alreadyAdmitted: "Your wallet has already signed for this account. Approving finishes the sign-in.",
   confirmTitle: "Let this computer in?",
   approve: "Approve",
   deny: "Deny",
@@ -38,15 +38,19 @@ export const TEXT = {
   openApp: "Open the app",
   deniedTitle: "Sign-in denied",
   deniedBody: "The computer was not let in. You can close this page.",
-  deniedAfterAdmission:
-    "The sign-in was denied, but the account had already taken this computer's key. Remove the computer in the Isonomic app.",
+  keyMayBeIn:
+    "Your wallet had already signed, so this computer's key may be in your account. If you do not want it there, remove the computer in the Isonomic app.",
   problemTitle: "This sign-in cannot go on",
+  maybeSignedIn:
+    "This code was already used, so the computer may be signed in. Check the app on the computer. If you do not want it signed in, remove it in the Isonomic app.",
   codeNotValid: "This code has expired or is not valid. Start the sign-in again on the computer.",
   signedOut: "Your sign-in here has ended. Open the link from the computer again.",
   emailCodeWrong: "That code did not work. Check the email and try again.",
   noWallet: "No wallet was found in this browser.",
   noAccount: "This wallet has no Isonomic account to join.",
   walletCancelled: "The wallet did not sign. Nothing was approved.",
+  walletWrongChain:
+    "Your wallet is on another network and could not switch. Choose the network of your Isonomic account in the wallet and try again.",
   walletFailed: "The wallet's answer could not be used. Nothing was approved.",
   walletRefused: "The wallet's sign-in was not accepted.",
   relayRefused: "The signed approval was refused. Nothing was approved.",

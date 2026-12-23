@@ -278,8 +278,72 @@ describe("wallet sign-in", () => {
     // Denying now cannot take the key back out, and the page says so.
     click("deny");
     await until("denied");
-    assert.ok(w.root.textContent.includes(TEXT.deniedAfterAdmission));
+    assert.equal(field("key-warning"), TEXT.keyMayBeIn);
     assert.equal(w.relay.submitted.length, 1);
+  });
+
+  it("says the key may be in when the sign-in ends after the admission", async () => {
+    w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
+    await open();
+    await signInByWallet();
+    w.privy.expire(w.computer.userCode);
+    click("approve");
+    await until("problem");
+    assert.equal(alert(), TEXT.codeNotValid);
+    assert.equal(field("key-warning"), TEXT.keyMayBeIn);
+  });
+
+  it("hands over the same signature again when the relay's answer was lost", async () => {
+    const other = "0x00000000000000000000000000000000000000b2";
+    w.relay.byWallet.set(w.wallet.address, [walletAccount(), walletAccount(other, 7n)]);
+    w.relay.loseNextAnswer = true;
+    await open();
+    await signInByWallet();
+    click("approve");
+    await waitFor(() => assert.equal(alert(), TEXT.unavailable));
+    assert.equal(w.root.querySelector('input[name="account"]'), null);
+    assert.equal(w.privy.verifyCalls.length, 0);
+    click("approve");
+    await until("go-back");
+    assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
+    assert.equal(w.relay.submitted.length, 1);
+  });
+
+  it("nothing can be pressed or changed while the wallet is asked", async () => {
+    const other = "0x00000000000000000000000000000000000000b2";
+    w.relay.byWallet.set(w.wallet.address, [walletAccount(), walletAccount(other, 7n)]);
+    let seen: boolean[] = [];
+    w.wallet.whileSigning = () => {
+      seen = [...w.root.querySelectorAll("button, input")].map((e) => e.hasAttribute("disabled"));
+    };
+    await open();
+    await signInByWallet();
+    click("approve");
+    await until("go-back");
+    assert.equal(seen.length, 4); // two accounts, Approve and Deny
+    assert.ok(seen.every((d) => d));
+    assert.equal(w.root.hasAttribute("aria-busy"), false);
+  });
+
+  it("switches a wallet that is on another chain", async () => {
+    w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
+    w.wallet.chainId = "0x1";
+    await open();
+    await signInByWallet();
+    click("approve");
+    await until("go-back");
+    assert.equal(w.wallet.chainId, "0x7a69");
+  });
+
+  it("names the network when the wallet cannot switch", async () => {
+    w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
+    w.wallet.chainId = "0x1";
+    w.wallet.cannotSwitch = true;
+    await open();
+    await signInByWallet();
+    click("approve");
+    await waitFor(() => assert.equal(alert(), TEXT.walletWrongChain));
+    assert.equal(w.relay.submitted.length, 0);
   });
 
   it("asks the relay again without a new sign-in when it could not be reached", async () => {
@@ -334,6 +398,18 @@ describe("deny", () => {
     );
     assert.equal((await w.computer.poll()).json.error, "access_denied");
     assert.equal(w.opened.length, 0);
+  });
+
+  it("says the computer may be signed in when the approval's answer was lost", async () => {
+    await open();
+    await signInByEmail();
+    w.privy.loseNextVerify = true;
+    click("approve");
+    await waitFor(() => assert.equal(alert(), TEXT.unavailable));
+    click("deny");
+    await until("problem");
+    assert.equal(alert(), TEXT.maybeSignedIn);
+    assert.equal((await w.computer.poll()).status, 200);
   });
 
   it("asks the wallet for nothing when denying", async () => {

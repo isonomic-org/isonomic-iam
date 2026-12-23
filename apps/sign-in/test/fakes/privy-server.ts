@@ -31,6 +31,8 @@ export class FakePrivy {
   readonly verifyCalls: { userCode: string; action: string; user: string }[] = [];
   /** Answers the next device_verify with a server error. */
   failNextVerify = false;
+  /** Does what the next device_verify asks, but answers with an error. */
+  loseNextVerify = false;
   private readonly tokens = new Map<string, string>(); // token -> user id
   private readonly nonces = new Set<string>();
   private server: Server | null = null;
@@ -170,6 +172,10 @@ export class FakePrivy {
         }
         g.status = action === "approve" ? "approved" : "denied";
         g.approver = user;
+        if (this.loseNextVerify) {
+          this.loseNextVerify = false;
+          return send(503, { error: "unavailable" });
+        }
         return send(200, { success: true });
       }
       default:

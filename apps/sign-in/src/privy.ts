@@ -110,7 +110,9 @@ export class HttpPrivy implements PrivyAuth {
       throw new PrivyError("unavailable");
     }
     if (res.status === 401) throw new PrivyError("signed_out", 401);
-    if (res.status >= 400 && res.status < 500) throw new PrivyError(on4xx, res.status);
+    // Only these say something about what was sent. A rate limit or a
+    // timeout does not make a good code bad.
+    if ([400, 404, 409, 410, 422].includes(res.status)) throw new PrivyError(on4xx, res.status);
     if (!res.ok) throw new PrivyError("unavailable", res.status);
     const text = await res.text();
     if (!text) return {};

@@ -5,7 +5,7 @@
 // one explicit Approve or Deny, then back to the app.
 
 import { type Address, checksumAddress } from "./address.ts";
-import { type Admission, recoverSigner } from "./admission.ts";
+import { type Admission, recoverSigner, type SignedAdmission } from "./admission.ts";
 import { type Config, isTestConfig } from "./config.ts";
 import { h } from "./dom.ts";
 import { TEXT } from "./messages.ts";
@@ -49,8 +49,11 @@ export class SignInPage {
   private request: SignInRequest | null = null;
   private fp = "";
   private busy = false;
-  /** The admission the relay has taken. From then on the account is settled. */
-  private admitted: Admission | null = null;
+  /** The admission handed to the relay, and whether the relay said it took it.
+   * From then on the account is settled: the key may be in it already. */
+  private handed: { signed: SignedAdmission; taken: boolean } | null = null;
+  /** An approval was sent to Privy and its answer was lost. */
+  private approveUnknown = false;
 
   private readonly d: PageDeps;
   constructor(deps: PageDeps) {
@@ -76,7 +79,13 @@ export class SignInPage {
   }
 
   private problem(text: string): void {
-    this.show("problem", h("h1", {}, TEXT.problemTitle), h("p", { role: "alert" }, text));
+    this.show("problem", h("h1", {}, TEXT.problemTitle), h("p", { role: "alert" }, text), this.keyWarning());
+  }
+
+  /** Said wherever a sign-in ends without the computer signed in, once the
+   * key may be in the account: only the app can take it out again. */
+  private keyWarning(): HTMLElement | null {
+    return this.handed && h("p", { "data-field": "key-warning" }, TEXT.keyMayBeIn);
   }
 
   private asking(): HTMLElement {
@@ -195,7 +204,7 @@ export class SignInPage {
       );
     }
     const picker =
-      who.method === "wallet" && who.choices.length > 1 && !this.admitted
+      who.method === "wallet" && who.choices.length > 1 && !this.handed
         ? h(
             "fieldset",
             {},
@@ -225,7 +234,7 @@ export class SignInPage {
       h("dl", {}, ...rows),
       picker,
       who.method === "wallet" &&
-        h("p", { class: "hint" }, this.admitted ? TEXT.alreadyAdmitted : TEXT.walletWillSign),
+        h("p", { class: "hint" }, this.handed ? TEXT.alreadyAdmitted : TEXT.walletWillSign),
       error && h("p", { role: "alert" }, error),
       h(
         "button",
@@ -263,10 +272,16 @@ export class SignInPage {
   private async once(f: () => Promise<void>): Promise<void> {
     if (this.busy) return;
     this.busy = true;
+    // Nothing on the page can be changed or pressed until the step is over, so
+    // a click is never dropped unseen and what is shown is what is signed.
+    // Every step ends by drawing the page again.
+    this.d.root.setAttribute("aria-busy", "true");
+    for (const el of this.d.root.querySelectorAll("button, input")) el.setAttribute("disabled", "");
     try {
       await f();
     } finally {
       this.busy = false;
+      this.d.root.removeAttribute("aria-busy");
     }
   }
 
@@ -347,14 +362,9 @@ export class SignInPage {
       // The page may have been open a while: nothing is signed for a request
       // that has expired since.
       if (this.expired()) return this.problem(TEXT.request.expired);
-      // An admission the relay already took is not asked for again when
-      // only the approval failed.
-      if (who.method === "wallet" && !this.took(who)) {
+      if (who.method === "wallet" && !this.handed?.taken) {
         try {
-          const admission = await this.admit(who);
-          // The wallet may have been slow to answer.
-          if (!admission) return this.problem(TEXT.request.expired);
-          this.admitted = admission;
+          if (!(await this.admit(who))) return this.problem(TEXT.request.expired);
         } catch (e) {
           return this.confirm(who, walletText(e));
         }
@@ -367,22 +377,27 @@ export class SignInPage {
     return this.request!.expires <= this.d.now();
   }
 
-  /** Whether the relay has taken this very admission: the same account, wallet
-   * and number. */
-  private took(who: Extract<SignedIn, { method: "wallet" }>): boolean {
-    const a = this.admitted;
-    return (
-      a !== null &&
-      a.account === who.chosen.account &&
-      a.wallet === who.wallet &&
-      a.sequence === who.chosen.nextSequence
-    );
+  /** Asks the wallet for the one signature that admits the computer's key,
+   * checks who signed it, and hands it to the relay. If the relay's answer
+   * was lost before, the same signature is handed over again. False, with
+   * nothing handed over, when the request expired while the wallet was
+   * asked. */
+  private async admit(who: Extract<SignedIn, { method: "wallet" }>): Promise<boolean> {
+    const signed = this.handed?.signed ?? (await this.sign(who));
+    if (this.expired()) return false;
+    this.handed = { signed, taken: false };
+    try {
+      await this.d.relay.submit(signed);
+    } catch (e) {
+      // A refusal is an answer: the key is not in, and the account is free.
+      if (e instanceof RelayError && e.problem === "refused") this.handed = null;
+      throw e;
+    }
+    this.handed.taken = true;
+    return true;
   }
 
-  /** Asks the wallet for the one signature that admits the computer's key,
-   * checks who signed it, and hands it to the relay. Null, with nothing
-   * handed over, when the request expired while the wallet was asked. */
-  private async admit(who: Extract<SignedIn, { method: "wallet" }>): Promise<Admission | null> {
+  private async sign(who: Extract<SignedIn, { method: "wallet" }>): Promise<SignedAdmission> {
     const r = this.request!;
     const deadline = Math.min(this.d.now() + this.d.config.admissionSeconds, r.expires);
     const admission: Admission = {
@@ -395,9 +410,7 @@ export class SignInPage {
     };
     const signature = await this.d.wallet.signAdmission(admission);
     if (recoverSigner(admission, signature) !== who.wallet) throw new WalletError("failed");
-    if (this.expired()) return null;
-    await this.d.relay.submit({ admission, signature });
-    return admission;
+    return { admission, signature };
   }
 
   private verify(who: SignedIn, action: VerifyAction): Promise<void> {
@@ -408,15 +421,22 @@ export class SignInPage {
     try {
       await this.d.privy.deviceVerify(who.session, this.request!.userCode, action);
     } catch (e) {
-      if (e instanceof PrivyError && e.problem === "code_not_valid") return this.problem(TEXT.codeNotValid);
-      if (e instanceof PrivyError && e.problem === "signed_out") return this.problem(TEXT.signedOut);
+      const problem = e instanceof PrivyError ? e.problem : "unavailable";
+      // A code is used once. If an approval's answer was lost, a refused code
+      // may mean that approval went through.
+      if (problem === "code_not_valid") {
+        return this.problem(this.approveUnknown ? TEXT.maybeSignedIn : TEXT.codeNotValid);
+      }
+      if (problem === "signed_out") return this.problem(TEXT.signedOut);
+      if (action === "approve") this.approveUnknown = true;
       return this.confirm(who, TEXT.unavailable);
     }
     if (action === "deny") {
       return this.show(
         "denied",
         h("h1", {}, TEXT.deniedTitle),
-        h("p", {}, this.admitted ? TEXT.deniedAfterAdmission : TEXT.deniedBody),
+        h("p", {}, TEXT.deniedBody),
+        this.keyWarning(),
       );
     }
     await this.finished();
@@ -427,6 +447,7 @@ function walletText(e: unknown): string {
   if (e instanceof WalletError) {
     if (e.problem === "cancelled") return TEXT.walletCancelled;
     if (e.problem === "none") return TEXT.noWallet;
+    if (e.problem === "wrong_chain") return TEXT.walletWrongChain;
     return TEXT.walletFailed;
   }
   if (e instanceof PrivyError && e.problem === "wallet_refused") return TEXT.walletRefused;

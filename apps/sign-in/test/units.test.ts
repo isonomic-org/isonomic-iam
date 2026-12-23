@@ -290,6 +290,8 @@ describe("the relay over HTTP", () => {
       );
     assert.equal(await problem(reply(400, {})), "refused");
     assert.equal(await problem(reply(503, {})), "unavailable");
+    assert.equal(await problem(reply(408, {})), "unavailable");
+    assert.equal(await problem(reply(429, {})), "unavailable");
     assert.equal(await problem(reply(200, { accounts: [{ account: "x" }] })), "unavailable");
     assert.equal(
       await problem(async () => {
@@ -328,5 +330,8 @@ describe("Privy over HTTP", () => {
     assert.equal(await problem(400), "code_not_valid");
     assert.equal(await problem(401), "signed_out");
     assert.equal(await problem(500), "unavailable");
+    // Neither says anything about the code.
+    assert.equal(await problem(408), "unavailable");
+    assert.equal(await problem(429), "unavailable");
   });
 });

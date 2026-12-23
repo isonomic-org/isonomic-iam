@@ -101,7 +101,9 @@ the app then joins the account with the email code is in
    wallet's address or to have one workspace: if there are more, the
    person picks one. The page shows the **wallet** and the **account** on
    separate lines, even where they are the same address today.
-3. On **Approve**, the wallet is asked for one typed-data signature
+3. On **Approve**, the wallet is asked to switch to the account's chain if
+   it is on another, since wallets refuse typed data for a chain they are
+   not on, and then for one typed-data signature
    (EIP-712, `eth_signTypedData_v4`) that admits the computer's key. The
    page checks the signature recovers to the wallet, hands it to the
    relay, and only then calls `device_verify` with `approve`. If the person
@@ -109,10 +111,17 @@ the app then joins the account with the email code is in
    relay and the computer keeps waiting, so they can try again or deny.
    If the relay took the signature but the approval itself failed, trying
    again approves without asking the wallet a second time, and the account
-   can no longer be changed: the key would end up in both.
-4. **Deny** asks the wallet for nothing. If the relay had already taken the
-   admission, denying cannot take the key back out, and the page says to
-   remove the computer in the app.
+   can no longer be changed: the key would end up in both. If the relay's
+   answer is lost, the page hands over the same signature again.
+4. **Deny** asks the wallet for nothing. If the admission was already handed
+   over, denying cannot take the key back out, and the page says to remove
+   the computer in the app. It says the same wherever the sign-in ends
+   without the computer signed in: an expired code, or a session that ended.
+
+While a step runs, every button and choice on the page is disabled. A code
+is used once, so if the answer to an approval is lost and the code is then
+refused, the page says the computer may be signed in rather than that the
+code was wrong.
 
 Approve checks the request's expiry again, before the wallet is asked and
 before the signature is handed over, since the page may have been open for a
@@ -145,7 +154,9 @@ and changes with the relay, which is separate work:
 
 - `GET <relayUrl>/v1/accounts?wallet=0x…` returns
   `{"accounts": [{"account", "wallet", "next_sequence", "label"?}]}`.
-- `POST <relayUrl>/v1/admissions` with `{"typed_data", "signature"}`.
+- `POST <relayUrl>/v1/admissions` with `{"typed_data", "signature"}`. The
+  same admission sent twice must succeed twice and count once, and a `4xx`
+  other than `408` and `429` must mean it was not taken.
 
 Tests use a fake relay that keeps what it is handed and refuses a
 signature its wallet did not make.
@@ -223,7 +234,8 @@ Ed25519 key. Both sign-ins run end to end, from the computer's device
 code to its token. Also covered: deny, an expired request, a code that
 expires at Privy, a wrong code, a link whose code does not match its
 request, a cancelled signature, a signature from another wallet, a
-swapped device key, the "go back to the app" state, and the EIP-712
+swapped device key, a lost answer from the relay or from
+`device_verify`, a wallet on another chain, the "go back to the app" state, and the EIP-712
 hash against the example in the EIP. `test/vectors.txt` holds the
 fingerprints and a signed request that the page's tests and
 `crates/id-core/tests/sign_in.rs` both check. CI runs the lint (Biome), the type

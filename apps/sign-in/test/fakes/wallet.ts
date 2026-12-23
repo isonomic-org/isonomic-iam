@@ -18,7 +18,10 @@ export class FakeWallet implements Eip1193Provider {
   declineTypedData = false;
   declineConnect = false;
   /** Runs while the person is looking at the typed data. */
-  whileSigning: () => void = () => {};
+  whileSigning: () => void | Promise<void> = () => {};
+  chainId = "0x7a69";
+  /** Does not know any other chain. */
+  cannotSwitch = false;
   /** Signs typed data with this key instead of its own. */
   typedDataKey: Uint8Array | null = null;
   lastTypedData: Record<string, unknown> | null = null;
@@ -35,6 +38,12 @@ export class FakeWallet implements Eip1193Provider {
       case "eth_requestAccounts":
         if (this.declineConnect) throw { code: 4001, message: "User rejected the request." };
         return [this.address];
+      case "eth_chainId":
+        return this.chainId;
+      case "wallet_switchEthereumChain":
+        if (this.cannotSwitch) throw { code: 4902, message: "Unrecognized chain ID." };
+        this.chainId = (params[0] as { chainId: string }).chainId;
+        return null;
       case "personal_sign": {
         const msg = new TextDecoder().decode(hexToBytes(String(params[0]).slice(2)));
         return sign(personalHash(msg), this.secret);
@@ -44,7 +53,10 @@ export class FakeWallet implements Eip1193Provider {
         if (this.declineTypedData) throw { code: 4001, message: "User rejected the request." };
         const t = JSON.parse(String(params[1]));
         this.lastTypedData = t;
-        this.whileSigning();
+        // As real wallets do: typed data for another chain is refused.
+        if (BigInt(t.domain.chainId) !== BigInt(this.chainId))
+          throw { code: -32603, message: "Chain mismatch" };
+        await this.whileSigning();
         return sign(
           eip712Hash(t.types, t.primaryType, t.domain, t.message),
           this.typedDataKey ?? this.secret,

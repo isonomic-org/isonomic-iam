@@ -11,6 +11,8 @@ export class FakeRelay implements Relay {
   readonly byWallet = new Map<Address, AccountChoice[]>();
   /** Cannot be reached the next time it is asked for accounts. */
   failNextAccounts = false;
+  /** Takes the next admission, but its answer never arrives. */
+  loseNextAnswer = false;
 
   async accounts(wallet: Address): Promise<AccountChoice[]> {
     if (this.failNextAccounts) {
@@ -24,6 +26,10 @@ export class FakeRelay implements Relay {
     if (recoverSigner(signed.admission, signed.signature) !== signed.admission.wallet) {
       throw new RelayError("refused");
     }
-    this.submitted.push(signed);
+    if (!this.submitted.some((s) => s.signature === signed.signature)) this.submitted.push(signed);
+    if (this.loseNextAnswer) {
+      this.loseNextAnswer = false;
+      throw new RelayError("unavailable");
+    }
   }
 }

@@ -10,7 +10,7 @@
   a swapped key is refused. A wallet signs one EIP-712 admission (not
   frozen) for a relay interface; account and wallet stay separate fields.
 - No live Privy app id yet (a marked test value); whether `device_verify`
-  takes a wallet login's token is unconfirmed. 44 tests against fakes; CI
+  takes a wallet login's token is unconfirmed. 50 tests against fakes; CI
   job `sign-in page`.
 - An expired request is refused again on Approve, also while the wallet is
   open. Once the relay has taken an admission the account is settled, and

@@ -33,7 +33,10 @@ export class RelayError extends Error {
 export interface Relay {
   /** The accounts `wallet` can sign admissions for. */
   accounts(wallet: Address): Promise<AccountChoice[]>;
-  /** Hands over a signed admission. Resolves once the relay has taken it. */
+  /** Hands over a signed admission. Resolves once the relay has taken it.
+   * Handing over the same one again must resolve too: when an answer is
+   * lost, the page sends it a second time. `refused` means it was not
+   * taken. */
   submit(signed: SignedAdmission): Promise<void>;
 }
 
@@ -78,7 +81,9 @@ export class HttpRelay implements Relay {
     } catch {
       throw new RelayError("unavailable");
     }
-    if (res.status >= 400 && res.status < 500) throw new RelayError("refused");
+    // A timeout or a rate limit is not an answer about the admission.
+    const refused = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
+    if (refused) throw new RelayError("refused");
     if (!res.ok) throw new RelayError("unavailable");
     return res;
   }
