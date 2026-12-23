@@ -14,9 +14,32 @@ pub struct Reach {
     pub only_this_device: bool,
 }
 
-/// An account step that may need the network.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Step {
+/// Declares [`Step`] and [`Step::ALL`] from one list, so that a step
+/// added to the enum is in `ALL` too.
+macro_rules! steps {
+    ($($(#[$doc:meta])* $step:ident,)+) => {
+        /// An account step that may need the network.
+        ///
+        /// The account's own methods (such as [`crate::Account::admit`] or
+        /// [`crate::Account::change_email`]) do not take a [`Reach`]: the
+        /// code that calls them asks [`Reach::gate`] for the step first.
+        /// More steps may be added, so a `match` outside this crate needs
+        /// a wildcard arm.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[non_exhaustive]
+        pub enum Step {
+            $($(#[$doc])* $step,)+
+        }
+
+        impl Step {
+            /// Every step, in the order declared, so that none is left
+            /// without a gate.
+            pub const ALL: &'static [Step] = &[$(Step::$step,)+];
+        }
+    };
+}
+
+steps! {
     /// A background read of the account's head on the chain, and the fetch
     /// of newer entries that follows it when this computer is behind.
     ChainCheck,
@@ -58,18 +81,6 @@ pub enum Gate {
 }
 
 impl Step {
-    /// Every step, so that none is left without a gate.
-    pub const ALL: [Step; 8] = [
-        Step::ChainCheck,
-        Step::SignIn,
-        Step::SignOut,
-        Step::LinkWallet,
-        Step::ChangeEmail,
-        Step::SetStrict,
-        Step::Approve,
-        Step::Close,
-    ];
-
     /// True for the one step nobody asks for: it pauses quietly. Every
     /// other step is a person's, and waits for the switch to be off.
     pub fn is_background(self) -> bool {
