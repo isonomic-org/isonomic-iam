@@ -175,12 +175,13 @@ fn account_kinds_and_chain_lines_show_their_labels() {
 }
 
 #[test]
-fn a_refusal_by_the_key_log_carries_its_cause() {
+fn a_refusal_by_the_key_log_converts_and_reads_as_itself() {
     let refused = LogError::NotCommitted(4);
     let e = AccountError::from(refused.clone());
     assert_eq!(e, AccountError::Log(refused.clone()));
-    let source = e.source().expect("the key log's refusal");
-    assert_eq!(source.to_string(), refused.to_string());
+    assert_eq!(e.to_string(), refused.to_string());
+    // Shown as itself, so it is not also given as a source.
+    assert!(e.source().is_none());
     assert!(AccountError::NotManaged.source().is_none());
     assert!(AccountError::BadEmail.source().is_none());
 }

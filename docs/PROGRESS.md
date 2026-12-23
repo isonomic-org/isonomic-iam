@@ -1,5 +1,177 @@
 # Progress
 
+## 23 Dec 2026, clearer names and helpers in the account crate's API
+
+- Added, nothing removed: `Email` reads through `FromStr` and `TryFrom`;
+  `AccountKind` and `ChainStatus` implement `Display`; `AccountError`
+  converts from `LogError`; `Account::sign_in_with_email_checked` checks
+  the key log; `managed::admit_computer` works out the commitments;
+  `sign_out_next` gives the ones `sign_out_entry` takes; `Reach::EVERYWHERE`,
+  `Reach::ONLY_THIS_DEVICE`, `Gate::is_go`, `SignInMethods::is_empty`;
+  `#[must_use]` on pure functions.
+- Deprecated, still forwarding: `Account::strict` (now `strict_sign_in`),
+  `Account::set_strict` (now `with_strict_sign_in`), `managed::managed`
+  (now `managed::commitment`).
+- Known limit: `sign_in_with_email_checked` cannot tell the managed key
+  from a computer's own rotation key, as the log names neither.
+- Left for a breaking release: `#[non_exhaustive]` on `AccountError`,
+  clearer names for `Handover`'s fields, and `sign_out_entry` checking
+  that its commitments drop only the signer's.
+
+## 14 Dec 2026, the account crate under generated cases
+
+- `iam-account` gets tests over generated cases with fixed seeds:
+  `email_props.rs` reads 20,000 generated texts as email addresses;
+  `account_props.rs` holds the join rule, strict sign-in, wallet linking
+  and "Only this device" to plain models over random histories of account
+  changes; `managed_props.rs` mutates the
+  managed key's entries one commitment at a time, on accounts of one to
+  four computers, and checks each change beyond the step is refused with
+  nothing appended.
+- Fixed: an email address is also limited to 254 bytes once its domain is
+  in lower case, which can take more bytes than the domain as typed.
+- Fixed: an email account can unlink its wallet once the key log binds
+  another wallet in its place; only the linked wallet still bound holds the
+  unlink back.
+
+## 14 Dec 2026, the key log held to a model
+
+- `crates/id-recovery/tests/key_log_model.rs` (an integration test split
+  into `tests/key_log_model/{model,world,planner}.rs`, run on every CI
+  run, with a fixed seed): 32 random lives of a key
+  log, each about 40 attempted entries (appends, rotations, revocations,
+  recoveries from the kit, and faults), judged by a plain model that keeps
+  numbers and knows no keys. The log accepts and refuses exactly what the
+  model does, with the same error, and agrees on signing keys, commitments,
+  owner, wallet, the kit's next key, every replayed prefix, and which role
+  signed each side of a fork.
+- The log and the model agreed everywhere; no library code changed.
+- The key-log rules behind the signature check are covered by this
+  integration test, not by fuzzing.
+- Known limit: a rotation key that signed an earlier entry can be committed
+  to again by a later one. The log refuses only an entry that commits to
+  its own signer (rule 3); that owners use each key once is their
+  practice, not a check.
+
+## 14 Dec 2026, account export and import
+
+- `AccountState::export` writes what a computer keeps about its account to
+  one versioned file: the key log, the kind of account, the email address,
+  the linked wallet, strict sign-in, "Only this device" and the managed
+  key's fingerprint. No private key and no recovery words; the format has
+  no field for one.
+- `AccountState::import` verifies the log from its first entry and replays
+  the settings through the account's own steps, so a file can only bring
+  back a state those steps reach for that log. Another version is refused
+  by name; version 1 refuses unknown fields.
+- Every export refusal has a fixed code (`code()`), as every other
+  `iam-account` error has; one raised by the key log or an account step has
+  that one's code.
+- The format is in `docs/account-export.md`; one export of each kind is
+  pinned in `crates/iam-account/tests/vectors/exports.txt`. No frozen format changes.
+
+## 14 Dec 2026, benchmarks
+
+- `iam-bench`: benchmarks of appending to and verifying a key log, making
+  and opening a recovery kit, and signing in (email sign-in, a new
+  computer let in with the email code, connecting a wallet, reading the
+  account's computers). Baseline numbers in `docs/benchmarks.md`.
+  Run with `cargo bench -p iam-bench`.
+- `Directory::accept` verifies only the new entries of a continuation of a
+  log it knows: one more entry on a 256-entry log went from 15 ms to
+  0.24 ms. Its answers do not change: known bindings are checked again
+  with the checkers passed in, and entries whose bytes differ from the
+  ones it accepted, signature included, are verified in full. `Directory`
+  moved to its own file, `crates/id-core/src/log/directory.rs`. Tested in
+  `crates/id-core/tests/directory.rs`.
+
+## 14 Dec 2026, the signed notice of a new computer
+
+- `iam_account::notice`: a computer can be sent a signed notice that a new
+  computer joined its account, before it next reads the log. The notice
+  names the account, the entry that added the computer (position and
+  digest), the computer's device key and what it brought (email code,
+  recovery kit or an approval). It travels in the signed envelope under
+  the domain `sign-in-notice`.
+- `verify_notice` checks it against the verified log the computer holds:
+  signature, account, that the log holds that very entry, that the entry
+  brings that key in, that it can have been signed that way (a recovery
+  key for the kit, a device-role key otherwise), and that the notice's
+  signer was a device key of the account once the entry was written. A
+  notice about an entry not read yet says so (`AheadOfLog`), to be checked
+  again after the log is read.
+- `joins` reads the same joins from the log alone. `Shown` remembers each
+  join by its entry and key, so one is shown once whether it came as a
+  notice, as several, or from the log, and a computer is never shown its
+  own arrival.
+- A notice's signer is judged at the entry: a computer removed since can
+  still tell of a join made while it was in the account, and of none
+  after. The format and the order of the checks are in `docs/spec.md`.
+- `new_computers`, which compared lists of keys, is retired: it missed a
+  key that left and came back between two reads. `Shown` decides when the
+  notice is shown.
+- Every notice refusal has a fixed code (`code()`). The fuzz target signs
+  fuzzed fields with the account's own keys, so every refusal after the
+  signature is reached.
+- No frozen format changes: the notice is a new format of its own, at
+  version 1.
+
+## 14 Dec 2026, stricter CI
+
+- `cargo deny` checks advisories, licences, sources and bans. The bans
+  allow-list is `docs/deps-allow.txt`, appended to `deny.toml` in CI, so
+  there is still one list.
+- The workspace is built on its `rust-version` (1.86), and the docs are
+  built with warnings as errors. Both use the build cache.
+- No semver check: no crate is published.
+- RUSTSEC-2026-0387, timing leaks in crypto-bigint 0.5 through k256 and
+  p256 0.13, is ignored with its reason in `deny.toml`. The fix needs the
+  0.14 line of both, a change of its own.
+- serde, serde_core and serde_derive move from the yanked 1.0.229 to
+  1.0.230. CI stops if `[bans]` is not the last table of `deny.toml`, and
+  trims spaces around each name of the allow-list, as the test does.
+
+## 14 Dec 2026, the managed key proposed for version 2
+
+- The branch `iam12-managed-key-spec` adds the managed key of an email
+  account to the version 2 proposal: its name in the log, the entry at
+  email sign-in, the entry and statement that add a computer, and its
+  removal by a recovery key, with draft vectors. Nothing on `main` changes
+  format or code.
+- `isonomic-contracts` is still private, so the account's address and
+  operations still wait, and `CONTRACTS_REF` stays at `9fe3a41`.
+
+## 14 Dec 2026, tighter dependency features
+
+- Shared dependencies are built without their default features: only
+  `alloc`, `derive` and `ecdsa` are switched on where they are used.
+  `once_cell` leaves `Cargo.lock` and the allow-list.
+- The fuzz crate forbids `unsafe` as the workspace does.
+- Member crates take their licence from the workspace. No dependency was
+  unused and no behaviour changes.
+
+## 14 Dec 2026, the account crate documented
+
+- Every public item of `iam-account` has rustdoc, and the crate warns on a
+  missing one (`missing_docs`), which the clippy check turns into a
+  failure. Each function that can refuse lists its errors, and the crate
+  page has a table of where to look and an example that runs as a test.
+- `docs/accounts.md` explains accounts in product terms: local, email and
+  wallet accounts, adding a new computer, Strict sign-in, why the recovery
+  kit comes first, "Only this device", signing out and the chain line.
+
+## 14 Dec 2026, the vectors checked by a second implementation
+
+- `vectors/crosscheck.py` reads every line of `vectors/v1`, `vectors/kit`
+  and `vectors/stream` with code that shares nothing with the crates: its
+  own CBOR reader, signature checks, key-log rules, grant chain, phrase and
+  key derivation and row chain, written from `docs/spec.md` with the Python
+  standard library. A line it does not know, a missing line or a new
+  directory fails it.
+- `crates/id-check/tests/crosscheck.rs` runs it in `cargo test`, has it
+  change every line in turn to show each change is caught, and needs
+  `python3` on the path. No vector and no crate changed.
+
 ## 14 Dec 2026, the managed key's entries made exact
 
 - `managed::admit_entry` takes the joining computer's device key and its

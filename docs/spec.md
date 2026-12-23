@@ -1,9 +1,11 @@
 # Specification
 
-What the Isonomic IAM crates promise. **Version 1 is frozen** as of 15 Nov 2026.
+What the IAM crates promise. **Version 1 is frozen** since 15 Nov 2026.
 `vectors/v1/vectors.txt` holds real key logs and grants as bytes, with the
 IDs and the decision they must produce; every later version must still
 decode and verify them to the same answers (`crates/id-check/tests/vectors.rs`).
+`vectors/crosscheck.py`, sharing no code with the crates, checks every line
+under `vectors/` against this document (`crates/id-check/tests/crosscheck.rs`).
 A change to a format, the ID rule or the check function needs the label
 `needs-master`.
 
@@ -41,13 +43,16 @@ Everything signed or hashed is framed first:
 "isonomic-id/v1/" + domain + 0x00 + message
 ```
 
-The domain names the purpose (`log`, `grant`, `key`, and the later
-`approval`, `transfer`, `row-data`, `row` and `checkpoint`), so a signature
-or digest made for one purpose is never valid for another.
+The domain names the purpose (`log`, `grant`, `key`, and later
+`approval`, `transfer`, `sign-in-notice`, `row-data`, `row` and
+`checkpoint`), so a signature or digest made for one purpose is never valid
+for another.
 
 ## Encoding
 
-CBOR, at most 64 KiB, at most 32 levels deep, no trailing bytes.
+CBOR, at most 64 KiB, at most 32 levels deep, no trailing bytes. The limit
+is on the whole envelope: a payload whose envelope would be larger is refused
+when it is signed, so everything signed can be stored and read back.
 
 Signatures and IDs are computed over bytes exactly as received. Nothing is
 re-encoded before it is verified, so no two encoders ever have to agree byte
@@ -112,7 +117,8 @@ replaces what it knew; an older copy changes nothing; a log that parts ways
 with the known one is refused as a fork, with the position and whether the
 competing entry was signed by a recovery key. A person decides what to do
 with a fork. Nothing switches branches on its own. `Directory::version`
-goes up whenever what it knows changes.
+goes up with each change. Entries already accepted, signature included,
+only have their bindings checked again.
 
 What this does not stop: someone holding an unused rotation key from a lost,
 unlocked device can show a forged branch to a verifier that has never seen
@@ -128,8 +134,8 @@ key log and its rules above do not change, and a log that verifies still
 verifies.
 
 A consent is an owner's signed agreement to one change of owner, in the
-envelope under the domain `transfer`. Its ID is the digest of its payload.
-It is not part of the frozen version 1 formats.
+envelope under the domain `transfer`. It is not part of the frozen version 1
+formats.
 
 | Field | Meaning |
 | --- | --- |
@@ -204,9 +210,10 @@ frozen version 1 formats; `vectors/kit/vectors.txt` pins what it derives.
 
 - **Words.** The standard 2048-word English list and checksum: 256 random
   bits, then the first 8 bits of their SHA-256, in 24 groups of 11 bits, one
-  word each. Case and spacing are ignored when a phrase is read. A phrase
-  with the wrong count, a word off the list or a failed checksum is refused;
-  the error names a position, never a word.
+  word each. Case and spacing are ignored when a phrase is read; only the
+  letters a to z, in either case, count as letters. A phrase with the wrong
+  count, a word off the list or a failed checksum is refused; the error
+  names a position, never a word.
 - **Seed.** The 256 bits are the seed. Nothing is stretched and there is no
   passphrase.
 - **Recovery keys.** Key `i` is the Ed25519 key whose 32-byte seed is
@@ -314,16 +321,16 @@ something its parent did not cover grants nothing.
 
 There is no policy engine. Shared workspaces add one lookup,
 `World::is_member(who, group)`, so a grant issued to a team is usable by its
-members. Callers do not change.
+members.
 
 ### Approvals
 
 An approval is a principal's signed "yes" to one use of a chain that says
 "ask first". It is a format of its own, in the envelope under the domain
-`approval`, and its ID is the digest of its payload, as for grants. It is
-not part of the frozen version 1 formats, and it does not change the check
-function: the check still reads the request's `approved` flag, and a host
-sets that flag only for an approval that passes `verify_approval`.
+`approval`. It is not part of the frozen version 1 formats, and it does not
+change the check function: the check still reads the request's `approved`
+flag, and a host sets that flag only for an approval that passes
+`verify_approval`.
 
 | Field | Meaning |
 | --- | --- |
@@ -361,6 +368,41 @@ is used and the host stops. It keeps the record until the approval or the
 chain expires, whichever is first. The approval covers reading the sources
 of derived data within the same request.
 
+### Sign-in notices
+
+A sign-in notice tells a computer that a new one joined its account,
+before it next reads the key log. It is in the envelope under the domain
+`sign-in-notice`, not part of the frozen version 1 formats.
+
+| Field | Meaning |
+| --- | --- |
+| `v` | Version, 1 |
+| `acct` | The account |
+| `seq` | The position of the log entry that added the computer |
+| `entry` | That entry's ID |
+| `key` | The new computer's device key |
+| `way` | What it brought: 1 the email code, 2 the recovery kit, 3 an approval |
+
+The new computer or another in the account signs it with its device key.
+`verify_notice(log, notice)` checks it against the verified log held, in
+this order, and the first failure is the answer:
+
+1. Its signature verifies.
+2. `acct` is the log's identity.
+3. The log reaches `seq` (else `AheadOfLog`: read the log, check again).
+4. The log's entry at `seq` has the ID `entry`.
+5. That entry leaves `key` a device key it was not before.
+6. The entry fits `way`: the kit signs with a recovery-role key, the
+   email code and an approval with a device-role key.
+7. The notice's signer was a device key of the account once that entry was
+   written, the new computer included.
+
+The signer is judged at the entry, not at the log's end: a computer
+removed since can still tell of a join made while it was in the account,
+and of none after. A notice says nothing the log does not. Each join is
+shown once, named by the entry's ID and the key's fingerprint, whether it
+is told by notices or read in the log.
+
 ### Checking the same chain again
 
 `ChainCache::check` gives the same answer as `check`, but remembers chains
@@ -396,8 +438,7 @@ zero bytes for row 0: always 88 bytes. Rows can be dropped later and the
 chain still checked from digests. Where data is encrypted, the stored bytes
 are the encrypted ones.
 
-A checkpoint is in the envelope under `checkpoint`; its ID is the digest of
-its payload.
+A checkpoint is in the envelope under `checkpoint`.
 
 | Field | Meaning |
 | --- | --- |
