@@ -107,6 +107,8 @@ the app then joins the account with the email code is in
    relay, and only then calls `device_verify` with `approve`. If the person
    cancels in the wallet, nothing is approved: no signature reaches the
    relay and the computer keeps waiting, so they can try again or deny.
+   If the relay took the signature but the approval itself failed, trying
+   again approves without asking the wallet a second time.
 4. **Deny** asks the wallet for nothing.
 
 ### The admission (not frozen)

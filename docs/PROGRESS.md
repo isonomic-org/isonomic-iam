@@ -14,7 +14,7 @@
   interface. Account and wallet stay separate fields.
 - No live Privy app id yet: `config.json` holds a marked test value.
   Whether `device_verify` takes a wallet login's token is unconfirmed.
-- 37 tests against a fake Privy, wallet and relay; CI job `sign-in page`.
+- 38 tests against a fake Privy, wallet and relay; CI job `sign-in page`.
   `names.rs` allows the page's signature framing.
 
 ## 14 Dec 2026, every parser and decoder fuzzed

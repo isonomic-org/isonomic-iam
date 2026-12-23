@@ -247,6 +247,21 @@ describe("wallet sign-in", () => {
     assert.equal(w.relay.submitted.length, 1);
   });
 
+  it("does not ask for a second signature when only the approval failed", async () => {
+    w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
+    await open();
+    await signInByWallet();
+    w.privy.failNextVerify = true;
+    click("approve");
+    await waitFor(() => assert.equal(alert(), TEXT.unavailable));
+    assert.equal(w.relay.submitted.length, 1);
+    click("approve");
+    await until("go-back");
+    assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
+    assert.equal(w.relay.submitted.length, 1);
+    assert.equal((await w.computer.poll()).status, 200);
+  });
+
   it("refuses a signature from another wallet", async () => {
     w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
     w.wallet.typedDataKey = new FakeWallet().secret;

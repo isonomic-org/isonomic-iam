@@ -49,6 +49,7 @@ export class SignInPage {
   private request: SignInRequest | null = null;
   private fp = "";
   private busy = false;
+  private admitted: Address | null = null;
 
   private readonly d: PageDeps;
   constructor(deps: PageDeps) {
@@ -327,9 +328,12 @@ export class SignInPage {
 
   private approve(who: SignedIn): Promise<void> {
     return this.once(async () => {
-      if (who.method === "wallet") {
+      // An admission the relay already took is not asked for again when
+      // only the approval failed.
+      if (who.method === "wallet" && this.admitted !== who.chosen.account) {
         try {
           await this.admit(who);
+          this.admitted = who.chosen.account;
         } catch (e) {
           return this.confirm(who, walletText(e));
         }

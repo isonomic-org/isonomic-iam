@@ -29,6 +29,8 @@ export class FakePrivy {
   readonly grants = new Map<string, DeviceGrant>(); // by user code
   readonly emailCodes = new Map<string, string>();
   readonly verifyCalls: { userCode: string; action: string; user: string }[] = [];
+  /** Answers the next device_verify with a server error. */
+  failNextVerify = false;
   private readonly tokens = new Map<string, string>(); // token -> user id
   private readonly nonces = new Set<string>();
   private server: Server | null = null;
@@ -155,6 +157,10 @@ export class FakePrivy {
       }
       case "/api/oauth/v2/device_verify": {
         if (!user) return send(401, { error: "unauthorized" });
+        if (this.failNextVerify) {
+          this.failNextVerify = false;
+          return send(503, { error: "unavailable" });
+        }
         const g = this.grants.get(String(body.user_code));
         const action = body.action;
         this.verifyCalls.push({ userCode: String(body.user_code), action: String(action), user });
