@@ -51,8 +51,8 @@ The computer's public device key reaches the page in the link's fragment:
   `referrer: no-referrer`.
 - **The key is bound to the user code.** `proof` is the device key's
   signature over the request, in the same framing as every other signature
-  of the account (`isonomic-id/v1/` + domain + zero byte + message, as
-  `id_core::frame`), under the domain `sign-in-request`. The message is,
+  of the account (`id_core::frame`: its fixed prefix, the domain, a zero
+  byte, then the message), under the domain `sign-in-request`. The message is,
   one field a line with no line break at the end:
 
   ```
