@@ -17,7 +17,7 @@
 //!
 //! A new computer gets into an email account with the email code alone,
 //! and every other computer of the account is told ([`Account::admit`],
-//! [`new_computers`]). With strict sign-in on, and always for a wallet
+//! [`notice`]). With strict sign-in on, and always for a wallet
 //! account, it needs the recovery kit or an approval from a computer
 //! already in the account. The email login's key is one of the account's
 //! device keys, held in a secure enclave, so the recovery kit outranks it
@@ -45,7 +45,7 @@
 //! | Letting a new computer in | [`Account::admit`], [`JoinRule`], [`JoinWay`], [`Admission`] |
 //! | Who outranks whom | [`KeyHolder`] |
 //! | The email login's key in the log | [`managed`] |
-//! | The computers in the account and the notice | [`devices`], [`new_computers`], [`Device`], [`NEW_COMPUTER_NOTICE`] |
+//! | The computers in the account and the notice | [`devices`], [`Device`], [`NEW_COMPUTER_NOTICE`], [`notice::Shown`] |
 //! | Signing out | [`Account::sign_out_guard`], [`SignOutGuard`], [`sign_out_entry`] |
 //! | "Only this device" | [`Reach`], [`Step`], [`Gate`] |
 //! | The chain line on the account page | [`ChainStatus`], [`Network`], [`anchor_status`], [`AnchorStatus`], [`Anchor`], [`confirmed_len`] |
@@ -92,7 +92,7 @@ mod reach;
 mod status;
 
 pub use account::{Account, AccountKind, Email, Method, SignInMethods, SignOutGuard};
-pub use devices::{devices, new_computers, sign_out_entry, Device, NEW_COMPUTER_NOTICE};
+pub use devices::{devices, sign_out_entry, Device, NEW_COMPUTER_NOTICE};
 pub use join::{Admission, JoinRule, JoinWay, KeyHolder};
 pub use reach::{Gate, Reach, Step};
 pub use status::{anchor_status, confirmed_len, Anchor, AnchorStatus, ChainStatus, Network};

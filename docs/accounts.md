@@ -63,7 +63,8 @@ Which of them an account accepts (`Account::admit`):
 
 Whichever way is used, every computer already in the account shows
 **"A new computer signed in to your account"** as soon as it reads the
-change (`new_computers`, `NEW_COMPUTER_NOTICE`). When the email login
+change, or when it is sent a signed notice of it first, and only once for
+each sign-in (`notice::Shown`, `NEW_COMPUTER_NOTICE`). When the email login
 signed the computer in, it also sends an email saying so. A sign-in the
 person did not make is therefore seen, and the recovery kit can undo it.
 

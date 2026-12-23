@@ -17,6 +17,13 @@
 //! written. A notice about an entry this computer has not read yet is
 //! [`NoticeError::AheadOfLog`]: read the log, then check again.
 //!
+//! The signer is judged at the entry, not at the log's end. A computer that
+//! was in the account when the entry was written can still tell of it after
+//! it has signed out or been removed, but of no join made after it left. A
+//! notice says nothing the log does not, so a notice sent before a removal
+//! is still shown; [`Told::still_in`] says whether the new computer is in
+//! the account now.
+//!
 //! Both ways lead to the same [`Join`], so a join is shown once however
 //! often and by whichever way it is told: [`Shown`] keeps what was shown,
 //! by entry and key, and never shows a computer its own arrival.
@@ -51,7 +58,12 @@ pub enum NoticeError {
     OtherAccount,
     /// The notice names an entry past the end of the log held here, which
     /// ends at `have`. Read the log and check the notice again.
-    AheadOfLog { have: u64, want: u64 },
+    AheadOfLog {
+        /// The position of the last entry of the log held here.
+        have: u64,
+        /// The position the notice names.
+        want: u64,
+    },
     /// The log's entry at that position is a different one.
     OtherEntry,
     /// The entry does not bring that key into the account.
@@ -61,6 +73,25 @@ pub enum NoticeError {
     /// The notice is signed by a key that was not a device key of the
     /// account once the entry was written.
     NotADevice,
+}
+
+impl NoticeError {
+    /// A short name for the kind of refusal that never changes, for callers
+    /// that tell refusals apart or send them over the wire. The words of
+    /// [`fmt::Display`] are for people and may be improved; this is not.
+    pub fn code(&self) -> &'static str {
+        match self {
+            NoticeError::Malformed => "malformed_notice",
+            NoticeError::BadSignature => "bad_signature",
+            NoticeError::Signer(_) => "signing_failed",
+            NoticeError::OtherAccount => "other_account",
+            NoticeError::AheadOfLog { .. } => "ahead_of_log",
+            NoticeError::OtherEntry => "other_entry",
+            NoticeError::NotAJoin => "not_a_join",
+            NoticeError::WrongWay => "wrong_way",
+            NoticeError::NotADevice => "not_a_device",
+        }
+    }
 }
 
 impl fmt::Display for NoticeError {
@@ -292,8 +323,13 @@ impl Notice {
     }
 
     /// Signs the notice. The signer is the new computer or a computer
-    /// already in the account, with its device key.
+    /// already in the account, with its device key. A notice of another
+    /// version than [`VERSION`] is [`NoticeError::Malformed`], so that every
+    /// [`SignedNotice`] is of this version.
     pub fn sign(self, signer: &dyn Signer) -> Result<SignedNotice, NoticeError> {
+        if self.version != VERSION {
+            return Err(NoticeError::Malformed);
+        }
         let envelope = Signed::seal(DOMAIN, to_cbor(&self)?, signer)?;
         let id = envelope.id(DOMAIN);
         Ok(SignedNotice {
@@ -387,14 +423,23 @@ pub struct Told {
 /// way the notice says; and that the notice's signer was a device key of
 /// the account once the entry was written, the new computer included.
 ///
-/// A computer removed since is still told of: `still_in` says whether it
-/// is in the account now.
+/// The signer is judged at the entry: one removed since still verifies for
+/// a join made while it was in the account. A computer removed since is
+/// still told of too: `still_in` says whether it is in the account now.
+///
+/// # Errors
+///
+/// The first check that fails gives its [`NoticeError`]; the order is the
+/// one above.
 pub fn verify_notice(log: &Log, signed: &SignedNotice) -> Result<Told, NoticeError> {
     signed
         .envelope
         .verify(DOMAIN)
         .map_err(|_| NoticeError::BadSignature)?;
     let notice = &signed.notice;
+    // A guard only: `sign` and `from_envelope` already refuse every other
+    // version, so this holds for every `SignedNotice` there is. It stays so
+    // that a later way of making one cannot skip the check.
     if notice.version != VERSION {
         return Err(NoticeError::Malformed);
     }

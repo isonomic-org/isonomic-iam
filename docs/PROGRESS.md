@@ -19,6 +19,15 @@
   join by its entry and key, so one is shown once whether it came as a
   notice, as several, or from the log, and a computer is never shown its
   own arrival.
+- A notice's signer is judged at the entry: a computer removed since can
+  still tell of a join made while it was in the account, and of none
+  after. The format and the order of the checks are in `docs/spec.md`.
+- `new_computers`, which compared lists of keys, is retired: it missed a
+  key that left and came back between two reads. `Shown` decides when the
+  notice is shown.
+- Every notice refusal has a fixed code (`code()`). The fuzz target signs
+  fuzzed fields with the account's own keys, so every refusal after the
+  signature is reached.
 - No frozen format changes: the notice is a new format of its own, at
   version 1.
 
