@@ -6,13 +6,15 @@
   computer's, the email login's and the recovery commitments must stay, and
   a recovery key does not sign a computer out.
 - `remove_managed_entry` must leave at least one recovery commitment.
-- `admit_entry` refuses a device key the log held before, and
-  `new_computers` shows a key added again as a new computer even when the
-  last list still had it.
+- `admit_entry` refuses a device key that was taken out of the account
+  other than by signing itself out; a computer that signed itself out and
+  kept its key can sign in by email again. `new_computers` shows a key
+  added again as a new computer even when the last list still had it.
 - `review` checks entries a computer fetched against the account's own
   steps and reports what goes further: commitments of others dropped, more
-  than one key added or removed, this computer removed, a removed key back,
-  the kit used, a date far ahead, and a log close to its longest length.
+  than one key added or removed, this computer removed, a removed key back
+  (not after a sign-out), the kit used, a date far ahead, and a log close
+  to its longest length. Entries are placed by their own `seq`.
 - No frozen format or key-log rule changed. The two items that would need
   one are under "Open" in `status.md`.
 

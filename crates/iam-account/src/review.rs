@@ -15,9 +15,9 @@
 //! Nothing here refuses a log; the log's own rules decide that. A concern
 //! is something to show.
 
-use crate::managed::{ever_added_before, role_in};
-use id_core::log::{Entry, Log, Op, Role, MAX_ENTRIES};
-use id_core::{from_cbor, PublicKey, Timestamp};
+use crate::managed::{decoded, role_in, taken_out_before};
+use id_core::log::{Log, Op, Role, MAX_ENTRIES};
+use id_core::{PublicKey, Timestamp};
 use std::collections::BTreeSet;
 
 /// How far ahead of this computer's clock an entry's time may be before it
@@ -34,25 +34,55 @@ pub const ROOM_WARNING: usize = 64;
 pub enum Concern {
     /// A device-role key dropped a rotation key commitment other than its
     /// own: a computer or the email login can no longer sign.
-    CommitmentDropped { at: u64 },
+    CommitmentDropped {
+        /// The entry's position.
+        at: u64,
+    },
     /// A device-role key committed more than two new rotation keys.
-    CommitmentsAdded { at: u64 },
+    CommitmentsAdded {
+        /// The entry's position.
+        at: u64,
+    },
     /// A device-role key removed more than one device key.
-    KeysRemoved { at: u64 },
+    KeysRemoved {
+        /// The entry's position.
+        at: u64,
+    },
     /// A device-role key added more than one device key.
-    KeysAdded { at: u64 },
+    KeysAdded {
+        /// The entry's position.
+        at: u64,
+    },
     /// This computer's own device key was removed by an entry it did not
     /// write.
-    ThisComputerRemoved { at: u64 },
-    /// A device key removed earlier was added again.
-    KeyBack { at: u64 },
+    ThisComputerRemoved {
+        /// The entry's position.
+        at: u64,
+    },
+    /// A device key taken out earlier, other than by that computer signing
+    /// itself out, was added again. A computer that signed itself out and
+    /// comes back by email raises none; the other computers still show it
+    /// as a new computer.
+    KeyBack {
+        /// The entry's position.
+        at: u64,
+    },
     /// A recovery key signed the entry: the kit was used.
-    KitUsed { at: u64 },
+    KitUsed {
+        /// The entry's position.
+        at: u64,
+    },
     /// The entry's time is ahead of this computer's clock by more than
     /// [`CLOCK_SLACK`]. Every later entry has to carry at least that time.
-    FromTheFuture { at: u64 },
+    FromTheFuture {
+        /// The entry's position.
+        at: u64,
+    },
     /// The log is close to its longest length; `left` more entries fit.
-    NearlyFull { left: usize },
+    NearlyFull {
+        /// How many more entries fit.
+        left: usize,
+    },
 }
 
 impl Concern {
@@ -78,18 +108,18 @@ impl Concern {
 /// before. `own` is this computer's device key, if it is in the account;
 /// `now` is its clock. Concerns come in entry order, then the log's length.
 ///
-/// `log` is verified, so every entry decodes and was signed by a key the
-/// entry before it committed.
+/// A [`Log`] is always verified, so every entry decodes and was signed by a
+/// key the entry before it committed. Every position, `from` included, is
+/// compared with an entry's own `seq`, never with where it sits in the list.
 pub fn review(log: &Log, from: usize, own: Option<&PublicKey>, now: Timestamp) -> Vec<Concern> {
-    let entries: Vec<(Entry, &id_core::Signed)> = log
-        .entries()
-        .iter()
-        .filter_map(|s| from_cbor::<Entry>(s.payload()).ok().map(|e| (e, s)))
-        .collect();
+    let entries = decoded(log);
     let mut out = Vec::new();
-    for i in from.max(1)..entries.len() {
-        let (prev, (entry, signed)) = (&entries[i - 1].0, &entries[i]);
+    for pair in entries.windows(2) {
+        let (prev, (entry, signed)) = (&pair[0].0, &pair[1]);
         let at = entry.seq;
+        if at < from as u64 || prev.seq + 1 != at {
+            continue;
+        }
         let signer = signed.signer().fingerprint();
         let removed: Vec<&PublicKey> = entry
             .ops
@@ -134,7 +164,7 @@ pub fn review(log: &Log, from: usize, own: Option<&PublicKey>, now: Timestamp) -
         if own.is_some_and(|k| removed.contains(&k)) {
             out.push(Concern::ThisComputerRemoved { at });
         }
-        if added.iter().any(|k| ever_added_before(log, k, i)) {
+        if added.iter().any(|k| taken_out_before(&entries, k, at)) {
             out.push(Concern::KeyBack { at });
         }
         if entry.at > now.saturating_add(CLOCK_SLACK) {

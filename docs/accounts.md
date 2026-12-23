@@ -153,6 +153,12 @@ is shown, the account works out whether the person could get back in
 | Last computer, no kit, email account with Strict sign-in off | A warning: signing in by email brings the account back. |
 | Last computer, no kit, email account with Strict sign-in on | The kit is to be saved first. Nothing else would bring the account back. |
 
+A computer that signed itself out may sign in by email again later, with
+the same device key; the account's other computers show it as a new
+computer, as for any sign-in. A computer taken out of the account any other
+way, by the recovery kit or by another computer, is not let back in by
+email (`managed::admit_entry`).
+
 ## The chain line
 
 An account's page has one line about the chain (`ChainStatus`). A local

@@ -14,7 +14,7 @@ use iam_account::{
     ROOM_WARNING,
 };
 use id_core::log::{Commitment, Directory, Kind, Log, LogError, Op, MAX_ENTRIES};
-use id_core::{Digest, KeyAlg, Signer};
+use id_core::{Digest, KeyAlg, PublicKey, Signer};
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
 use std::sync::Arc;
 
@@ -177,14 +177,187 @@ fn a_removed_computer_does_not_come_back_unnoticed() {
     );
 }
 
+/// The email login lets `d` in with first rotation key `r`, handing its
+/// place from `t.m` to a fresh key.
+fn admit(t: &mut Two, d: &PublicKey, r: &StoredKey, at: u64) -> Result<(), AccountError> {
+    let m = key(&t.store, &format!("m-at-{}", t.log.state().seq + 1));
+    let keys = Handover {
+        now: fp(&t.m),
+        then: fp(&m),
+    };
+    let joining = Joining {
+        key: d.clone(),
+        rotation: fp(r),
+    };
+    let next = admission_next(t.log.state(), keys, fp(r));
+    admit_entry(&mut t.log, joining, keys, next, at, &t.m, &[])?;
+    t.m = m;
+    Ok(())
+}
+
+#[test]
+fn a_computer_that_signed_itself_out_comes_back_by_email() {
+    let mut t = two();
+    let d2 = t.d2.public_key();
+    let next = vec![t.rec(), managed(fp(&t.m)), dev(&t.r1)];
+    sign_out_entry(&mut t.log, &d2, next, 130, &t.r2, &[]).expect("out");
+
+    // The computer kept its device key, and signing in by email lets it
+    // back in with a fresh rotation key.
+    let seen = devices(&t.log);
+    let from = t.log.entries().len();
+    let r9 = key(&t.store, "r9");
+    admit(&mut t, &d2, &r9, 140).expect("back by email");
+    assert!(t.log.state().keys.contains_key(&d2));
+
+    // The first computer shows it as a new computer, and nothing else.
+    let fresh = new_computers(&seen, &devices(&t.log));
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(fresh[0].key, d2);
+    let own = t.d1.public_key();
+    assert_eq!(review(&t.log, from, Some(&own), 140), vec![]);
+    assert_eq!(review(&t.log, 0, Some(&own), 140), vec![]);
+
+    // It can sign itself out and come back again.
+    let mut next = t.log.state().next.clone();
+    next.retain(|c| c.key != fp(&r9));
+    sign_out_entry(&mut t.log, &d2, next, 150, &r9, &[]).expect("out again");
+    let r10 = key(&t.store, "r10");
+    admit(&mut t, &d2, &r10, 160).expect("back again");
+}
+
+#[test]
+fn the_last_computer_signed_out_comes_back_by_email() {
+    let mut t = two();
+    let (d1, d2) = (t.d1.public_key(), t.d2.public_key());
+    let next = vec![t.rec(), managed(fp(&t.m)), dev(&t.r1)];
+    sign_out_entry(&mut t.log, &d2, next, 130, &t.r2, &[]).expect("d2 out");
+    let next = vec![t.rec(), managed(fp(&t.m))];
+    let state = sign_out_entry(&mut t.log, &d1, next, 140, &t.r1, &[]).expect("d1 out");
+    assert!(state.keys.is_empty());
+    let r9 = key(&t.store, "r9");
+    admit(&mut t, &d1, &r9, 150).expect("back by email");
+    assert!(t.log.state().keys.contains_key(&d1));
+}
+
+#[test]
+fn a_computer_taken_out_otherwise_stays_out() {
+    // Another computer removes it, in an entry shaped like a sign-out
+    // except that the signer keeps its own commitment.
+    let mut t = two();
+    let d2 = t.d2.public_key();
+    let r1b = key(&t.store, "r1b");
+    let next = vec![dev(&r1b), managed(fp(&t.m)), t.rec()];
+    t.log
+        .append(vec![Op::RemoveKey(d2.clone())], next, 130, &t.r1, &[])
+        .expect("log rules allow it");
+    let r9 = key(&t.store, "r9");
+    assert_eq!(admit(&mut t, &d2, &r9, 140), Err(AccountError::BadEntry));
+
+    // Its own rotation key signs an entry that removes it and does more:
+    // that is not a sign-out either.
+    let mut t = two();
+    let x = key(&t.store, "x");
+    let ops = vec![Op::RemoveKey(d2.clone()), Op::add(x.public_key())];
+    let next = vec![dev(&t.r1), managed(fp(&t.m)), t.rec()];
+    t.log
+        .append(ops, next, 130, &t.r2, &[])
+        .expect("log rules allow it");
+    let r9 = key(&t.store, "r9");
+    assert_eq!(admit(&mut t, &d2, &r9, 140), Err(AccountError::BadEntry));
+
+    // Removed by the kit, put back by hand and then signed out: one
+    // removal that was not a sign-out keeps it out for good.
+    let mut t = two();
+    let kit2 = key(&t.store, "kit2");
+    let rec2 = Commitment::recovery(&kit2.public_key());
+    let next = vec![dev(&t.r1), managed(fp(&t.m)), rec2];
+    t.log
+        .append(vec![Op::RemoveKey(d2.clone())], next, 130, &t.kit, &[])
+        .expect("kit");
+    let (r1b, r8) = (key(&t.store, "r1b"), key(&t.store, "r8"));
+    let next = vec![dev(&r1b), managed(fp(&t.m)), dev(&r8), rec2];
+    t.log
+        .append(vec![Op::add(d2.clone())], next, 140, &t.r1, &[])
+        .expect("by hand");
+    let next = vec![dev(&r1b), managed(fp(&t.m)), rec2];
+    sign_out_entry(&mut t.log, &d2, next, 150, &r8, &[]).expect("out");
+    let r9 = key(&t.store, "r9");
+    assert_eq!(admit(&mut t, &d2, &r9, 160), Err(AccountError::BadEntry));
+}
+
+#[test]
+fn signing_out_with_a_key_not_committed_is_refused() {
+    let mut t = two();
+    let before = t.log.state().clone();
+    let stranger = key(&t.store, "stranger");
+    let next = vec![dev(&t.r1), managed(fp(&t.m)), dev(&t.r2), t.rec()];
+    let r = sign_out_entry(&mut t.log, &t.d2.public_key(), next, 130, &stranger, &[]);
+    assert_eq!(
+        r.map(|_| ()),
+        Err(AccountError::Log(LogError::NotCommitted(3)))
+    );
+    assert_eq!(t.log.state(), &before, "nothing was appended");
+}
+
 #[test]
 fn the_account_s_own_steps_raise_no_concern() {
     let mut t = two();
     let own = t.d1.public_key();
+    // Email sign-in, then an admission, as `two` wrote them.
     assert_eq!(review(&t.log, 0, Some(&own), 120), vec![]);
-    let next = vec![t.rec(), managed(fp(&t.m)), dev(&t.r1)];
+
+    // Another admission, read by a computer that did not write it. It
+    // commits exactly two new keys, the most an admission does.
+    let from = t.log.entries().len();
+    let (d3, r3) = (key(&t.store, "d3"), key(&t.store, "r3"));
+    admit(&mut t, &d3.public_key(), &r3, 125).expect("admit");
+    assert_eq!(review(&t.log, from, Some(&own), 125), vec![]);
+
+    // The email login hands its place on to a fresh key, written by
+    // itself elsewhere: one commitment swapped, nothing else.
+    let from = t.log.entries().len();
+    let m4 = key(&t.store, "m4");
+    let mut next = t.log.state().next.clone();
+    next.retain(|c| c.key != fp(&t.m));
+    next.push(managed(fp(&m4)));
+    t.log
+        .append(vec![], next, 126, &t.m, &[])
+        .expect("handover");
+    t.m = m4;
+    assert_eq!(review(&t.log, from, Some(&own), 126), vec![]);
+
+    // Two new commitments in one entry are not a concern; three are.
+    let from = t.log.entries().len();
+    let (a, b, c, m5) = (
+        key(&t.store, "a"),
+        key(&t.store, "b"),
+        key(&t.store, "c"),
+        key(&t.store, "m5"),
+    );
+    let mut next = t.log.state().next.clone();
+    next.retain(|c| c.key != fp(&t.m));
+    next.extend([managed(fp(&m5)), dev(&a)]);
+    t.log.append(vec![], next, 127, &t.m, &[]).expect("two");
+    assert_eq!(review(&t.log, from, Some(&own), 127), vec![]);
+    let at = t.log.state().seq + 1;
+    let m6 = key(&t.store, "m6");
+    let mut next = t.log.state().next.clone();
+    next.retain(|c| c.key != fp(&m5));
+    next.extend([managed(fp(&m6)), dev(&b), dev(&c)]);
+    t.log.append(vec![], next, 128, &m5, &[]).expect("three");
+    t.m = m6;
+    assert_eq!(
+        review(&t.log, from, Some(&own), 128),
+        vec![Concern::CommitmentsAdded { at }]
+    );
+
+    // A sign-out by another computer.
+    let from = t.log.entries().len();
+    let mut next = t.log.state().next.clone();
+    next.retain(|c| c.key != fp(&t.r2));
     sign_out_entry(&mut t.log, &t.d2.public_key(), next, 130, &t.r2, &[]).expect("out");
-    assert_eq!(review(&t.log, 0, Some(&own), 130), vec![]);
+    assert_eq!(review(&t.log, from, Some(&own), 130), vec![]);
 }
 
 #[test]

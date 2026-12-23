@@ -20,7 +20,7 @@
 
 use crate::AccountError;
 use id_core::log::{BindingCheck, Commitment, Entry, Log, Op, Role, State};
-use id_core::{from_cbor, Digest, PublicKey, Signer, Timestamp};
+use id_core::{from_cbor, Digest, PublicKey, Signed, Signer, Timestamp};
 
 /// The managed key's commitment, by the fingerprint of its rotation key:
 /// a commitment under the role `device`, like a computer's.
@@ -172,15 +172,58 @@ pub fn admission_next(state: &State, keys: Handover, rotation: Digest) -> Vec<Co
     next
 }
 
-/// True when one of the first `end` entries of `log` added `key`, whether
-/// or not it was removed since.
-pub(crate) fn ever_added_before(log: &Log, key: &PublicKey, end: usize) -> bool {
-    log.entries().iter().take(end).any(|signed| {
-        from_cbor::<Entry>(signed.payload()).is_ok_and(|e| {
-            e.ops
+/// The entries of `log`, decoded, each with its signed form. A [`Log`] is
+/// verified when it is made, opened or added to, so every entry decodes;
+/// positions are read from each entry's own `seq`, never from where it sits
+/// in the list.
+pub(crate) fn decoded(log: &Log) -> Vec<(Entry, &Signed)> {
+    log.entries()
+        .iter()
+        .filter_map(|s| from_cbor::<Entry>(s.payload()).ok().map(|e| (e, s)))
+        .collect()
+}
+
+/// True when `entry`, read after `prev`, is a computer signing itself out
+/// as [`crate::sign_out_entry`] writes it: it removes `key` and does
+/// nothing else, it is signed by a rotation key committed under the role
+/// `device`, and its commitments are exactly the ones before without the
+/// signing key's.
+fn signs_itself_out(prev: &Entry, entry: &Entry, signed: &Signed, key: &PublicKey) -> bool {
+    let signer = signed.signer().fingerprint();
+    if role_in(&prev.next, &signer) != Some(Role::Device)
+        || entry.ops != [Op::RemoveKey(key.clone())]
+    {
+        return false;
+    }
+    let kept: Vec<Commitment> = prev
+        .next
+        .iter()
+        .filter(|c| c.key != signer)
+        .copied()
+        .collect();
+    sorted(&kept) == sorted(&entry.next)
+}
+
+/// True when an entry before position `end` took `key` out of the account
+/// other than by the computer signing itself out: the recovery kit removed
+/// it, another computer did, or the entry did more than a sign-out. Such a
+/// computer stays out for good. A computer that only ever signed itself out
+/// may come back.
+pub(crate) fn taken_out_before(entries: &[(Entry, &Signed)], key: &PublicKey, end: u64) -> bool {
+    entries.iter().enumerate().any(|(i, (entry, signed))| {
+        if entry.seq >= end
+            || !entry
+                .ops
                 .iter()
-                .any(|op| matches!(op, Op::AddKey { key: k, .. } if k == key))
-        })
+                .any(|op| matches!(op, Op::RemoveKey(k) if k == key))
+        {
+            return false;
+        }
+        let prev = i
+            .checked_sub(1)
+            .map(|j| &entries[j].0)
+            .filter(|p| p.seq + 1 == entry.seq);
+        !prev.is_some_and(|p| signs_itself_out(p, entry, signed, key))
     })
 }
 
@@ -189,9 +232,14 @@ pub(crate) fn ever_added_before(log: &Log, key: &PublicKey, end: usize) -> bool 
 /// rotation key and commits the next managed key `keys.then`. It does
 /// nothing else: `next` must hold exactly [`admission_next`]'s commitments,
 /// in any order, so every other computer's commitment and the recovery
-/// commitments stay as they were. `managed_key` must be `keys.now`. A
-/// device key the log has held before, even one removed since, is refused:
-/// a computer taken out of the account does not come back this way.
+/// commitments stay as they were. `managed_key` must be `keys.now`.
+///
+/// A computer that signed itself out ([`crate::sign_out_entry`]) and kept
+/// its device key may come back this way, as
+/// [`crate::SignOutGuard::WarnEmailBringsBack`] promises. A device key that
+/// was ever taken out any other way (by the recovery kit, by another
+/// computer, or by an entry that did more than a sign-out) is refused: a
+/// computer removed from the account does not come back by email.
 ///
 /// Whether the email code alone is enough is [`crate::Account::admit`]'s
 /// answer, checked before this is called.
@@ -201,7 +249,8 @@ pub(crate) fn ever_added_before(log: &Log, key: &PublicKey, end: usize) -> bool 
 /// [`AccountError::NotManaged`] when `managed_key` is not `keys.now`, or the
 /// log does not commit `keys.now` under the role `device`.
 /// [`AccountError::BadEntry`] when the computer's device key is already in
-/// the account, when `keys.then` or the computer's rotation key is already
+/// the account or was taken out of it other than by signing itself out,
+/// when `keys.then` or the computer's rotation key is already
 /// committed or the two are the same key, or when `next` is not
 /// [`admission_next`]'s commitments. [`AccountError::Log`] when the key log
 /// refuses the entry.
@@ -220,7 +269,7 @@ pub fn admit_entry<'a>(
         return Err(AccountError::NotManaged);
     }
     if state.keys.contains_key(&joining.key)
-        || ever_added_before(log, &joining.key, usize::MAX)
+        || taken_out_before(&decoded(log), &joining.key, u64::MAX)
         || then == joining.rotation
         || committed(state, &then)
         || committed(state, &joining.rotation)
@@ -278,4 +327,65 @@ pub fn remove_managed_entry<'a>(
     }
     log.append(Vec::new(), next, at, recovery_key, checks)
         .map_err(AccountError::Log)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use id_core::log::Kind;
+    use id_core::KeyAlg;
+    use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
+    use std::sync::Arc;
+
+    #[test]
+    fn removals_are_placed_by_seq_not_by_list_position() {
+        let store: Arc<dyn KeyStore> = Arc::new(MemoryKeyStore::new());
+        let k = |l: &str| StoredKey::generate(store.clone(), KeyAlg::Ed25519, l).expect("key");
+        let (d1, d2, r0, r1, r2, r3, kit) = (
+            k("d1"),
+            k("d2"),
+            k("r0"),
+            k("r1"),
+            k("r2"),
+            k("r3"),
+            k("kit"),
+        );
+        let dev = |s: &StoredKey| Commitment::device(&s.public_key());
+        let rec = Commitment::recovery(&kit.public_key());
+        let ops = vec![Op::add(d1.public_key())];
+        let mut log =
+            Log::create(Kind::Person, None, ops, vec![dev(&r0), rec], 0, &d1).expect("new");
+        // seq 1: d2 joins with r2; seq 2: d2 signs itself out; seq 3: d1
+        // removes d2's key again by hand (not a sign-out: r1 stays).
+        let ops = vec![Op::add(d2.public_key())];
+        log.append(ops, vec![dev(&r1), dev(&r2), rec], 1, &r0, &[])
+            .expect("join");
+        let ops = vec![Op::RemoveKey(d2.public_key())];
+        log.append(ops, vec![dev(&r1), rec], 2, &r2, &[])
+            .expect("out");
+        let ops = vec![Op::add(d2.public_key())];
+        log.append(ops, vec![dev(&r3), rec], 3, &r1, &[])
+            .expect("back");
+        let ops = vec![Op::RemoveKey(d2.public_key())];
+        log.append(ops, vec![dev(&r1), rec], 4, &r3, &[])
+            .expect("removed");
+
+        let mut entries = decoded(&log);
+        assert!(entries
+            .iter()
+            .enumerate()
+            .all(|(i, (e, _))| e.seq == i as u64));
+        let d2 = d2.public_key();
+        assert!(!taken_out_before(&entries, &d2, 4));
+        assert!(taken_out_before(&entries, &d2, 5));
+        // With the first entry missing from the list, the answers stay the
+        // same: each entry is placed by its own seq.
+        entries.remove(0);
+        assert!(!taken_out_before(&entries, &d2, 4));
+        assert!(taken_out_before(&entries, &d2, 5));
+        // An entry whose predecessor is missing cannot be read as a
+        // sign-out, so it counts as a removal.
+        entries.remove(0);
+        assert!(taken_out_before(&entries, &d2, 3));
+    }
 }
