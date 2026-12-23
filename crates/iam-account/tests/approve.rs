@@ -122,7 +122,7 @@ impl Home {
     }
 
     /// Approves `pending` with this computer's rotation key and a fresh next one.
-    fn approve(&mut self, pending: &Pending, at: u64) -> Result<(), AccountError> {
+    fn approve(&mut self, pending: &mut Pending, at: u64) -> Result<(), AccountError> {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let n = COUNT.fetch_add(1, Ordering::Relaxed);
         let next = key(&self.store, &format!("next-{n}"));
@@ -146,9 +146,9 @@ fn newcomer(h: &Home, name: &str) -> Newcomer {
 }
 
 impl Newcomer {
-    fn ask(&self, account: PrincipalId, code: JoinCode, now: u64) -> SignedJoinRequest {
+    fn ask(&self, account: PrincipalId, code: JoinCode) -> SignedJoinRequest {
         let (k, r) = (self.device.public_key(), fp(&self.rotation));
-        let request = JoinRequest::new(account, k, r, code, now);
+        let request = JoinRequest::new(account, k, r, code);
         request.sign(&self.device).expect("sign")
     }
 }
@@ -165,21 +165,28 @@ fn a_computer_in_a_wallet_account_approves_a_new_one() {
     assert_eq!(offer.tries_left(), CODE_TRIES);
 
     let n = newcomer(&h, "d2");
-    let request = n.ask(h.id(), c, 1005);
-    let pending = offer
+    let request = n.ask(h.id(), c);
+    let mut pending = offer
         .receive(&request, h.log.state(), 1005)
         .expect("receive");
     assert_eq!(*pending.key(), n.device.public_key());
     assert_eq!(pending.fingerprint(), fp(&n.device));
     assert_eq!(pending.rotation(), fp(&n.rotation));
-    assert_eq!(pending.expires(), offer.expires(), "the earlier end");
+    assert_eq!(pending.expires(), offer.expires());
     assert!(!offer.is_open(1005), "the offer is used up");
 
     let len = h.log.entries().len();
     let own_next = key(&h.store, "r3");
     let expected = approval_next(h.log.state(), fp(&h.rot), fp(&own_next), fp(&n.rotation));
-    let state =
-        approval_entry(&mut h.log, &pending, fp(&own_next), 1010, &h.rot, CHECKS).expect("approve");
+    let state = approval_entry(
+        &mut h.log,
+        &mut pending,
+        fp(&own_next),
+        1010,
+        &h.rot,
+        CHECKS,
+    )
+    .expect("approve");
     assert!(state.keys.contains_key(&n.device.public_key()));
     assert_eq!(sorted(state.next.clone()), sorted(expected));
     assert!(!state.next.contains(&dev(&h.rot)), "the used key is gone");
@@ -209,11 +216,11 @@ fn a_computer_in_a_wallet_account_approves_a_new_one() {
     let c3 = code("654321");
     let mut offer = second.offer(c3, 1020);
     let third = newcomer(&second, "d3");
-    let request = third.ask(second.id(), c3, 1021);
-    let pending = offer
+    let request = third.ask(second.id(), c3);
+    let mut pending = offer
         .receive(&request, second.log.state(), 1021)
         .expect("receive");
-    second.approve(&pending, 1022).expect("approve third");
+    second.approve(&mut pending, 1022).expect("approve third");
     assert!(
         second.log.state().next.contains(&dev(&h.rot)),
         "others kept"
@@ -236,10 +243,10 @@ fn approval_keeps_the_email_login_in_a_strict_email_account() {
     let c = code("000042");
     let mut offer = h.offer(c, 1000);
     let n = newcomer(&h, "d2");
-    let pending = offer
-        .receive(&n.ask(h.id(), c, 1000), h.log.state(), 1000)
+    let mut pending = offer
+        .receive(&n.ask(h.id(), c), h.log.state(), 1000)
         .expect("receive");
-    h.approve(&pending, 1001).expect("approve");
+    h.approve(&mut pending, 1001).expect("approve");
     assert!(
         has_managed(h.log.state(), &fp(&m1)),
         "managed key untouched"
@@ -286,7 +293,7 @@ fn only_a_computer_in_the_account_opens_an_offer() {
     assert_eq!(r, Err(AccountError::OtherIdentity));
     // An offer is checked against its own account's log only.
     let mut offer = h.offer(c, 1000);
-    let request = newcomer(&h, "d2").ask(h.id(), c, 1000);
+    let request = newcomer(&h, "d2").ask(h.id(), c);
     let r = offer.receive(&request, other.log.state(), 1000);
     assert_eq!(r.map(|_| ()), Err(AccountError::OtherIdentity));
     assert!(offer.is_open(1000));
@@ -299,10 +306,10 @@ fn an_email_account_with_strict_off_also_approves() {
     let c = code("909090");
     let mut offer = h.offer(c, 1000);
     let n = newcomer(&h, "d2");
-    let pending = offer
-        .receive(&n.ask(h.id(), c, 1000), h.log.state(), 1000)
+    let mut pending = offer
+        .receive(&n.ask(h.id(), c), h.log.state(), 1000)
         .expect("receive");
-    h.approve(&pending, 1001).expect("approve");
+    h.approve(&mut pending, 1001).expect("approve");
     assert!(h.log.state().keys.contains_key(&n.device.public_key()));
 }
 
@@ -312,18 +319,22 @@ fn a_wrong_code_uses_a_try_and_the_last_closes_the_offer() {
     let before = snapshot(&h.log);
     let mut offer = h.offer(code("123456"), 1000);
     let n = newcomer(&h, "d2");
-    let wrong = n.ask(h.id(), code("123457"), 1000);
+    let wrong = |n: u8| newcomer(&h, &format!("w{n}")).ask(h.id(), code("123457"));
     for left in (1..CODE_TRIES).rev() {
-        let r = offer.receive(&wrong, h.log.state(), 1001);
-        assert_eq!(r, Err(AccountError::Join(JoinRefused::WrongCode)));
-        assert_eq!(offer.tries_left(), left);
-        assert!(offer.is_open(1001));
+        // Sent again, the same request uses no second try.
+        let wrong = wrong(left);
+        for _ in 0..3 {
+            let r = offer.receive(&wrong, h.log.state(), 1001);
+            assert_eq!(r, Err(AccountError::Join(JoinRefused::WrongCode)));
+            assert_eq!(offer.tries_left(), left);
+            assert!(offer.is_open(1001));
+        }
     }
-    let r = offer.receive(&wrong, h.log.state(), 1002);
+    let r = offer.receive(&wrong(0), h.log.state(), 1002);
     assert_eq!(r, Err(AccountError::Join(JoinRefused::NoTriesLeft)));
     assert_eq!(offer.tries_left(), 0);
     assert!(!offer.is_open(1002));
-    let right = n.ask(h.id(), code("123456"), 1003);
+    let right = n.ask(h.id(), code("123456"));
     let r = offer.receive(&right, h.log.state(), 1003);
     assert_eq!(r, Err(AccountError::Join(JoinRefused::NoTriesLeft)));
     assert_eq!(snapshot(&h.log), before, "nothing changed");
@@ -338,7 +349,7 @@ fn the_code_stops_working_when_its_time_runs_out() {
     assert_eq!(offer.seconds_left(1100), CODE_SECONDS - 100);
     assert_eq!(offer.seconds_left(1600), 0);
     assert_eq!(offer.seconds_left(5000), 0);
-    let request = n.ask(h.id(), c, 1590);
+    let request = n.ask(h.id(), c);
     // A second late request reads the same as the first.
     for late in [offer.expires(), offer.expires() + 1] {
         let r = offer.receive(&request, h.log.state(), late);
@@ -359,25 +370,56 @@ fn the_code_stops_working_when_its_time_runs_out() {
 }
 
 #[test]
-fn an_old_request_is_refused_without_using_a_try() {
-    let h = wallet_home();
+fn a_request_sent_again_is_told_what_became_of_it() {
+    let mut h = wallet_home();
     let c = code("135790");
-    let n = newcomer(&h, "d2");
-    let old = n.ask(h.id(), c, 300);
-    assert!(!old.request().expired(899));
-    assert!(old.request().expired(900));
+    let (n, m) = (newcomer(&h, "d2"), newcomer(&h, "d3"));
+    let told = |offer: &mut Offer, h: &Home, r: &SignedJoinRequest| {
+        let got = offer.receive(r, h.log.state(), 1001);
+        got.expect_err("told")
+    };
+    let is = AccountError::Join;
+    let (request, other) = (n.ask(h.id(), c), m.ask(h.id(), c));
+
     let mut offer = h.offer(c, 1000);
-    let r = offer.receive(&old, h.log.state(), 1000);
-    assert_eq!(r, Err(AccountError::Join(JoinRefused::Expired)));
-    let old_wrong = n.ask(h.id(), code("000000"), 300);
-    let r = offer.receive(&old_wrong, h.log.state(), 1000);
-    assert_eq!(r, Err(AccountError::Join(JoinRefused::Expired)));
-    assert_eq!(offer.tries_left(), CODE_TRIES);
-    assert!(offer.is_open(1000), "the offer still waits");
-    // A request made by a computer whose time ends first ends the answer too.
-    let early = n.ask(h.id(), c, 990);
-    let pending = offer.receive(&early, h.log.state(), 1000).expect("receive");
-    assert_eq!(pending.expires(), 990 + CODE_SECONDS);
+    let mut pending = offer
+        .receive(&request, h.log.state(), 1000)
+        .expect("receive");
+    let waiting = is(JoinRefused::StillWaiting);
+    assert_eq!(told(&mut offer, &h, &request), waiting);
+    assert_eq!(told(&mut offer, &h, &request), waiting, "each time");
+    let closed = is(JoinRefused::Closed);
+    assert_eq!(told(&mut offer, &h, &other), closed, "nobody else");
+    h.approve(&mut pending, 1001).expect("approve");
+    let in_now = is(JoinRefused::AlreadyIn);
+    assert_eq!(told(&mut offer, &h, &request), in_now);
+
+    // The person left the screen without an answer.
+    let mut offer = h.offer(c, 1000);
+    offer.receive(&other, h.log.state(), 1000).expect("receive");
+    offer.close();
+    assert_eq!(told(&mut offer, &h, &other), closed);
+}
+
+#[test]
+fn an_approval_is_good_once() {
+    let mut h = wallet_home();
+    let c = code("864209");
+    let n = newcomer(&h, "d2");
+    let mut offer = h.offer(c, 1000);
+    let mut pending = offer
+        .receive(&n.ask(h.id(), c), h.log.state(), 1000)
+        .expect("receive");
+    h.approve(&mut pending, 1001).expect("approve");
+    // The new computer signs out at once; the approval is still in time.
+    let mut after = h.log.state().next.clone();
+    after.retain(|c| *c != dev(&n.rotation));
+    let own = n.device.public_key();
+    sign_out_entry(&mut h.log, &own, after, 1002, &n.rotation, &[]).expect("out");
+    let before = snapshot(&h.log);
+    let r = h.approve(&mut pending, 1003);
+    assert_eq!(r, Err(AccountError::Join(JoinRefused::Closed)));
+    assert_eq!(snapshot(&h.log), before);
 }
 
 #[test]
@@ -385,15 +427,15 @@ fn a_key_already_in_the_account_is_refused_without_using_a_try() {
     let mut h = wallet_home();
     let c = code("192837");
     let n = newcomer(&h, "d2");
-    let pending = h
+    let mut pending = h
         .offer(c, 1000)
-        .receive(&n.ask(h.id(), c, 1000), h.log.state(), 1000)
+        .receive(&n.ask(h.id(), c), h.log.state(), 1000)
         .expect("receive");
-    h.approve(&pending, 1001).expect("approve");
+    h.approve(&mut pending, 1001).expect("approve");
     let before = snapshot(&h.log);
 
     let mut offer = h.offer(c, 1002);
-    let again = n.ask(h.id(), c, 1002);
+    let again = n.ask(h.id(), c);
     assert!(again.verify().is_ok(), "signed correctly");
     let r = offer.receive(&again, h.log.state(), 1002);
     assert_eq!(r, Err(AccountError::Join(JoinRefused::AlreadyIn)));
@@ -405,17 +447,17 @@ fn a_key_already_in_the_account_is_refused_without_using_a_try() {
         device: h.device.clone(),
         rotation: key(&h.store, "own-rotation"),
     };
-    let r = offer.receive(&own.ask(h.id(), c, 1003), h.log.state(), 1003);
+    let r = offer.receive(&own.ask(h.id(), c), h.log.state(), 1003);
     assert_eq!(r, Err(AccountError::Join(JoinRefused::AlreadyIn)));
     assert_eq!(offer.tries_left(), CODE_TRIES);
     assert!(offer.is_open(1003));
     assert_eq!(snapshot(&h.log), before, "nothing changed");
 
     let d3 = newcomer(&h, "d3");
-    let pending = offer
-        .receive(&d3.ask(h.id(), c, 1004), h.log.state(), 1004)
+    let mut pending = offer
+        .receive(&d3.ask(h.id(), c), h.log.state(), 1004)
         .expect("the code still works");
-    h.approve(&pending, 1005).expect("approve");
+    h.approve(&mut pending, 1005).expect("approve");
 }
 
 #[test]
@@ -424,17 +466,17 @@ fn an_approval_after_the_end_changes_nothing() {
     let c = code("112233");
     let mut offer = h.offer(c, 1000);
     let n = newcomer(&h, "d2");
-    let pending = offer
-        .receive(&n.ask(h.id(), c, 1005), h.log.state(), 1005)
+    let mut pending = offer
+        .receive(&n.ask(h.id(), c), h.log.state(), 1005)
         .expect("receive");
     let before = snapshot(&h.log);
     let late = pending.expires();
     for at in [late, late + 1] {
-        let r = h.approve(&pending, at);
+        let r = h.approve(&mut pending, at);
         assert_eq!(r, Err(AccountError::Join(JoinRefused::Expired)));
         assert_eq!(snapshot(&h.log), before);
     }
-    h.approve(&pending, late - 1).expect("still in time");
+    h.approve(&mut pending, late - 1).expect("still in time");
 }
 
 #[test]
@@ -444,47 +486,26 @@ fn refusing_uses_up_the_offer_and_changes_nothing() {
     let c = code("314159");
     let mut offer = h.offer(c, 1000);
     let n = newcomer(&h, "d2");
-    let request = n.ask(h.id(), c, 1000);
+    let request = n.ask(h.id(), c);
     let pending = offer
         .receive(&request, h.log.state(), 1000)
         .expect("receive");
-    assert_eq!(pending.refuse(), JoinRefused::Declined);
+    assert_eq!(pending.refuse(&mut offer), JoinRefused::Declined);
     assert_eq!(snapshot(&h.log), before);
-    let r = offer.receive(&request, h.log.state(), 1001);
-    assert_eq!(r, Err(AccountError::Join(JoinRefused::Closed)));
+    // Sent again, the request is told so, on a closed screen too.
+    for _ in 0..2 {
+        let r = offer.receive(&request, h.log.state(), 1001);
+        assert_eq!(r, Err(AccountError::Join(JoinRefused::Declined)));
+        offer.close();
+    }
     // A new offer shows a new code; the old one does not match it.
     let mut fresh = h.offer(code("271828"), 1002);
     let r = fresh.receive(&request, h.log.state(), 1002);
     assert_eq!(r, Err(AccountError::Join(JoinRefused::WrongCode)));
-    let again = n.ask(h.id(), code("271828"), 1003);
+    let again = n.ask(h.id(), code("271828"));
     fresh
         .receive(&again, h.log.state(), 1003)
         .expect("new code");
-}
-
-#[test]
-fn every_refusal_has_its_own_words() {
-    use JoinRefused::*;
-    let all = [
-        Expired,
-        WrongCode,
-        NoTriesLeft,
-        Closed,
-        OtherAccount,
-        AlreadyIn,
-        BadRequest,
-        Declined,
-    ];
-    let mut seen = std::collections::BTreeSet::new();
-    let mut codes = std::collections::BTreeSet::new();
-    for why in all {
-        assert!(!why.words().is_empty());
-        assert!(seen.insert(why.words()), "{why:?} repeats words");
-        let (first, rest) = why.words().split_at(1);
-        let shown = format!("{}{rest}", first.to_lowercase());
-        assert_eq!(AccountError::Join(why).to_string(), shown);
-        assert!(codes.insert(why.code()), "{why:?} repeats its code");
-    }
 }
 
 #[test]
@@ -492,9 +513,9 @@ fn one_code_lets_one_request_through() {
     let h = wallet_home();
     let c = code("777777");
     let mut offer = h.offer(c, 1000);
-    let first = newcomer(&h, "d2").ask(h.id(), c, 1000);
+    let first = newcomer(&h, "d2").ask(h.id(), c);
     offer.receive(&first, h.log.state(), 1000).expect("first");
-    let second = newcomer(&h, "d3").ask(h.id(), c, 1001);
+    let second = newcomer(&h, "d3").ask(h.id(), c);
     let r = offer.receive(&second, h.log.state(), 1001);
     assert_eq!(r, Err(AccountError::Join(JoinRefused::Closed)));
 
@@ -512,14 +533,14 @@ fn the_approval_entry_is_signed_by_a_computer_and_commits_new_keys() {
     let c = code("505050");
     let mut offer = h.offer(c, 1000);
     let n = newcomer(&h, "d2");
-    let pending = offer
-        .receive(&n.ask(h.id(), c, 1000), h.log.state(), 1000)
+    let mut pending = offer
+        .receive(&n.ask(h.id(), c), h.log.state(), 1000)
         .expect("receive");
     let before = snapshot(&h.log);
     let fresh = key(&h.store, "fresh");
     let stranger = key(&h.store, "stranger");
     let mut attempt = |own_next: Digest, signer: &StoredKey| {
-        let r = approval_entry(&mut h.log, &pending, own_next, 1001, signer, CHECKS);
+        let r = approval_entry(&mut h.log, &mut pending, own_next, 1001, signer, CHECKS);
         r.map(|_| ())
     };
     assert_eq!(attempt(fp(&fresh), &h.kit), Err(AccountError::NotADevice));
@@ -531,19 +552,25 @@ fn the_approval_entry_is_signed_by_a_computer_and_commits_new_keys() {
         attempt(fp(&fresh), &h.device),
         Err(AccountError::NotADevice)
     );
-    let bad = [fp(&n.rotation), fp(&h.rot), fp(&h.kit)];
+    let bad = [
+        fp(&n.rotation),
+        fp(&n.device),
+        fp(&h.device),
+        fp(&h.rot),
+        fp(&h.kit),
+    ];
     for own_next in bad {
         assert_eq!(attempt(own_next, &h.rot), Err(AccountError::BadEntry));
     }
     assert_eq!(snapshot(&h.log), before);
 
     let mut other = wallet_home();
-    let r = other.approve(&pending, 1001);
+    let r = other.approve(&mut pending, 1001);
     assert_eq!(r, Err(AccountError::OtherIdentity));
 
-    h.approve(&pending, 1002).expect("approve");
+    h.approve(&mut pending, 1002).expect("approve");
     let before = snapshot(&h.log);
-    let r = h.approve(&pending, 1003);
-    assert_eq!(r, Err(AccountError::Join(JoinRefused::AlreadyIn)));
+    let r = h.approve(&mut pending, 1003);
+    assert_eq!(r, Err(AccountError::Join(JoinRefused::Closed)));
     assert_eq!(snapshot(&h.log), before);
 }

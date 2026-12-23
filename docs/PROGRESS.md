@@ -10,14 +10,15 @@
   in, so the crate still draws none. A local identity, or a key that is
   not in the account, cannot open one.
 - `JoinRequest`: the new computer sends the account, its device key, the
-  fingerprint of its first rotation key, the code typed and its own end
-  time, signed by that device key under the domain `join-request`
+  fingerprint of its first rotation key and the code typed, signed by that device key under the domain `join-request`
   (version 1, not frozen, in `docs/join-request.md`). `SignedJoinRequest::from_bytes` is in the
   `signed_formats` fuzz target; the ten-minute run with it is still to do.
 - `Offer::receive` refuses a request that is badly signed, for another
-  account, out of time, for a key already in the account, or with the
-  wrong code. Only a wrong code uses one of five tries; the last closes
-  the offer. A code takes one request: a match uses the offer up.
+  account, for a key already in the account, or with the wrong code, and
+  every request once the code's time is up by its own clock. Only a wrong
+  code uses one of five tries; the last closes the offer. A code takes one
+  request: a match uses the offer up. A request sent again uses no second
+  try, and one that matched is told what became of it.
 - The match gives a `Pending` with the key's fingerprint for the person
   to compare. `Pending::refuse` drops it and changes nothing.
   `approval_entry` is the one entry, signed by the approving computer's
@@ -25,11 +26,12 @@
   rotation key and the approver's next one; every other commitment stays
   (`approval_next`). It is refused once the time is up, when signed by a
   recovery key, when the key got in meanwhile, or when the approving
-  computer left the account meanwhile.
+  computer left the account meanwhile. An approval is good once.
 - The code matches a request to the offer on screen and nothing more: the
   person's check of the fingerprint and the approver's signature are what
   let the computer in.
 - No frozen format changes.
+
 ## 23 Dec 2026, the end of a key log is kept for the recovery kit
 
 - Key log rule 6: the last 64 of the 4096 entries a log can hold are signed

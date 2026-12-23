@@ -5,9 +5,7 @@
 //! request signed by its own device key.
 
 use crate::AccountError;
-use id_core::{
-    from_cbor, to_cbor, Digest, Error, PrincipalId, PublicKey, Signed, Signer, Timestamp,
-};
+use id_core::{from_cbor, to_cbor, Digest, Error, PrincipalId, PublicKey, Signed, Signer};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -15,7 +13,8 @@ use std::fmt;
 pub const JOIN_REQUEST_DOMAIN: &str = "join-request";
 /// The only request version this crate reads and writes.
 pub const JOIN_REQUEST_VERSION: u8 = 1;
-/// How long a code, and a request made with it, stays good: ten minutes.
+/// How long a code stays good: ten minutes, by the clock of the computer
+/// that shows it.
 pub const CODE_SECONDS: u64 = 600;
 /// How many digits a code has.
 pub const CODE_DIGITS: usize = 6;
@@ -81,8 +80,6 @@ pub struct JoinRequest {
     pub rotation: Digest,
     /// The code typed on the new computer.
     pub code: JoinCode,
-    /// Not valid from this time on, by the new computer's clock.
-    pub expires: Timestamp,
 }
 
 /// The request as it is encoded.
@@ -98,32 +95,20 @@ struct Wire {
     rotation: Digest,
     #[serde(rename = "c")]
     code: u32,
-    #[serde(rename = "exp")]
-    expires: Timestamp,
 }
 
 impl JoinRequest {
-    /// A request made at `now`, good for [`CODE_SECONDS`].
-    pub fn new(
-        account: PrincipalId,
-        key: PublicKey,
-        rotation: Digest,
-        code: JoinCode,
-        now: Timestamp,
-    ) -> Self {
+    /// A request with the code as typed. It carries no time: the computer
+    /// that shows the code goes by its own clock, and the new computer
+    /// waits [`CODE_SECONDS`] for the answer at most. Sending the same
+    /// request again is harmless.
+    pub fn new(account: PrincipalId, key: PublicKey, rotation: Digest, code: JoinCode) -> Self {
         JoinRequest {
             account,
             key,
             rotation,
             code,
-            expires: now.saturating_add(CODE_SECONDS),
         }
-    }
-
-    /// True once the request is no longer good: the new computer stops
-    /// waiting and says the code has expired.
-    pub fn expired(&self, now: Timestamp) -> bool {
-        now >= self.expires
     }
 
     /// Signs the request with the new computer's device key, which must be
@@ -138,7 +123,6 @@ impl JoinRequest {
             key: self.key.clone(),
             rotation: self.rotation,
             code: self.code.0,
-            expires: self.expires,
         };
         let envelope = Signed::seal(JOIN_REQUEST_DOMAIN, to_cbor(&wire)?, device_key)?;
         Ok(SignedJoinRequest {
@@ -149,10 +133,19 @@ impl JoinRequest {
 }
 
 /// A join request with its signature. This is what the new computer sends.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SignedJoinRequest {
     envelope: Signed,
     request: JoinRequest,
+}
+
+/// Leaves the envelope out: its bytes hold the code.
+impl fmt::Debug for SignedJoinRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SignedJoinRequest")
+            .field("request", &self.request)
+            .finish_non_exhaustive()
+    }
 }
 
 impl SignedJoinRequest {
@@ -203,7 +196,6 @@ impl SignedJoinRequest {
             key: wire.key,
             rotation: wire.rotation,
             code,
-            expires: wire.expires,
         };
         Ok(SignedJoinRequest { envelope, request })
     }

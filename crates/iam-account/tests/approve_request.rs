@@ -6,8 +6,7 @@
 
 use iam_account::{
     approval_entry, Account, AccountError, JoinCode, JoinRefused, JoinRequest, Offer,
-    SignedJoinRequest, CODE_DIGITS, CODE_SECONDS, CODE_TRIES, JOIN_REQUEST_DOMAIN,
-    JOIN_REQUEST_VERSION,
+    SignedJoinRequest, CODE_DIGITS, CODE_TRIES, JOIN_REQUEST_DOMAIN, JOIN_REQUEST_VERSION,
 };
 use id_core::log::{BindingCheck, Commitment, Kind, Log, Op, State};
 use id_core::{to_cbor, Digest, KeyAlg, PrincipalId, PublicKey, Signed, Signer, Timestamp};
@@ -87,7 +86,6 @@ struct Wire {
     k: PublicKey,
     r: Digest,
     c: u32,
-    exp: Timestamp,
 }
 
 impl Wire {
@@ -105,7 +103,6 @@ fn wire(account: PrincipalId, device: &StoredKey, rotation: Digest, c: u32) -> W
         k: device.public_key(),
         r: rotation,
         c,
-        exp: 2000,
     }
 }
 
@@ -168,7 +165,7 @@ fn a_request_for_another_account_uses_no_try() {
     let c = code("123456");
     let mut offer = h.offer(c, 1000);
     let (d, r) = (key(&h.store, "d2"), key(&h.store, "r2b"));
-    let request = JoinRequest::new(other.id(), d.public_key(), fp(&r), c, 1000)
+    let request = JoinRequest::new(other.id(), d.public_key(), fp(&r), c)
         .sign(&d)
         .expect("sign");
     let got = offer.receive(&request, h.log.state(), 1000);
@@ -181,7 +178,7 @@ fn a_request_for_another_account_uses_no_try() {
 fn a_request_is_signed_by_the_key_it_names() {
     let h = wallet_home();
     let (d, r, x) = (key(&h.store, "d"), key(&h.store, "r"), key(&h.store, "x"));
-    let request = JoinRequest::new(h.id(), d.public_key(), fp(&r), code("123456"), 1000);
+    let request = JoinRequest::new(h.id(), d.public_key(), fp(&r), code("123456"));
     assert!(request.clone().sign(&x).is_err());
     assert!(request.sign(&d).is_ok());
 }
@@ -217,22 +214,30 @@ fn a_key_already_in_the_account_or_a_committed_rotation_is_refused() {
     let c = code("123456");
     let mut offer = h.offer(c, 1000);
     let r = key(&h.store, "r");
-    let again = JoinRequest::new(h.id(), h.device.public_key(), fp(&r), c, 1000)
+    let again = JoinRequest::new(h.id(), h.device.public_key(), fp(&r), c)
         .sign(&h.device)
         .expect("sign");
     let got = offer.receive(&again, h.log.state(), 1000);
     assert_eq!(got, Err(AccountError::Join(JoinRefused::AlreadyIn)));
     let d = key(&h.store, "d");
-    let reused = JoinRequest::new(h.id(), d.public_key(), fp(&h.rot), c, 1000)
+    let reused = JoinRequest::new(h.id(), d.public_key(), fp(&h.rot), c)
         .sign(&d)
         .expect("sign");
     let got = offer.receive(&reused, h.log.state(), 1000);
     assert_eq!(got, Err(AccountError::Join(JoinRefused::BadRequest)));
+    // Nor is a device key a rotation key, the asking one's own or another's.
+    for device in [&d, &h.device] {
+        let same = JoinRequest::new(h.id(), d.public_key(), fp(device), c)
+            .sign(&d)
+            .expect("sign");
+        let got = offer.receive(&same, h.log.state(), 1000);
+        assert_eq!(got, Err(AccountError::Join(JoinRefused::BadRequest)));
+    }
     assert_eq!(offer.tries_left(), CODE_TRIES);
 
     // With a wrong code it uses a try like any other, and the answer does
     // not say that the key is in the account.
-    let wrong = JoinRequest::new(h.id(), h.device.public_key(), fp(&r), code("654321"), 1000)
+    let wrong = JoinRequest::new(h.id(), h.device.public_key(), fp(&r), code("654321"))
         .sign(&h.device)
         .expect("sign");
     let got = offer.receive(&wrong, h.log.state(), 1000);
@@ -245,11 +250,11 @@ fn a_computer_that_left_the_account_approves_nobody() {
     let mut h = wallet_home();
     let c = code("123456");
     let (d, r) = (key(&h.store, "d"), key(&h.store, "r"));
-    let request = JoinRequest::new(h.id(), d.public_key(), fp(&r), c, 1000)
+    let request = JoinRequest::new(h.id(), d.public_key(), fp(&r), c)
         .sign(&d)
         .expect("sign");
     let mut offer = h.offer(c, 1000);
-    let pending = offer
+    let mut pending = offer
         .receive(&request, h.log.state(), 1000)
         .expect("receive");
 
@@ -264,7 +269,7 @@ fn a_computer_that_left_the_account_approves_nobody() {
     h.log.append(ops, next, 1001, &h.kit, CHECKS).expect("kit");
     let before = snapshot(&h.log);
     let own_next = fp(&key(&h.store, "r3"));
-    let got = approval_entry(&mut h.log, &pending, own_next, 1002, &h.rot, CHECKS);
+    let got = approval_entry(&mut h.log, &mut pending, own_next, 1002, &h.rot, CHECKS);
     assert_eq!(got.map(|_| ()), Err(AccountError::NotADevice));
     assert_eq!(snapshot(&h.log), before, "nothing changed");
 }
@@ -273,16 +278,22 @@ fn a_computer_that_left_the_account_approves_nobody() {
 fn a_request_reads_back_as_it_was_sent() {
     let h = wallet_home();
     let (d, r) = (key(&h.store, "d"), key(&h.store, "r"));
-    let sent = JoinRequest::new(h.id(), d.public_key(), fp(&r), code("012345"), 1000)
+    let sent = JoinRequest::new(h.id(), d.public_key(), fp(&r), code("012345"))
         .sign(&d)
         .expect("sign");
-    assert_eq!(sent.request().expires, 1000 + CODE_SECONDS);
     assert_eq!(*sent.envelope().signer(), d.public_key());
     let bytes = sent.to_bytes().expect("bytes");
     let read = SignedJoinRequest::from_bytes(&bytes).expect("read");
     assert_eq!(read.request(), sent.request());
     assert_eq!(read.id(), sent.id());
     assert_eq!(read, sent);
+    // Printed, it shows neither the code nor the bytes that hold it.
+    let debug = format!("{read:?}");
+    assert!(debug.contains("JoinCode(..)"), "{debug}");
+    assert!(
+        !debug.contains("payload") && !debug.contains("12345"),
+        "{debug}"
+    );
     read.verify().expect("verifies");
     assert_eq!(read.id(), sent.envelope().id(JOIN_REQUEST_DOMAIN));
 }
@@ -316,4 +327,30 @@ fn a_request_that_does_not_decode_is_refused() {
     let envelope = Signed::seal(JOIN_REQUEST_DOMAIN, b"hello".to_vec(), &d).expect("seal");
     let bytes = envelope.to_bytes().expect("bytes");
     assert!(SignedJoinRequest::from_bytes(&bytes).is_err(), "payload");
+}
+
+#[test]
+fn every_refusal_has_its_own_words() {
+    use JoinRefused::*;
+    let all = [
+        Expired,
+        WrongCode,
+        NoTriesLeft,
+        Closed,
+        StillWaiting,
+        OtherAccount,
+        AlreadyIn,
+        BadRequest,
+        Declined,
+    ];
+    let mut seen = std::collections::BTreeSet::new();
+    let mut codes = std::collections::BTreeSet::new();
+    for why in all {
+        assert!(!why.words().is_empty());
+        assert!(seen.insert(why.words()), "{why:?} repeats words");
+        let (first, rest) = why.words().split_at(1);
+        let shown = format!("{}{rest}", first.to_lowercase());
+        assert_eq!(AccountError::Join(why).to_string(), shown);
+        assert!(codes.insert(why.code()), "{why:?} repeats its code");
+    }
 }

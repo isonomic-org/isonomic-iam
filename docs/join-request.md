@@ -13,7 +13,10 @@ formats.
 | `k` | The new computer's device key, which signs the request |
 | `r` | The fingerprint of its first rotation key |
 | `c` | The code the person typed, a number from 0 to 999999 |
-| `exp` | Not valid from this time on, by the new computer's clock |
+
+A request carries no time. The code is good for ten minutes by the clock of
+the computer that shows it, and that clock alone decides, so a new computer
+whose clock is wrong can still join.
 
 ## Order of the checks
 
@@ -23,16 +26,20 @@ The computer showing the code checks a request in this order
 1. The code's ten minutes are not over: `join_expired`.
 2. The offer still waits: `join_no_tries_left` after five wrong codes,
    `join_closed` when a request already used the code or the offer was closed.
+   The request that used the code, sent again, is told what became of it:
+   `join_still_waiting`, `join_declined`, or `join_already_in` once approved.
 3. The key in `k` signed the request: `join_bad_request`.
 4. `acct` is this account: `join_other_account`.
-5. `exp` has not passed: `join_expired`.
-6. The code is the one shown: `join_wrong_code`. This uses one of five tries,
+5. The code is the one shown: `join_wrong_code`. This uses one of five tries,
    also when `k` is already in the account, so a request without the code
-   does not learn which keys are in it.
-7. `k` is not in the account yet: `join_already_in`.
-8. The log does not commit `r` already: `join_bad_request`.
+   does not learn which keys are in it. The same request sent again uses no
+   second try.
+6. `k` is not in the account yet: `join_already_in`.
+7. The log does not commit `r` already, and `r` is no device key, neither
+   `k` nor one in the account: `join_bad_request`.
 
 A request that passes uses the offer up. The person then compares the
 fingerprint of `k` on both computers and approves or refuses. The approval
 is an entry of the key log, checked again when it is written: in time, the
-approving computer still in the account, and `k` and `r` still new.
+approving computer still in the account, and `k` and `r` still new. It lets
+the computer in once: one taken out again needs a new code.

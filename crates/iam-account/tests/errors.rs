@@ -125,6 +125,11 @@ fn errors() -> Vec<(AccountError, &'static str, &'static str)> {
             "join_closed",
         ),
         (
+            AccountError::Join(JoinRefused::StillWaiting),
+            "your other computer has not answered yet",
+            "join_still_waiting",
+        ),
+        (
             AccountError::Join(JoinRefused::OtherAccount),
             "that request is for another account",
             "join_other_account",
@@ -297,7 +302,7 @@ fn codes_are_stable_names_apart_from_the_key_log_codes() {
     named.sort_unstable();
     named.dedup();
     assert_eq!(named.len(), VARIANTS - 1);
-    assert_eq!(by_code.len(), VARIANTS - 2 + 8);
+    assert_eq!(by_code.len(), VARIANTS - 2 + 9);
 }
 
 #[test]
