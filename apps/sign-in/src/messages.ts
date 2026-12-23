@@ -1,0 +1,58 @@
+// Copyright 2026 Anud Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import type { RequestProblem } from "./request.ts";
+
+/** Every text the page shows. */
+export const TEXT = {
+  title: "Sign in to Isonomic",
+  askingLabel: "The computer asking",
+  computerAsks: "A computer is asking to sign in to your Isonomic account.",
+  computer: "Computer",
+  code: "Code",
+  key: "Computer key",
+  compare:
+    "Check that the computer shows this same code and key. If it does not, or you did not start a sign-in, close this page.",
+  testConfig: "Test setup: this page is not connected to a live sign-in service.",
+  useEmail: "Sign in with email",
+  useWallet: "Connect a wallet",
+  emailLabel: "Email address",
+  sendCode: "Send code",
+  codeLabel: (email: string) => `The code sent to ${email}`,
+  signIn: "Sign in",
+  back: "Back",
+  signedInAs: "Signed in as",
+  wallet: "Wallet",
+  account: "Account",
+  whichAccount: "Which account should the computer join?",
+  walletWillSign:
+    "Approving asks your wallet for one signature that lets this computer's key into the account.",
+  confirmTitle: "Let this computer in?",
+  approve: "Approve",
+  deny: "Deny",
+  doneTitle: "The computer is signed in",
+  doneBody: "Opening the Isonomic app…",
+  goBack: "Go back to the Isonomic app on your computer. It has signed in, and you can close this page.",
+  openApp: "Open the app",
+  deniedTitle: "Sign-in denied",
+  deniedBody: "The computer was not let in. You can close this page.",
+  problemTitle: "This sign-in cannot go on",
+  codeNotValid: "This code has expired or is not valid. Start the sign-in again on the computer.",
+  signedOut: "Your sign-in here has ended. Open the link from the computer again.",
+  emailCodeWrong: "That code did not work. Check the email and try again.",
+  noWallet: "No wallet was found in this browser.",
+  noAccount: "This wallet has no Isonomic account to join.",
+  walletCancelled: "The wallet did not sign. Nothing was approved.",
+  walletFailed: "The wallet's answer could not be used. Nothing was approved.",
+  walletRefused: "The wallet's sign-in was not accepted.",
+  relayRefused: "The signed approval was refused. Nothing was approved.",
+  unavailable: "Something went wrong on the way. Try again in a moment.",
+  request: {
+    missing: "This link is not complete. Open it again from the app on the computer.",
+    malformed: "This link is not complete. Open it again from the app on the computer.",
+    code_mismatch: "This link's code does not match its request. Start the sign-in again on the computer.",
+    expired: "This sign-in request has expired. Start the sign-in again on the computer.",
+    bad_proof:
+      "This link was changed: the computer's key does not match its request. Start the sign-in again on the computer.",
+  } satisfies Record<RequestProblem, string>,
+};

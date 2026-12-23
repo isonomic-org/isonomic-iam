@@ -1,0 +1,9 @@
+{
+  "privyAppId": "TEST-ONLY-not-a-real-privy-app-id",
+  "privyBaseUrl": "https://auth.privy.io",
+  "domain": "localhost",
+  "relayUrl": "http://localhost:8788",
+  "chainId": 31337,
+  "returnUrl": "isonomic://sign-in/done",
+  "admissionSeconds": 600
+}

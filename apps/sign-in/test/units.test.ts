@@ -1,0 +1,296 @@
+// Copyright 2026 Anud Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { normalizeAddress } from "../src/address.ts";
+import {
+  ADMISSION_FROZEN,
+  type Admission,
+  admissionHash,
+  eip712Hash,
+  recoverSigner,
+  typedData,
+} from "../src/admission.ts";
+import { ConfigError, isTestConfig, parseConfig } from "../src/config.ts";
+import { HttpPrivy, type PrivyError } from "../src/privy.ts";
+import { HttpRelay, type RelayError } from "../src/relay.ts";
+import { fingerprint, RequestError, readRequest, shortFingerprint } from "../src/request.ts";
+import { FakeComputer } from "./fakes/computer.ts";
+import { FakeWallet } from "./fakes/wallet.ts";
+
+describe("EIP-712", () => {
+  it("matches the example in the EIP", () => {
+    const types = {
+      EIP712Domain: [
+        { name: "name", type: "string" },
+        { name: "version", type: "string" },
+        { name: "chainId", type: "uint256" },
+        { name: "verifyingContract", type: "address" },
+      ],
+      Person: [
+        { name: "name", type: "string" },
+        { name: "wallet", type: "address" },
+      ],
+      Mail: [
+        { name: "from", type: "Person" },
+        { name: "to", type: "Person" },
+        { name: "contents", type: "string" },
+      ],
+    };
+    const domain = {
+      name: "Ether Mail",
+      version: "1",
+      chainId: 1,
+      verifyingContract: "0xCcCCccccCCCCcCCCCCCcCcCccCcCCCcCcccccccC",
+    };
+    const message = {
+      from: { name: "Cow", wallet: "0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826" },
+      to: { name: "Bob", wallet: "0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB" },
+      contents: "Hello, Bob!",
+    };
+    assert.equal(
+      bytesToHex(eip712Hash(types, "Mail", domain, message)),
+      "be609aee343fb3c4b28e1df9e632fca64fcfaede20f02e86244efddf30957bd2",
+    );
+  });
+});
+
+describe("admission", () => {
+  const account = normalizeAddress("0x1111111111111111111111111111111111111111");
+  const base = (wallet: FakeWallet): Admission => ({
+    account,
+    wallet: wallet.address,
+    key: { alg: "ed25519", bytes: new Uint8Array(32).fill(7) },
+    sequence: 3n,
+    deadline: 1_900_000_000n,
+    chainId: 31337n,
+  });
+
+  it("is marked not frozen", () => {
+    assert.equal(ADMISSION_FROZEN, false);
+    assert.equal(typedData(base(new FakeWallet())).domain.version, "0-draft");
+  });
+
+  it("carries account, wallet, key, sequence, deadline and chain id as separate fields", () => {
+    const w = new FakeWallet();
+    const m = typedData(base(w)).message;
+    assert.deepEqual(Object.keys(m), ["account", "wallet", "key", "sequence", "deadline", "chainId"]);
+    assert.equal(m.account, account);
+    assert.equal(m.wallet, w.address);
+    assert.equal(m.key, `0x01${"07".repeat(32)}`);
+  });
+
+  it("commits to every field", () => {
+    const w = new FakeWallet();
+    const a = base(w);
+    const h = bytesToHex(admissionHash(a));
+    const changed: Admission[] = [
+      { ...a, account: w.address },
+      { ...a, wallet: account },
+      { ...a, key: { alg: "ed25519", bytes: new Uint8Array(32).fill(8) } },
+      { ...a, sequence: 4n },
+      { ...a, deadline: a.deadline + 1n },
+      { ...a, chainId: 1n },
+    ];
+    for (const c of changed) assert.notEqual(bytesToHex(admissionHash(c)), h);
+  });
+
+  it("recovers the wallet that signed", async () => {
+    const w = new FakeWallet();
+    const a = base(w);
+    const sig = (await w.request({
+      method: "eth_signTypedData_v4",
+      params: [w.address, JSON.stringify(typedData(a))],
+    })) as string;
+    assert.equal(recoverSigner(a, sig), w.address);
+    assert.notEqual(recoverSigner({ ...a, sequence: 9n }, sig), w.address);
+    assert.equal(recoverSigner(a, "0x1234"), null);
+  });
+});
+
+describe("device key fingerprint", () => {
+  it("is the fingerprint id-core gives", async () => {
+    const ed = { alg: "ed25519" as const, bytes: Uint8Array.from({ length: 32 }, (_, i) => i + 1) };
+    assert.equal(await fingerprint(ed), "eeb495aee08d78ef9e4bb1f1d7a69b5355871e87c3817b87a559453ff9d0b004");
+    const p = { alg: "p256" as const, bytes: Uint8Array.from({ length: 65 }, (_, i) => (i === 0 ? 4 : i)) };
+    assert.equal(await fingerprint(p), "4b96fde1b9864ae08cf3b4907b91254e84bbf526a608b79dc4b55352d99d4ef2");
+    assert.equal(shortFingerprint("eeb495aee08d78ef9e4bb1f1d7a69b53"), "eeb4 95ae e08d 78ef 9e4b");
+  });
+});
+
+describe("the computer's request", () => {
+  const page = "https://sign-in.test/";
+  const make = async (alg: "p256" | "ed25519") => {
+    const c = new FakeComputer("unused", "Work laptop", alg);
+    c.userCode = "QWER-7788";
+    await c.makeKey();
+    return c;
+  };
+  const problem = async (url: URL, now = 1000) =>
+    readRequest(url, now).then(
+      () => null,
+      (e: unknown) => (e instanceof RequestError ? e.problem : "other"),
+    );
+
+  for (const alg of ["p256", "ed25519"] as const) {
+    it(`reads a ${alg} request bound to its code`, async () => {
+      const c = await make(alg);
+      const url = FakeComputer.link(`${page}?user_code=QWER-7788`, await c.request(2000));
+      const r = await readRequest(url, 1000);
+      assert.equal(r.userCode, "QWER-7788");
+      assert.equal(r.computer, "Work laptop");
+      assert.deepEqual(r.key.bytes, c.publicKey);
+    });
+  }
+
+  it("refuses another computer's key put in the request", async () => {
+    const c = await make("p256");
+    const other = await make("p256");
+    const req = await c.request(2000);
+    req.key = (await other.request(2000)).key;
+    assert.equal(await problem(FakeComputer.link(`${page}?user_code=QWER-7788`, req)), "bad_proof");
+  });
+
+  it("refuses a request moved to another code", async () => {
+    const c = await make("p256");
+    const req = await c.request(2000);
+    assert.equal(await problem(FakeComputer.link(`${page}?user_code=ZZZZ-0000`, req)), "code_mismatch");
+    req.user_code = "ZZZZ-0000";
+    assert.equal(await problem(FakeComputer.link(`${page}?user_code=ZZZZ-0000`, req)), "bad_proof");
+  });
+
+  it("refuses an expired, a missing or a malformed request", async () => {
+    const c = await make("ed25519");
+    assert.equal(
+      await problem(FakeComputer.link(`${page}?user_code=QWER-7788`, await c.request(1000))),
+      "expired",
+    );
+    assert.equal(await problem(new URL(`${page}?user_code=QWER-7788`)), "missing");
+    assert.equal(await problem(new URL(`${page}?user_code=QWER-7788#request=%%%`)), "malformed");
+    const req = await c.request(2000);
+    assert.equal(
+      await problem(FakeComputer.link(`${page}?user_code=QWER-7788`, { ...req, computer: "a\nb" })),
+      "malformed",
+    );
+    assert.equal(
+      await problem(FakeComputer.link(`${page}?user_code=QWER-7788`, { ...req, key: "AAAA" })),
+      "malformed",
+    );
+  });
+});
+
+describe("config", () => {
+  it("the checked-in config is the marked test setup", () => {
+    const c = parseConfig(JSON.parse(readFileSync("public/config.json", "utf8")));
+    assert.equal(isTestConfig(c), true);
+    assert.doesNotMatch(String(c.returnUrl), /token|code/i);
+  });
+
+  it("refuses what it cannot use", () => {
+    const good = JSON.parse(readFileSync("public/config.json", "utf8"));
+    for (const bad of [
+      { ...good, privyAppId: "" },
+      { ...good, relayUrl: "ftp://x" },
+      { ...good, chainId: 0 },
+      { ...good, returnUrl: "javascript:alert(1)" },
+      null,
+    ]) {
+      assert.throws(() => parseConfig(bad), ConfigError);
+    }
+  });
+});
+
+describe("the relay over HTTP", () => {
+  const wallet = normalizeAddress("0x2222222222222222222222222222222222222222");
+  const account = normalizeAddress("0x3333333333333333333333333333333333333333");
+  const reply =
+    (status: number, body: unknown, seen: { url: string; init?: RequestInit }[] = []): typeof fetch =>
+    async (url, init) => {
+      seen.push({ url: String(url), ...(init ? { init } : {}) });
+      return new Response(JSON.stringify(body), { status });
+    };
+
+  it("reads every account of a wallet, account and wallet apart", async () => {
+    const body = {
+      accounts: [
+        { account, wallet, next_sequence: "4", label: "Home" },
+        { account: wallet, wallet, next_sequence: "0" },
+      ],
+    };
+    const seen: { url: string }[] = [];
+    const list = await new HttpRelay("https://relay.test", reply(200, body, seen)).accounts(wallet);
+    assert.equal(seen[0]!.url, `https://relay.test/v1/accounts?wallet=${wallet}`);
+    assert.deepEqual(list, [
+      { account, wallet, nextSequence: 4n, label: "Home" },
+      { account: wallet, wallet, nextSequence: 0n },
+    ]);
+  });
+
+  it("hands over the typed data and the signature", async () => {
+    const seen: { url: string; init?: RequestInit }[] = [];
+    const admission: Admission = {
+      account,
+      wallet,
+      key: { alg: "ed25519", bytes: new Uint8Array(32) },
+      sequence: 1n,
+      deadline: 2n,
+      chainId: 3n,
+    };
+    await new HttpRelay("https://relay.test", reply(202, {}, seen)).submit({ admission, signature: "0xab" });
+    const sent = JSON.parse(String(seen[0]!.init!.body));
+    assert.equal(seen[0]!.url, "https://relay.test/v1/admissions");
+    assert.equal(sent.signature, "0xab");
+    assert.deepEqual(sent.typed_data, JSON.parse(JSON.stringify(typedData(admission))));
+  });
+
+  it("tells a refusal from an outage", async () => {
+    const problem = (f: typeof fetch) =>
+      new HttpRelay("https://relay.test", f).accounts(wallet).then(
+        () => "none",
+        (e: RelayError) => e.problem,
+      );
+    assert.equal(await problem(reply(400, {})), "refused");
+    assert.equal(await problem(reply(503, {})), "unavailable");
+    assert.equal(await problem(reply(200, { accounts: [{ account: "x" }] })), "unavailable");
+    assert.equal(
+      await problem(async () => {
+        throw new TypeError("offline");
+      }),
+      "unavailable",
+    );
+  });
+});
+
+describe("Privy over HTTP", () => {
+  const config = { privyAppId: "app", privyBaseUrl: "https://privy.test" };
+  const session = { userId: "u", accessToken: "t" };
+  const problem = (status: number) =>
+    new HttpPrivy(config, async () => new Response("{}", { status }))
+      .deviceVerify(session, "C", "approve")
+      .then(
+        () => "none",
+        (e: PrivyError) => e.problem,
+      );
+
+  it("sends the app id and the person's token to device_verify", async () => {
+    let seen: Request | null = null;
+    await new HttpPrivy(config, async (url, init) => {
+      seen = new Request(url, init);
+      return new Response("{}", { status: 200 });
+    }).deviceVerify(session, "ABCD-1234", "deny");
+    const req = seen as unknown as Request;
+    assert.equal(req.url, "https://privy.test/api/oauth/v2/device_verify");
+    assert.equal(req.headers.get("privy-app-id"), "app");
+    assert.equal(req.headers.get("authorization"), "Bearer t");
+    assert.deepEqual(await req.json(), { user_code: "ABCD-1234", action: "deny" });
+  });
+
+  it("reads 400 as a code that is not valid and 401 as signed out", async () => {
+    assert.equal(await problem(400), "code_not_valid");
+    assert.equal(await problem(401), "signed_out");
+    assert.equal(await problem(500), "unavailable");
+  });
+});

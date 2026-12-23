@@ -1,0 +1,70 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+body {
+  margin: 0;
+  display: flex;
+  justify-content: center;
+}
+main {
+  max-width: 28rem;
+  width: 100%;
+  padding: 2rem 1.25rem;
+}
+h1 {
+  font-size: 1.4rem;
+}
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}
+dt {
+  font-weight: 600;
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.code {
+  font-family: ui-monospace, monospace;
+}
+.hint {
+  font-size: 0.9rem;
+  opacity: 0.8;
+}
+.warn {
+  padding: 0.5rem;
+  border: 1px solid currentColor;
+}
+[role="alert"] {
+  font-weight: 600;
+}
+label {
+  display: block;
+  margin-bottom: 0.75rem;
+}
+input:not([type="radio"]) {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 0.25rem;
+  padding: 0.5rem;
+  font: inherit;
+}
+button,
+a[data-action] {
+  display: block;
+  width: 100%;
+  margin: 0.5rem 0;
+  padding: 0.6rem;
+  font: inherit;
+  text-align: center;
+}
+button.quiet {
+  background: none;
+  border: none;
+  text-decoration: underline;
+}
