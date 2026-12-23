@@ -7,6 +7,12 @@ license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# Test builds only. Lets a key log take the entry an owner wallet vouches
+# for (docs/wallet-join.md), whose format is a draft. Without it every such
+# entry is refused, so no real account can hold one.
+wallet-join-draft = []
+
 [dependencies]
 ciborium.workspace = true
 ring.workspace = true

@@ -2,6 +2,15 @@
 
 The older entries of `PROGRESS.md`, newest first.
 
+## 14 Dec 2026, tighter dependency features
+
+- Shared dependencies are built without their default features: only
+  `alloc`, `derive` and `ecdsa` are switched on where they are used.
+  `once_cell` leaves `Cargo.lock` and the allow-list.
+- The fuzz crate forbids `unsafe` as the workspace does.
+- Member crates take their licence from the workspace. No dependency was
+  unused and no behaviour changes.
+
 ## 14 Dec 2026, the account crate documented
 
 - Every public item of `iam-account` has rustdoc, and the crate warns on a

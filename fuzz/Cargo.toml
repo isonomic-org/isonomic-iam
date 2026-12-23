@@ -22,7 +22,7 @@ serde = "1"
 serde_bytes = "0.11"
 iam-account = { path = "../crates/iam-account" }
 id-check = { path = "../crates/id-check" }
-id-core = { path = "../crates/id-core" }
+id-core = { path = "../crates/id-core", features = ["wallet-join-draft"] }
 id-eth = { path = "../crates/id-eth" }
 id-grants = { path = "../crates/id-grants" }
 id-keys = { path = "../crates/id-keys" }

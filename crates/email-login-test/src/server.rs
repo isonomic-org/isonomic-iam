@@ -3,8 +3,9 @@
 
 //! The program's side of the connection.
 
-use crate::folder::Folder;
-use crate::{frame, STATE, TEST_ONLY};
+use crate::folder::{Folder, Saved};
+use crate::wallets::{Wallets, TAG};
+use crate::{frame, STATE, TEST_ONLY, WALLETS};
 use iam_email_login::mock::{Mail, MailKind, MockService};
 use iam_email_login::Service;
 use id_core::Timestamp;
@@ -19,6 +20,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub struct TestLogin {
     service: MockService,
     folder: Folder,
+    accounts: Saved,
+    wallets: Wallets,
     /// Set once something could not be saved. What is in memory is then
     /// ahead of the folder, and nothing is answered any more.
     stopped: bool,
@@ -42,17 +45,22 @@ impl TestLogin {
     /// back whole. The file is left as it is.
     pub fn open(path: &Path, now: Timestamp) -> io::Result<Self> {
         let folder = Folder::open(path)?;
-        let mut service = match folder.state() {
-            None => MockService::new(now),
-            Some(bytes) => MockService::restore(bytes, now).map_err(|e| {
-                let what = format!("{} cannot be read: {e}", path.join(STATE).display());
-                io::Error::new(ErrorKind::InvalidData, what)
-            })?,
+        let accounts = folder.file(STATE)?;
+        let unread = |name: &str, e: id_core::Error| {
+            let what = format!("{} cannot be read: {e}", path.join(name).display());
+            io::Error::new(ErrorKind::InvalidData, what)
         };
+        let mut service = match accounts.bytes() {
+            None => MockService::new(now),
+            Some(bytes) => MockService::restore(bytes, now).map_err(|e| unread(STATE, e))?,
+        };
+        let wallets = Wallets::open(folder.file(WALLETS)?).map_err(|e| unread(WALLETS, e))?;
         service.take_test_addresses_only();
         Ok(TestLogin {
             service,
             folder,
+            accounts,
+            wallets,
             stopped: false,
         })
     }
@@ -75,11 +83,16 @@ impl TestLogin {
             return Err(io::Error::other("stopped after a failure to save"));
         }
         self.stopped = true;
+        if let Some(ask) = request.strip_prefix(TAG) {
+            let answer = self.wallets.answer(ask, now)?;
+            self.stopped = false;
+            return Ok(answer);
+        }
         self.service.set_now(now);
         let answer = self.service.call(request);
         let answer = answer.map_err(|_| io::Error::other("no answer"))?;
         let state = self.service.save().map_err(io::Error::other)?;
-        self.folder.save(state)?;
+        self.accounts.save(state)?;
         for mail in self.service.take_mail() {
             let text = text(&mail);
             self.folder.mail(&text)?;

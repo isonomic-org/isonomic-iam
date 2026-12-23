@@ -13,6 +13,7 @@ id-grants.workspace = true
 id-resource.workspace = true
 
 [dev-dependencies]
+id-core = { workspace = true, features = ["wallet-join-draft"] }
 id-eth.workspace = true
 id-keys.workspace = true
 id-testkit.workspace = true

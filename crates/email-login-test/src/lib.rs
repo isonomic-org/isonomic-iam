@@ -8,6 +8,10 @@
 //! and those at `example.com`. It writes each code to a text file, and
 //! keeps its accounts, with their private keys in the clear, in another.
 //!
+//! It also keeps the key logs of wallet accounts, so that a person who
+//! lost their only computer gets back in with their wallet
+//! ([`LocalService::wallet_log`]).
+//!
 //! An app talks to it through [`LocalService`], the same way it will talk
 //! to the email login. `README.md` says how to start it and what a tester
 //! sees.
@@ -16,9 +20,11 @@ mod folder;
 mod frame;
 mod local;
 mod server;
+mod wallets;
 
 pub use local::LocalService;
 pub use server::{serve, TestLogin};
+pub use wallets::{WalletLogError, TEST_CHAIN};
 
 /// Said when the program starts, and in every piece of mail.
 pub const TEST_ONLY: &str = "TEST ACCOUNTS ONLY. This is not the real email sign-in.";
@@ -31,3 +37,6 @@ pub const MAILBOX: &str = "mailbox.txt";
 
 /// The file in its folder that holds the accounts and their private keys.
 pub const STATE: &str = "accounts.bin";
+
+/// The file in its folder that holds the key logs of wallet accounts.
+pub const WALLETS: &str = "wallets.bin";

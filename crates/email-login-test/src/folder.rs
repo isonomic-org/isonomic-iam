@@ -3,7 +3,7 @@
 
 //! The folder the program keeps its accounts and its mailbox in.
 
-use crate::{MAILBOX, STATE};
+use crate::MAILBOX;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -12,8 +12,14 @@ use std::path::{Path, PathBuf};
 /// has such a thing.
 pub(crate) struct Folder {
     path: PathBuf,
-    /// What this program last read from or wrote to the state file.
-    state: Option<Vec<u8>>,
+}
+
+/// One file of the folder that is always replaced as a whole.
+pub(crate) struct Saved {
+    folder: PathBuf,
+    name: &'static str,
+    /// What this program last read from the file or wrote to it.
+    bytes: Option<Vec<u8>>,
 }
 
 fn private(options: &mut OpenOptions) -> &mut OpenOptions {
@@ -48,44 +54,16 @@ impl Folder {
         }
         Ok(Folder {
             path: path.to_path_buf(),
-            state: read(&path.join(STATE))?,
         })
     }
 
-    /// The saved state, if there is one.
-    pub(crate) fn state(&self) -> Option<&[u8]> {
-        self.state.as_deref()
-    }
-
-    /// Replaces the saved state: after a crash the file holds either the
-    /// old one or the new one, whole.
-    ///
-    /// # Errors
-    ///
-    /// When it cannot be written, or when the file is no longer what this
-    /// program left there: a second program uses the folder, or a person
-    /// emptied it.
-    pub(crate) fn save(&mut self, state: Vec<u8>) -> io::Result<()> {
-        let path = self.path.join(STATE);
-        if read(&path)? != self.state {
-            return Err(io::Error::other(
-                "the accounts file was changed by something else",
-            ));
-        }
-        let fresh = self.path.join(format!("{STATE}.new"));
-        match fs::remove_file(&fresh) {
-            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
-        let mut file = private(OpenOptions::new().write(true).create_new(true)).open(&fresh)?;
-        file.write_all(&state)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&fresh, &path)?;
-        #[cfg(unix)]
-        File::open(&self.path)?.sync_all()?;
-        self.state = Some(state);
-        Ok(())
+    /// The file `name`, read now if it is there.
+    pub(crate) fn file(&self, name: &'static str) -> io::Result<Saved> {
+        Ok(Saved {
+            folder: self.path.clone(),
+            name,
+            bytes: read(&self.path.join(name))?,
+        })
     }
 
     /// Adds `text` to the mailbox.
@@ -94,5 +72,42 @@ impl Folder {
         let path = self.path.join(MAILBOX);
         let mut file: File = private(options.append(true).create(true)).open(path)?;
         file.write_all(text.as_bytes())
+    }
+}
+
+impl Saved {
+    /// What the file holds, if it is there.
+    pub(crate) fn bytes(&self) -> Option<&[u8]> {
+        self.bytes.as_deref()
+    }
+
+    /// Replaces what the file holds: after a crash it has either the old
+    /// bytes or the new ones, whole.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written, or when the file is no longer what this
+    /// program left there: a second program uses the folder, or a person
+    /// emptied it.
+    pub(crate) fn save(&mut self, bytes: Vec<u8>) -> io::Result<()> {
+        let path = self.folder.join(self.name);
+        if read(&path)? != self.bytes {
+            let what = format!("{} was changed by something else", self.name);
+            return Err(io::Error::other(what));
+        }
+        let fresh = self.folder.join(format!("{}.new", self.name));
+        match fs::remove_file(&fresh) {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let mut file = private(OpenOptions::new().write(true).create_new(true)).open(&fresh)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&fresh, &path)?;
+        #[cfg(unix)]
+        File::open(&self.folder)?.sync_all()?;
+        self.bytes = Some(bytes);
+        Ok(())
     }
 }

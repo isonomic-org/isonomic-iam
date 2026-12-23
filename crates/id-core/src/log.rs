@@ -366,9 +366,13 @@ impl State {
         self.run(entry, checks)
     }
 
-    /// True when an account this log binds lets the entry's signer in.
+    /// True when an account this log binds lets the entry's signer in. Never
+    /// so in a normal build: the format is a draft, for test builds with the
+    /// feature `wallet-join-draft`.
     fn vouched(&self, entry: &Entry, signer: &PublicKey, checks: &[&dyn BindingCheck]) -> bool {
-        entry.newcomer(&self.next, signer).is_some_and(|new| {
+        let read = cfg!(feature = "wallet-join-draft");
+        let new = entry.newcomer(&self.next, signer).filter(|_| read);
+        new.is_some_and(|new| {
             let binding = self.bindings.get(&new.vouch.scheme);
             let check = checks.iter().find(|c| c.scheme() == new.vouch.scheme);
             self.owners.contains(&new.vouch.scheme)
@@ -502,7 +506,8 @@ impl Log {
     /// Adds the entry that lets a new device in on the word of an outside
     /// account this log binds. `device_key` signs it and is what it adds;
     /// `rotation` is the fingerprint of the rotation key the device brings.
-    /// Nothing changes if the entry is refused.
+    /// Nothing changes if the entry is refused, as it always is without the
+    /// feature `wallet-join-draft` ([`LogError::NotVouched`]).
     pub fn append_vouched(
         &mut self,
         rotation: Digest,

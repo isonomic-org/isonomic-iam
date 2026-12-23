@@ -3,129 +3,16 @@
 
 //! The test program over its connection, and what it keeps.
 
+mod common;
+
+use common::*;
 use email_login_test::{serve, LocalService, TestLogin, MAILBOX, STATE, TEST_ONLY};
-use iam_account::managed::{commit_managed_entry, commitment};
 use iam_account::{Email, Reach};
 use iam_email_login::mock::MockService;
-use iam_email_login::{Client, Code, Joined, LoginError, Refusal, Service, Verified, MAX_BYTES};
-use id_core::log::{Commitment, Kind, Log, Op};
-use id_core::{KeyAlg, Signer, Timestamp};
-use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
+use iam_email_login::{Client, LoginError, Refusal, Service, MAX_BYTES};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-/// A folder of its own for each test, removed at the end.
-struct Dir(PathBuf);
-
-impl Dir {
-    fn new() -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("email-login-test-{}-{n}", std::process::id());
-        Dir(std::env::temp_dir().join(name))
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn now() -> Timestamp {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.expect("clock").as_secs()
-}
-
-/// Starts the program on the folder. It answers until the tests end.
-fn start(folder: &Path) -> LocalService {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
-    let port = listener.local_addr().expect("address").port();
-    let mut login = TestLogin::open(folder, now()).expect("open");
-    std::thread::spawn(move || serve(listener, &mut login, &mut std::io::sink()));
-    LocalService::new(port)
-}
-
-/// The program without a connection.
-struct Direct(TestLogin);
-
-impl Service for Direct {
-    fn call(&mut self, request: &[u8]) -> Result<Vec<u8>, iam_email_login::Unreachable> {
-        let answer = self.0.answer(request, now(), &mut std::io::sink());
-        answer.map_err(|_| iam_email_login::Unreachable)
-    }
-}
-
-fn direct(folder: &Path) -> Direct {
-    Direct(TestLogin::open(folder, now()).expect("open"))
-}
-
-fn mailbox(folder: &Path) -> String {
-    std::fs::read_to_string(folder.join(MAILBOX)).expect("mailbox")
-}
-
-/// The newest code in the mailbox, as a tester reads it.
-fn code(folder: &Path) -> Code {
-    let mail = mailbox(folder);
-    let says = "Your sign-in code is ";
-    let line = mail.lines().rev().find_map(|l| l.strip_prefix(says));
-    Code::parse(line.expect("a code")).expect("six digits")
-}
-
-fn key(store: &Arc<dyn KeyStore>, label: &str) -> StoredKey {
-    StoredKey::generate(store.clone(), KeyAlg::P256, label).expect("key")
-}
-
-fn store() -> Arc<dyn KeyStore> {
-    Arc::new(MemoryKeyStore::new())
-}
-
-/// A computer with a local identity makes it an email account.
-fn first_sign_in(service: &mut dyn Service, folder: &Path, address: &str) -> (StoredKey, Log) {
-    let (store, at) = (store(), now());
-    let (device, r1, r2) = (key(&store, "d"), key(&store, "r1"), key(&store, "r2"));
-    let kit = Commitment::recovery(&key(&store, "kit").public_key());
-    let own = |k: &StoredKey| Commitment::device(&k.public_key());
-    let add = vec![Op::add(device.public_key())];
-    let mut log =
-        Log::create(Kind::Person, None, add, vec![own(&r1), kit], at, &device).expect("log");
-    let client = Client::new(&device, Reach::default());
-    let email = Email::parse(address).expect("email");
-    let asked = client.begin(service, &email, at).expect("begin");
-    let found = client.verify(service, &asked, &code(folder), at);
-    assert!(matches!(found, Ok(Verified::NoAccount)));
-    let managed = client
-        .new_account(service, &asked, &log, at)
-        .expect("managed key");
-    let next = vec![own(&r2), commitment(managed), kit];
-    commit_managed_entry(&mut log, managed, next, at, &r1, &[]).expect("commit");
-    client
-        .register(service, &asked, &log, managed, at)
-        .expect("register");
-    (device, log)
-}
-
-/// Another computer signs in to the account with the code alone.
-fn join(service: &mut dyn Service, folder: &Path, address: &str) -> Joined {
-    let (store, at) = (store(), now());
-    let (device, rotation) = (key(&store, "d"), key(&store, "r"));
-    let client = Client::new(&device, Reach::default());
-    let email = Email::parse(address).expect("email");
-    let asked = client.begin(service, &email, at).expect("begin");
-    let found = client.verify(service, &asked, &code(folder), at);
-    let Ok(Verified::Account(held)) = found else {
-        panic!("expected an account");
-    };
-    let rotation = rotation.public_key().fingerprint();
-    let joined = client.join(service, &asked, &held, rotation, None, at);
-    let joined = joined.expect("join");
-    assert!(joined.log.state().keys.contains_key(&device.public_key()));
-    joined
-}
+use std::path::Path;
 
 #[test]
 fn two_computers_sign_in_over_the_connection() {

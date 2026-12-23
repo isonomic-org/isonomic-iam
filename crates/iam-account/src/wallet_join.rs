@@ -236,6 +236,10 @@ impl Account {
     /// the account reads of the join in the log. Nothing changes when a
     /// step is refused.
     ///
+    /// The entry's format is a draft. Only a test build with `id-core`'s
+    /// feature `wallet-join-draft` writes or reads it; a normal build
+    /// refuses it with [`id_core::log::LogError::NotVouched`].
+    ///
     /// # Errors
     ///
     /// Those of [`Account::admit_by_wallet`],

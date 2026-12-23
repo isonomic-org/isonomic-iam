@@ -118,6 +118,11 @@ jobs:
       - name: Check on rust-version
         run: cargo check --workspace --all-targets --all-features --locked
 
+      # Every other job turns on all features, test builds' too. A normal
+      # build must refuse the entry whose format is a draft.
+      - name: A normal build takes no draft entry
+        run: cargo test -p id-core --test wallet_switch --locked
+
   docs:
     name: docs
     runs-on: ubuntu-latest
