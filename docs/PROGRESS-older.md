@@ -30,6 +30,19 @@ The older entries of `PROGRESS.md`, newest first.
 - The version 2 format proposal is on the branch `iam2-spec-v2`, waiting
   for the owner.
 
+## 13 Dec 2026, wider tests for the two log limits
+
+- Keys of the wrong length are tried for both schemes at several lengths
+  (empty, short, one byte either side, compressed P-256), in a first entry,
+  in a later entry and through `PublicKey::new`.
+- The longest-log test also asserts that a refused append leaves the log
+  unchanged.
+
+## 9 Dec 2026, CI
+
+- `ci.yml` calls isonomic-sdk's shared Rust workflow at a pinned commit,
+  with `--all-features --locked`, and checks out no other repository.
+
 ## 9 Dec 2026, fuzzing the new formats
 
 - Three fuzz targets, ten minutes each, no failure: `signed_formats`
@@ -111,6 +124,12 @@ The older entries of `PROGRESS.md`, newest first.
   strange kit refused; a kit replaced; a stolen kit shown as a fork.
 - A fifth fuzz target, `phrase`.
 - No frozen format changed.
+
+## 28 Nov 2026, the licence and overflow checks
+
+- The licence is GPL-3.0-or-later (`LICENSE`, `NOTICE`, every manifest and
+  source header).
+- Release builds stop on arithmetic overflow instead of wrapping.
 
 ## 15 Nov 2026, version 1 frozen
 
