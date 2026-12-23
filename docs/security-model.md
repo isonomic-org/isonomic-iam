@@ -13,7 +13,7 @@ handed the log can check all of it offline. Two kinds of key matter:
   gives out and data it makes. They cannot change the account.
 - **Rotation keys** change the account and do nothing else. The account
   names, ahead of time, the rotation keys that may sign its next change.
-  Each one signs once.
+  Each one is meant to sign once and then be destroyed by its holder.
 
 Every rotation key has one of two roles:
 
@@ -47,8 +47,9 @@ login, which is trusted to follow it: the key log does not record the
 switch, so it cannot enforce it.
 
 Every computer in the account shows "A new computer signed in to your
-account" once it reads the change. It works that out from the key log
-itself, so nobody has to be trusted to announce it.
+account" once it reads a change that adds a device key. It works that out
+from the key log itself, so nobody has to be trusted to announce it. The
+notice is about computers added, not about every change to the account.
 
 ## What the recovery kit can override
 
@@ -87,22 +88,30 @@ removed:
 | It can | It can't |
 | --- | --- |
 | Sign as the person, within what others accept from the person | Read or use the recovery kit, which is never stored on it |
-| Approve another computer, which every other computer is told about | Replace the recovery kit or change its keys |
-| Remove other computers from the account | Use a rotation key a second time |
-| Read what is already on it | Sign for a wallet whose key it does not hold |
+| Approve another computer | Replace the recovery kit or change its keys |
+| Remove other computers from the account, and change which device-role rotation keys it names | Sign for a wallet whose key it does not hold |
+| Read what is already on it | |
 
-**Removing it** is one change to the account, signed by another computer or
-by the recovery kit. It has to drop both of the lost computer's keys: the
-device key, and the rotation key the account has named for it. Dropping the
-device key alone leaves it able to change the account. If it added
-computers while it was in the wrong hands, those have to go too. The kit is
-the surest signer, since it outranks whatever the lost computer did.
+**Removing it** is one change to the account, best signed by the recovery
+kit, since the kit outranks whatever the lost computer did. The change has
+to leave in the account only what is known to belong there:
+
+- **Device keys:** drop the lost computer's, and those of any computer it
+  added while it was in the wrong hands.
+- **Rotation keys:** name only those of the computers that stay, the email
+  login's if there is one, and the kit's. Drop every other one, not only
+  the one known to be the lost computer's: a rotation key left behind can
+  still change the account.
+
 `iam-account` has a ready-made step for a computer to sign itself out, but
 none yet for removing another one.
 
-**After it is removed**, its signatures count for nothing, and neither do
-the permissions it signed: a signing key must be in the account at the
-moment of the check, not only when it signed.
+**After it is removed**, nothing it signs is accepted as the person's, and
+the permissions it signed before stop working too: a signing key must be in
+the account at the moment of the check, not only when it signed. The one
+exception is a notice that a computer joined: it is accepted from any
+computer that was a member when that join was written, and it changes
+nothing in the account.
 
 Two limits:
 

@@ -56,5 +56,5 @@ CI also runs `cargo deny` (`deny.toml`), a build on the workspace's
   by the same test.
 
 Read `docs/spec.md` for the contracts, `docs/accounts.md` for accounts in
-product terms, `docs/security-model.md` for who can change an account, `docs/status.md` for where things stand, and
-`docs/PROGRESS.md` for the log.
+product terms, `docs/security-model.md` for who can change an account,
+`docs/status.md` for where things stand, and `docs/PROGRESS.md` for the log.
