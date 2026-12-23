@@ -1,5 +1,22 @@
 # Progress
 
+## 23 Dec 2026, the sign-in page
+
+- `apps/sign-in`: the page that signs a new computer in by email code or
+  wallet through Privy's device authorization, approving or denying only
+  on a click, then opens the app's link (no token in it) or says "Go back
+  to the Isonomic app". Static TypeScript outside the Cargo workspace,
+  pinned with a lockfile. Design in `docs/sign-in.md`.
+- The device key comes in the link's fragment, signed by that key with the
+  user code; a swapped key or another code is refused.
+- A wallet sign-in asks for one EIP-712 signature (account, wallet, key,
+  sequence, deadline, chain id; not frozen) and hands it to a relay
+  interface. Account and wallet stay separate fields.
+- No live Privy app id yet: `config.json` holds a marked test value.
+  Whether `device_verify` takes a wallet login's token is unconfirmed.
+- 37 tests against a fake Privy, wallet and relay; CI job `sign-in page`.
+  `names.rs` allows the page's signature framing.
+
 ## 14 Dec 2026, every parser and decoder fuzzed
 
 - Six more fuzz targets: `records` (every record decoded
