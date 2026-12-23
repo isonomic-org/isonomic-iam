@@ -150,6 +150,10 @@ impl<'a> Client<'a> {
     /// commits it with [`iam_account::managed::commit_managed_entry`] in a
     /// copy of the log and calls [`Client::register`].
     ///
+    /// The log need not commit a recovery key. Without one, nothing takes the
+    /// managed key out later: the email login can let computers in for as
+    /// long as the account exists.
+    ///
     /// The copy takes the log's place only once `register` has succeeded.
     /// When a first sign-in stops before that and is started over, it
     /// starts from the log without the entry: every attempt gets another

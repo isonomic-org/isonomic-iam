@@ -18,8 +18,11 @@ pub enum Way {
     EmailCode,
     /// The wallet that owns the account let it in, as the key log shows.
     Wallet,
-    /// The recovery kit or another computer of the account let it in.
-    KitOrComputer,
+    /// The recovery kit let it in, as the key log shows.
+    Kit,
+    /// Another computer of the account let it in, or the email login did
+    /// and does not say so. The key log cannot tell the two apart.
+    ComputerOrUnsaid,
 }
 
 /// One new computer to tell the person about.
@@ -67,8 +70,10 @@ pub fn notices(
                 Way::EmailCode
             } else if join.fits(JoinWay::Wallet) {
                 Way::Wallet
+            } else if join.fits(JoinWay::RecoveryKit) {
+                Way::Kit
             } else {
-                Way::KitOrComputer
+                Way::ComputerOrUnsaid
             },
             still_in: log.state().keys.contains_key(&join.computer),
             join,

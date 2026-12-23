@@ -36,7 +36,7 @@ fn an_approved_computer_is_not_shown_as_let_in_by_the_code() {
     let shown = notices(&mut Shown::new(), &held.log, &held.admissions, &own);
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].join.computer, theirs);
-    assert_eq!(shown[0].way, Way::KitOrComputer);
+    assert_eq!(shown[0].way, Way::ComputerOrUnsaid);
 }
 
 #[test]
@@ -382,5 +382,5 @@ fn what_the_kit_signed_is_not_shown_as_the_code() {
     };
     let own = first.device.public_key();
     let shown = notices(&mut Shown::new(), &log, &[said], &own);
-    assert_eq!(shown[0].way, Way::KitOrComputer);
+    assert_eq!(shown[0].way, Way::Kit);
 }

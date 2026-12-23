@@ -55,7 +55,7 @@ What comes next depends on `found`:
 
 - `Verified::NoAccount`, the address is new: `Client::new_account`, then
   `iam_account::managed::commit_managed_entry` on this computer's key log,
-  which holds the recovery kit's commitment, then `Client::register`. The
+  with or without a recovery kit in it, then `Client::register`. The
   first sign-in is done when `register` returns. Do this on a copy of the
   log, and keep the copy only then: a sign-in that starts over starts from
   the log as it was before.

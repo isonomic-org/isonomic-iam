@@ -111,8 +111,8 @@ impl MockService {
     ) -> Result<Answer, Refusal> {
         let (_, state) = self.member(id, device)?;
         let row = self.accounts.get_mut(id).ok_or(Refusal::NoAccount)?;
-        // While a wallet owns the account it is on, whatever is asked.
-        if owner_address(&state).is_none() {
+        // While a wallet owns the account it is on, and not turned off.
+        if on || owner_address(&state).is_none() {
             row.strict = on;
         }
         Ok(Answer::Strict(self.copy(id)?.strict))
