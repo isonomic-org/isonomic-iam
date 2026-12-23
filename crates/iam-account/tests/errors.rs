@@ -609,23 +609,15 @@ fn managed_key_refusals_have_their_words() {
 fn signing_out_refusals_have_their_words() {
     let mut p = person();
     let stranger = key(&p.store, "stranger");
-    let next = vec![dev(&key(&p.store, "r2")), p.rec()];
+    let next = vec![p.rec()];
     assert_refusal(
-        sign_out_entry(
-            &mut p.log,
-            &stranger.public_key(),
-            next.clone(),
-            110,
-            &p.r1,
-            &[],
-        ),
+        sign_out_entry(&mut p.log, &stranger, next.clone(), 110, &p.r1, &[]),
         "not a device key of the account",
         "not_a_device",
     );
 
     // Refusals by the key log keep its words and code.
-    let own = p.d1.public_key();
-    let e = sign_out_entry(&mut p.log, &own, next.clone(), 110, &stranger, &[])
+    let e = sign_out_entry(&mut p.log, &p.d1, next.clone(), 110, &stranger, &[])
         .expect_err("not committed");
     assert_eq!(e, AccountError::Log(LogError::NotCommitted(1)));
     assert_eq!(
@@ -635,14 +627,14 @@ fn signing_out_refusals_have_their_words() {
     assert_eq!(e.code(), "log_not_committed");
 
     assert_refusal(
-        sign_out_entry(&mut p.log, &own, next.clone(), 99, &p.r1, &[]),
+        sign_out_entry(&mut p.log, &p.d1, next.clone(), 99, &p.r1, &[]),
         "entry 1 does not follow the entry before it",
         "log_broken_chain",
     );
     let gone = p.r1.clone();
     gone.clone().destroy().expect("destroy");
     assert_refusal(
-        sign_out_entry(&mut p.log, &own, next, 110, &gone, &[]),
+        sign_out_entry(&mut p.log, &p.d1, next, 110, &gone, &[]),
         "the key store refused to sign the entry",
         "log_signing_failed",
     );

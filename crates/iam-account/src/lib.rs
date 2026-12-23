@@ -35,6 +35,11 @@
 //! the log. It is checked against the log, and each join is shown once
 //! ([`notice`]).
 //!
+//! The log lets the email login's key, or a computer's, sign entries
+//! larger than any step here writes. A computer reading entries written
+//! elsewhere checks them against those steps and shows the person what
+//! goes further ([`review`]), so the recovery kit can undo it.
+//!
 //! It opens no connection: the engine reads the chain and talks to the
 //! email login, and hands the answers in.
 //!
@@ -99,6 +104,7 @@ pub mod managed;
 pub mod notice;
 mod reach;
 mod request;
+mod review;
 mod status;
 
 pub use account::{Account, AccountKind, Email, Method, SignInMethods, SignOutGuard};
@@ -111,6 +117,7 @@ pub use request::{
     JoinCode, JoinRequest, SignedJoinRequest, CODE_DIGITS, CODE_SECONDS, JOIN_REQUEST_DOMAIN,
     JOIN_REQUEST_VERSION,
 };
+pub use review::{review, Concern, CLOCK_SLACK, ROOM_WARNING};
 pub use status::{anchor_status, confirmed_len, Anchor, AnchorStatus, ChainStatus, Network};
 
 use std::fmt;

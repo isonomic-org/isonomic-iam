@@ -154,6 +154,13 @@ is shown, the account works out whether the person could get back in
 | Last computer, no kit, email account with Strict sign-in off | A warning: signing in by email brings the account back. |
 | Last computer, no kit, email account with Strict sign-in on | The kit is to be saved first. Nothing else would bring the account back. |
 
+The computer proves it holds the device key it takes out, so it can sign out
+only itself. A device key taken out of an account stays out
+(`managed::admit_entry`): a computer that signs in by email again later does
+so with new keys, and the account's other computers show it as a new
+computer. They also show every computer that is taken out (`review`), since
+the log does not say which computer signed the removal.
+
 ## The chain line
 
 An account's page has one line about the chain (`ChainStatus`). A local
