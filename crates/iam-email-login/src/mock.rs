@@ -18,7 +18,7 @@ use crate::{
 use iam_account::managed::{admission_next, admit_entry, has_managed, Handover, Joining};
 use iam_account::Email;
 use id_core::log::{replay, Log, State};
-use id_core::{Digest, KeyAlg, PrincipalId, PublicKey, Signed, Signer, Timestamp};
+use id_core::{to_cbor, Digest, KeyAlg, PrincipalId, PublicKey, Signed, Signer, Timestamp};
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
 use ring::rand::{SecureRandom, SystemRandom};
 use std::collections::BTreeMap;
@@ -83,6 +83,9 @@ pub struct MockService {
     accounts: BTreeMap<PrincipalId, Row>,
     emails: BTreeMap<String, PrincipalId>,
     outbox: Vec<Mail>,
+    /// The calls that may come only once, by digest, with the last time
+    /// the clock window takes them.
+    seen: BTreeMap<Digest, Timestamp>,
 }
 
 fn refuse<T>(why: Refusal) -> Result<T, Refusal> {
@@ -110,6 +113,7 @@ impl MockService {
             accounts: BTreeMap::new(),
             emails: BTreeMap::new(),
             outbox: Vec::new(),
+            seen: BTreeMap::new(),
         }
     }
 
@@ -206,6 +210,15 @@ impl MockService {
         }
         let now = self.now;
         self.forget(|_, p| p.expires_at > now);
+        self.seen.retain(|_, until| *until >= now);
+        if request.call.once() {
+            let both = to_cbor(&(&device, &request)).map_err(|_| Refusal::BadRequest)?;
+            let digest = Digest::of("email-login-seen", &both);
+            if self.seen.contains_key(&digest) {
+                return refuse(Refusal::Repeated);
+            }
+            self.seen.insert(digest, request.at + CLOCK_SKEW_SECS);
+        }
         match request.call {
             Call::Begin { email } => self.begin(&email, device),
             Call::Verify { challenge, code } => self.verify(challenge, &code, &device),

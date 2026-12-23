@@ -29,6 +29,13 @@
   version 2 item); the computer keeps its fingerprint. The new-computer
   notice is judged by the entry that added each key, so a key that left
   and came back is shown again.
+- Requests carry 16 random bytes besides their time. A copy of a signed
+  request sent again within the 300-second clock window is refused
+  (`Refusal::Repeated`) for `Begin`, `Verify`, `NewAccount` and
+  `SetStrict`, where it could replace a code, use up a try, swap the first
+  managed key or undo strict sign-in; `Register`, `Join`, `Fetch` and
+  `Update` are answered, and the `wire` module text says why that does no
+  harm for each (`tests/repeats.rs`).
 
 ## 14 Dec 2026, the account crate under generated cases
 

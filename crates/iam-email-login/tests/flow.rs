@@ -108,6 +108,58 @@ fn the_other_computers_are_told_of_the_new_one() {
 }
 
 #[test]
+fn a_computer_that_signed_out_and_came_back_is_shown_again() {
+    let (mut mock, first, second, joined) = two_computers();
+    let own = first.device.public_key();
+    let theirs = second.device.public_key();
+    let c1 = client(&first.device);
+    let now = mock.now();
+    let held = c1.fetch(&mut mock, &first.log, now).expect("fetch");
+    // The first computer has shown the second one already.
+    let shown_before = devices(&held.log);
+    assert!(notices(&shown_before, &shown_before, &held.admissions, &own).is_empty());
+
+    // The second computer signs out.
+    let mut after = joined.log.clone();
+    let mut next = joined.log.state().next.clone();
+    next.retain(|c| *c != dev(&second.rotation));
+    sign_out_entry(&mut after, &theirs, next, now, &second.rotation, &[]).expect("out");
+    let leaving = client(&second.device);
+    assert_eq!(
+        leaving.update(&mut mock, &joined.log, &after, now),
+        Ok(true)
+    );
+    let held = c1.fetch(&mut mock, &held.log, now).expect("fetch");
+    let while_out = devices(&held.log);
+    assert_eq!(while_out.len(), 1);
+    assert!(
+        notices(&shown_before, &while_out, &held.admissions, &own).is_empty(),
+        "a computer leaving is no notice"
+    );
+
+    // It signs in again with the same device key.
+    mock.advance(60);
+    let back = Computer {
+        device: second.device.clone(),
+        rotation: key(&first.store, "second-rotation-again"),
+    };
+    join(&mut mock, &back, &first.email, None).expect("joins again");
+    let now = mock.now();
+    let held = c1.fetch(&mut mock, &held.log, now).expect("fetch");
+    let shown = notices(&while_out, &devices(&held.log), &held.admissions, &own);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].device.key, theirs);
+    assert_eq!(shown[0].way, Way::EmailCode);
+
+    // A computer that last looked before it left is told too: the key is
+    // the same, the entry that added it is not.
+    let shown = notices(&shown_before, &devices(&held.log), &held.admissions, &own);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].device.key, theirs);
+    assert_eq!(shown[0].way, Way::EmailCode);
+}
+
+#[test]
 fn an_admission_the_log_does_not_show_adds_no_notice() {
     let (mut mock, first, _, _) = two_computers();
     let now = mock.now();

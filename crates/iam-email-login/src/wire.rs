@@ -9,10 +9,48 @@
 //! nothing in. An answer is a [`Reply`], not signed: everything in it that
 //! matters is a signed key log or log entry, which the computer verifies
 //! itself.
+//!
+//! # Repeats
+//!
+//! A request carries the time it was made and 16 random bytes, and the
+//! email login takes it while that time is within
+//! [`crate::CLOCK_SKEW_SECS`] of its own clock. Whoever sees a signed
+//! request can send it again in that window. [`Call::once`] says which
+//! calls the email login refuses the second time ([`Refusal::Repeated`]):
+//! the same request from the same device key is turned away for as long
+//! as its time is in the window, whatever the first answer was. A
+//! computer that asks again, even in the same second, seals a new request
+//! with new random bytes, so only a copy is refused.
+//!
+//! - `Begin`, refused: a repeat would mail a fresh code, which replaces
+//!   the one the person is about to type, and use up the address's codes.
+//! - `Verify`, refused: a repeat of a wrong code would use up a try, and
+//!   a repeat of the right one would hand the account's copy to whoever
+//!   sent it.
+//! - `NewAccount`, refused: a repeat would make another first managed key
+//!   in place of the one the computer is committing, and the log it then
+//!   registers would be refused.
+//! - `SetStrict`, refused: a repeat of an older call would undo a newer
+//!   one, turning strict sign-in back off.
+//! - `Register`, allowed: the first one that succeeds uses up the request
+//!   for a code, so a repeat is refused with [`Refusal::NoChallenge`], and
+//!   while none has succeeded a repeat sends the same log signed by the
+//!   same computer.
+//! - `Join`, allowed: it names the head of the log it continues. Once a
+//!   computer is let in the head moves on, so a repeat is refused with
+//!   [`Refusal::NotAContinuation`]; a repeat of a refused one is checked
+//!   again in full and can only let in the computer that signed it, with
+//!   its own code and approval, under the same limits.
+//! - `Fetch`, allowed: it changes nothing, and only a computer in the
+//!   account is answered.
+//! - `Update`, allowed: the log must continue the one held, so a repeat
+//!   either changes nothing (the log is the one held already) or is
+//!   refused with [`Refusal::NotAContinuation`] (the log moved on since).
 
 use id_core::log::Entry;
 use id_core::{from_cbor, to_cbor, Digest, Error, PrincipalId, PublicKey, Signed, Signer};
 use id_core::{Timestamp, MAX_ENCODED_BYTES};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -112,6 +150,24 @@ pub enum Call {
     },
 }
 
+impl Call {
+    /// True when the email login refuses this call a second time from the
+    /// same computer while its time is in the clock window. See the
+    /// module text for why each call is or is not.
+    pub fn once(&self) -> bool {
+        match self {
+            Call::Begin { .. }
+            | Call::Verify { .. }
+            | Call::NewAccount { .. }
+            | Call::SetStrict { .. } => true,
+            Call::Register { .. }
+            | Call::Join { .. }
+            | Call::Fetch { .. }
+            | Call::Update { .. } => false,
+        }
+    }
+}
+
 /// A call, with its version and the time the computer made it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
@@ -119,6 +175,10 @@ pub struct Request {
     pub version: u8,
     #[serde(rename = "at")]
     pub at: Timestamp,
+    /// Random, new for every request, so that asking twice is not
+    /// mistaken for a copy sent again.
+    #[serde(rename = "n", with = "serde_bytes")]
+    pub nonce: [u8; 16],
     #[serde(rename = "call")]
     pub call: Call,
 }
@@ -126,9 +186,14 @@ pub struct Request {
 impl Request {
     /// Signs the request with the computer's device key and encodes it.
     pub fn seal(call: Call, at: Timestamp, device: &dyn Signer) -> Result<Vec<u8>, Error> {
+        let mut nonce = [0u8; 16];
+        SystemRandom::new()
+            .fill(&mut nonce)
+            .map_err(|_| Error::Signer("no random bytes".into()))?;
         let request = Request {
             version: VERSION,
             at,
+            nonce,
             call,
         };
         Signed::seal(DOMAIN, to_cbor(&request)?, device)?.to_bytes()
@@ -286,6 +351,10 @@ pub enum Refusal {
     /// The computer is already in the account, or its keys are.
     #[serde(rename = "already-in")]
     AlreadyIn,
+    /// The same signed request came before and may not be repeated. A
+    /// computer that means to ask again signs a new request.
+    #[serde(rename = "repeated")]
+    Repeated,
 }
 
 impl fmt::Display for Refusal {
@@ -312,6 +381,7 @@ impl fmt::Display for Refusal {
             Refusal::TooManyComputers => write!(f, "too many computers signed in today"),
             Refusal::NotAComputer => write!(f, "not a computer of the account"),
             Refusal::AlreadyIn => write!(f, "this computer is already in the account"),
+            Refusal::Repeated => write!(f, "this request was already sent"),
         }
     }
 }

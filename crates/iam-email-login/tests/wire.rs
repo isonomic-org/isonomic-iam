@@ -106,6 +106,7 @@ fn refusals() -> Vec<Refusal> {
         Refusal::TooManyComputers,
         Refusal::NotAComputer,
         Refusal::AlreadyIn,
+        Refusal::Repeated,
     ];
     for r in &all {
         match r {
@@ -127,7 +128,8 @@ fn refusals() -> Vec<Refusal> {
             | Refusal::BadApproval
             | Refusal::TooManyComputers
             | Refusal::NotAComputer
-            | Refusal::AlreadyIn => {}
+            | Refusal::AlreadyIn
+            | Refusal::Repeated => {}
         }
     }
     all
@@ -186,6 +188,7 @@ fn a_request_of_another_domain_or_version_is_refused() {
     let request = Request {
         version: VERSION,
         at: T0,
+        nonce: [7; 16],
         call: Call::Begin {
             email: ADDRESS.into(),
         },
