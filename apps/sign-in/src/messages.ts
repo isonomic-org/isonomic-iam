@@ -21,12 +21,14 @@ export const TEXT = {
   codeLabel: (email: string) => `The code sent to ${email}`,
   signIn: "Sign in",
   back: "Back",
+  retry: "Try again",
   signedInAs: "Signed in as",
   wallet: "Wallet",
   account: "Account",
   whichAccount: "Which account should the computer join?",
   walletWillSign:
     "Approving asks your wallet for one signature that lets this computer's key into the account.",
+  alreadyAdmitted: "This account already took the computer's key. Approving finishes the sign-in.",
   confirmTitle: "Let this computer in?",
   approve: "Approve",
   deny: "Deny",
@@ -36,6 +38,8 @@ export const TEXT = {
   openApp: "Open the app",
   deniedTitle: "Sign-in denied",
   deniedBody: "The computer was not let in. You can close this page.",
+  deniedAfterAdmission:
+    "The sign-in was denied, but the account had already taken this computer's key. Remove the computer in the Isonomic app.",
   problemTitle: "This sign-in cannot go on",
   codeNotValid: "This code has expired or is not valid. Start the sign-in again on the computer.",
   signedOut: "Your sign-in here has ended. Open the link from the computer again.",

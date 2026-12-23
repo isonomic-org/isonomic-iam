@@ -17,6 +17,8 @@ export class FakeWallet implements Eip1193Provider {
   /** Declines the next typed-data signature, as a person pressing Cancel. */
   declineTypedData = false;
   declineConnect = false;
+  /** Runs while the person is looking at the typed data. */
+  whileSigning: () => void = () => {};
   /** Signs typed data with this key instead of its own. */
   typedDataKey: Uint8Array | null = null;
   lastTypedData: Record<string, unknown> | null = null;
@@ -42,6 +44,7 @@ export class FakeWallet implements Eip1193Provider {
         if (this.declineTypedData) throw { code: 4001, message: "User rejected the request." };
         const t = JSON.parse(String(params[1]));
         this.lastTypedData = t;
+        this.whileSigning();
         return sign(
           eip712Hash(t.types, t.primaryType, t.domain, t.message),
           this.typedDataKey ?? this.secret,

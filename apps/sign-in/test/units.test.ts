@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { bytesToHex } from "@noble/hashes/utils.js";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { normalizeAddress } from "../src/address.ts";
 import {
   ADMISSION_FROZEN,
@@ -17,7 +17,16 @@ import {
 import { ConfigError, isTestConfig, parseConfig } from "../src/config.ts";
 import { HttpPrivy, type PrivyError } from "../src/privy.ts";
 import { HttpRelay, type RelayError } from "../src/relay.ts";
-import { fingerprint, RequestError, readRequest, shortFingerprint } from "../src/request.ts";
+import {
+  fingerprint,
+  frame,
+  REQUEST_DOMAIN,
+  RequestError,
+  readRequest,
+  requestMessage,
+  shortFingerprint,
+  toBase64Url,
+} from "../src/request.ts";
 import { FakeComputer } from "./fakes/computer.ts";
 import { FakeWallet } from "./fakes/wallet.ts";
 
@@ -111,13 +120,40 @@ describe("admission", () => {
   });
 });
 
-describe("device key fingerprint", () => {
-  it("is the fingerprint id-core gives", async () => {
-    const ed = { alg: "ed25519" as const, bytes: Uint8Array.from({ length: 32 }, (_, i) => i + 1) };
-    assert.equal(await fingerprint(ed), "eeb495aee08d78ef9e4bb1f1d7a69b5355871e87c3817b87a559453ff9d0b004");
-    const p = { alg: "p256" as const, bytes: Uint8Array.from({ length: 65 }, (_, i) => (i === 0 ? 4 : i)) };
-    assert.equal(await fingerprint(p), "4b96fde1b9864ae08cf3b4907b91254e84bbf526a608b79dc4b55352d99d4ef2");
+describe("what the page and id-core agree on", () => {
+  const v = new Map(
+    readFileSync("test/vectors.txt", "utf8")
+      .split("\n")
+      .filter((l) => l && !l.startsWith("#"))
+      .map((l) => l.split(" = ") as [string, string]),
+  );
+  const get = (name: string): string => v.get(name) ?? assert.fail(name);
+
+  it("the device key's fingerprint", async () => {
+    for (const alg of ["ed25519", "p256"] as const) {
+      const key = { alg, bytes: hexToBytes(get(`${alg}_key`)) };
+      assert.equal(await fingerprint(key), get(`${alg}_fingerprint`));
+    }
     assert.equal(shortFingerprint("eeb495aee08d78ef9e4bb1f1d7a69b53"), "eeb4 95ae e08d 78ef 9e4b");
+  });
+
+  it("the request a computer signs", async () => {
+    const key = { alg: "ed25519" as const, bytes: hexToBytes(get("request_key")) };
+    const userCode = get("request_user_code");
+    const computer = get("request_computer");
+    const expires = Number(get("request_expires"));
+    const framed = frame(REQUEST_DOMAIN, requestMessage({ userCode, computer, key, expires }));
+    assert.equal(bytesToHex(framed), get("request_framed"));
+    const link = FakeComputer.link(`https://sign-in.test/?user_code=${userCode}`, {
+      v: 1,
+      user_code: userCode,
+      computer,
+      alg: key.alg,
+      key: toBase64Url(key.bytes),
+      expires,
+      proof: toBase64Url(hexToBytes(get("request_proof"))),
+    });
+    assert.deepEqual(await readRequest(link, expires - 1), { userCode, computer, key, expires });
   });
 });
 

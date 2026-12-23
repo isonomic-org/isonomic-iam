@@ -9,8 +9,14 @@ import { type AccountChoice, type Relay, RelayError } from "../../src/relay.ts";
 export class FakeRelay implements Relay {
   readonly submitted: SignedAdmission[] = [];
   readonly byWallet = new Map<Address, AccountChoice[]>();
+  /** Cannot be reached the next time it is asked for accounts. */
+  failNextAccounts = false;
 
   async accounts(wallet: Address): Promise<AccountChoice[]> {
+    if (this.failNextAccounts) {
+      this.failNextAccounts = false;
+      throw new RelayError("unavailable");
+    }
     return this.byWallet.get(wallet) ?? [];
   }
 

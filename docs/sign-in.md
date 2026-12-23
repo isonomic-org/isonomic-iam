@@ -108,8 +108,16 @@ the app then joins the account with the email code is in
    cancels in the wallet, nothing is approved: no signature reaches the
    relay and the computer keeps waiting, so they can try again or deny.
    If the relay took the signature but the approval itself failed, trying
-   again approves without asking the wallet a second time.
-4. **Deny** asks the wallet for nothing.
+   again approves without asking the wallet a second time, and the account
+   can no longer be changed: the key would end up in both.
+4. **Deny** asks the wallet for nothing. If the relay had already taken the
+   admission, denying cannot take the key back out, and the page says to
+   remove the computer in the app.
+
+Approve checks the request's expiry again, before the wallet is asked and
+before the signature is handed over, since the page may have been open for a
+while. If the relay cannot be reached for the list of accounts, the person
+can try again without signing in a second time.
 
 ### The admission (not frozen)
 
@@ -216,7 +224,9 @@ code to its token. Also covered: deny, an expired request, a code that
 expires at Privy, a wrong code, a link whose code does not match its
 request, a cancelled signature, a signature from another wallet, a
 swapped device key, the "go back to the app" state, and the EIP-712
-hash against the example in the EIP. CI runs the lint (Biome), the type
+hash against the example in the EIP. `test/vectors.txt` holds the
+fingerprints and a signed request that the page's tests and
+`crates/id-core/tests/sign_in.rs` both check. CI runs the lint (Biome), the type
 check, the tests and the build.
 
 The browser needs WebCrypto Ed25519 for Ed25519 keys (current Chrome,

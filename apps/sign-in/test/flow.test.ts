@@ -262,6 +262,39 @@ describe("wallet sign-in", () => {
     assert.equal((await w.computer.poll()).status, 200);
   });
 
+  it("settles the account once the relay took the admission", async () => {
+    const a = "0x00000000000000000000000000000000000000a1";
+    const b = "0x00000000000000000000000000000000000000b2";
+    w.relay.byWallet.set(w.wallet.address, [walletAccount(a, 1n), walletAccount(b, 7n)]);
+    await open();
+    await signInByWallet();
+    w.privy.failNextVerify = true;
+    click("approve");
+    await waitFor(() => assert.equal(alert(), TEXT.unavailable));
+    // Picking the other account now would put the key in both.
+    assert.equal(w.root.querySelector('input[name="account"]'), null);
+    assert.equal(field("account")?.toLowerCase(), a);
+    assert.ok(w.root.textContent.includes(TEXT.alreadyAdmitted));
+    // Denying now cannot take the key back out, and the page says so.
+    click("deny");
+    await until("denied");
+    assert.ok(w.root.textContent.includes(TEXT.deniedAfterAdmission));
+    assert.equal(w.relay.submitted.length, 1);
+  });
+
+  it("asks the relay again without a new sign-in when it could not be reached", async () => {
+    w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
+    w.relay.failNextAccounts = true;
+    await open();
+    click("wallet");
+    await until("wallet-problem");
+    assert.equal(alert(), TEXT.unavailable);
+    const asked = w.wallet.calls.length;
+    click("retry");
+    await until("confirm");
+    assert.equal(w.wallet.calls.length, asked);
+  });
+
   it("refuses a signature from another wallet", async () => {
     w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
     w.wallet.typedDataKey = new FakeWallet().secret;
@@ -321,6 +354,43 @@ describe("expired, wrong and swapped", () => {
     );
     assert.equal(step(), "problem");
     assert.equal(alert(), TEXT.request.expired);
+  });
+
+  it("a request that expires while the page is open asks the wallet for nothing", async () => {
+    w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
+    await open();
+    await signInByWallet();
+    w.clock.now += 600;
+    click("approve");
+    await until("problem");
+    assert.equal(alert(), TEXT.request.expired);
+    assert.ok(!w.wallet.calls.includes("eth_signTypedData_v4"));
+    assert.equal(w.relay.submitted.length, 0);
+    assert.equal(w.privy.verifyCalls.length, 0);
+  });
+
+  it("a request that expires while the wallet is open is not handed over", async () => {
+    w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
+    w.wallet.whileSigning = () => {
+      w.clock.now += 600;
+    };
+    await open();
+    await signInByWallet();
+    click("approve");
+    await until("problem");
+    assert.equal(alert(), TEXT.request.expired);
+    assert.equal(w.relay.submitted.length, 0);
+    assert.equal(w.privy.verifyCalls.length, 0);
+  });
+
+  it("an email sign-in is not approved after the request expired", async () => {
+    await open();
+    await signInByEmail();
+    w.clock.now += 600;
+    click("approve");
+    await until("problem");
+    assert.equal(alert(), TEXT.request.expired);
+    assert.equal(w.privy.verifyCalls.length, 0);
   });
 
   it("a code that expires at Privy is refused on approve", async () => {

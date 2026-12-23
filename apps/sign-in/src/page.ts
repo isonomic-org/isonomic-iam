@@ -49,7 +49,8 @@ export class SignInPage {
   private request: SignInRequest | null = null;
   private fp = "";
   private busy = false;
-  private admitted: Address | null = null;
+  /** The admission the relay has taken. From then on the account is settled. */
+  private admitted: Admission | null = null;
 
   private readonly d: PageDeps;
   constructor(deps: PageDeps) {
@@ -194,7 +195,7 @@ export class SignInPage {
       );
     }
     const picker =
-      who.method === "wallet" && who.choices.length > 1
+      who.method === "wallet" && who.choices.length > 1 && !this.admitted
         ? h(
             "fieldset",
             {},
@@ -223,7 +224,8 @@ export class SignInPage {
       this.asking(),
       h("dl", {}, ...rows),
       picker,
-      who.method === "wallet" && h("p", { class: "hint" }, TEXT.walletWillSign),
+      who.method === "wallet" &&
+        h("p", { class: "hint" }, this.admitted ? TEXT.alreadyAdmitted : TEXT.walletWillSign),
       error && h("p", { role: "alert" }, error),
       h(
         "button",
@@ -307,33 +309,52 @@ export class SignInPage {
         });
         const signature = await this.d.wallet.personalSign(wallet, message);
         const session = await this.d.privy.loginWithSiwe(message, signature, this.d.config.chainId);
-        const choices = (await this.d.relay.accounts(wallet)).filter((c) => c.wallet === wallet);
-        if (choices.length === 0) return this.walletProblem(TEXT.noAccount);
-        this.confirm({ method: "wallet", session, wallet, choices, chosen: choices[0]! });
+        await this.chooseAccount(session, wallet);
       } catch (e) {
         this.walletProblem(walletText(e));
       }
     });
   }
 
-  private walletProblem(text: string): void {
+  /** Asks the relay which accounts the wallet can admit keys to. If the relay
+   * cannot be reached, it can be asked again without a new sign-in. */
+  private async chooseAccount(session: PrivySession, wallet: Address): Promise<void> {
+    let all: AccountChoice[];
+    try {
+      all = await this.d.relay.accounts(wallet);
+    } catch {
+      return this.walletProblem(TEXT.unavailable, () => this.once(() => this.chooseAccount(session, wallet)));
+    }
+    const choices = all.filter((c) => c.wallet === wallet);
+    if (choices.length === 0) return this.walletProblem(TEXT.noAccount);
+    this.confirm({ method: "wallet", session, wallet, choices, chosen: choices[0]! });
+  }
+
+  private walletProblem(text: string, retry?: () => Promise<void>): void {
     this.show(
       "wallet-problem",
       h("h1", {}, TEXT.title),
       this.asking(),
       h("p", { role: "alert" }, text),
+      retry &&
+        h("button", { type: "button", "data-action": "retry", onclick: () => void retry() }, TEXT.retry),
       this.back(),
     );
   }
 
   private approve(who: SignedIn): Promise<void> {
     return this.once(async () => {
+      // The page may have been open a while: nothing is signed for a request
+      // that has expired since.
+      if (this.expired()) return this.problem(TEXT.request.expired);
       // An admission the relay already took is not asked for again when
       // only the approval failed.
-      if (who.method === "wallet" && this.admitted !== who.chosen.account) {
+      if (who.method === "wallet" && !this.took(who)) {
         try {
-          await this.admit(who);
-          this.admitted = who.chosen.account;
+          const admission = await this.admit(who);
+          // The wallet may have been slow to answer.
+          if (!admission) return this.problem(TEXT.request.expired);
+          this.admitted = admission;
         } catch (e) {
           return this.confirm(who, walletText(e));
         }
@@ -342,9 +363,26 @@ export class SignInPage {
     });
   }
 
+  private expired(): boolean {
+    return this.request!.expires <= this.d.now();
+  }
+
+  /** Whether the relay has taken this very admission: the same account, wallet
+   * and number. */
+  private took(who: Extract<SignedIn, { method: "wallet" }>): boolean {
+    const a = this.admitted;
+    return (
+      a !== null &&
+      a.account === who.chosen.account &&
+      a.wallet === who.wallet &&
+      a.sequence === who.chosen.nextSequence
+    );
+  }
+
   /** Asks the wallet for the one signature that admits the computer's key,
-   * checks who signed it, and hands it to the relay. */
-  private async admit(who: Extract<SignedIn, { method: "wallet" }>): Promise<void> {
+   * checks who signed it, and hands it to the relay. Null, with nothing
+   * handed over, when the request expired while the wallet was asked. */
+  private async admit(who: Extract<SignedIn, { method: "wallet" }>): Promise<Admission | null> {
     const r = this.request!;
     const deadline = Math.min(this.d.now() + this.d.config.admissionSeconds, r.expires);
     const admission: Admission = {
@@ -357,7 +395,9 @@ export class SignInPage {
     };
     const signature = await this.d.wallet.signAdmission(admission);
     if (recoverSigner(admission, signature) !== who.wallet) throw new WalletError("failed");
+    if (this.expired()) return null;
     await this.d.relay.submit({ admission, signature });
+    return admission;
   }
 
   private verify(who: SignedIn, action: VerifyAction): Promise<void> {
@@ -373,7 +413,11 @@ export class SignInPage {
       return this.confirm(who, TEXT.unavailable);
     }
     if (action === "deny") {
-      return this.show("denied", h("h1", {}, TEXT.deniedTitle), h("p", {}, TEXT.deniedBody));
+      return this.show(
+        "denied",
+        h("h1", {}, TEXT.deniedTitle),
+        h("p", {}, this.admitted ? TEXT.deniedAfterAdmission : TEXT.deniedBody),
+      );
     }
     await this.finished();
   }
