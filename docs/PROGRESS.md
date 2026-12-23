@@ -10,9 +10,10 @@
 - `admit_entry` refuses a device key that was ever taken out of the account.
   A computer that signed out signs in by email again with new keys.
 - `review` checks entries a computer fetched against the account's own
-  steps and reports what goes further: commitments of others dropped, more
-  than one key added or removed, a computer removed, a removed key back,
-  the kit used, a date far ahead, and a log close to the entries kept for
+  steps and reports what goes further: commitments of others dropped or
+  more added than a step does, more than one key added or removed, a
+  computer removed, a removed key back, an encryption key changed, a wallet
+  bound or unbound, a new owner, the kit used, a date far ahead, and a log close to the entries kept for
   the kit. Entries are placed by their own `seq`.
 - No frozen format or key-log rule changed.
 
@@ -203,6 +204,7 @@
   format or code.
 - `isonomic-contracts` is still private, so the account's address and
   operations still wait, and `CONTRACTS_REF` stays at `9fe3a41`.
+
 ## 14 Dec 2026, tighter dependency features
 
 - Shared dependencies are built without their default features: only

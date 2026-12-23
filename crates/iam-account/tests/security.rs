@@ -320,7 +320,8 @@ fn the_account_s_own_steps_raise_no_concern_but_a_removal() {
     t.m = m4;
     assert_eq!(review(&t.log, from, Some(&own), 126), vec![]);
 
-    // Two new commitments in one entry are not a concern; three are.
+    // A second new commitment with no computer added is a concern, as is a
+    // third.
     let from = t.log.entries().len();
     let (a, b, c, m5) = (
         key(&t.store, "a"),
@@ -332,7 +333,9 @@ fn the_account_s_own_steps_raise_no_concern_but_a_removal() {
     next.retain(|c| c.key != fp(&t.m));
     next.extend([commitment(fp(&m5)), dev(&a)]);
     t.log.append(vec![], next, 127, &t.m, &[]).expect("two");
-    assert_eq!(review(&t.log, from, Some(&own), 127), vec![]);
+    let two = Concern::CommitmentsAdded {
+        at: t.log.state().seq,
+    };
     let at = t.log.state().seq + 1;
     let m6 = key(&t.store, "m6");
     let mut next = t.log.state().next.clone();
@@ -342,7 +345,7 @@ fn the_account_s_own_steps_raise_no_concern_but_a_removal() {
     t.m = m6;
     assert_eq!(
         review(&t.log, from, Some(&own), 128),
-        vec![Concern::CommitmentsAdded { at }]
+        vec![two, Concern::CommitmentsAdded { at }]
     );
 
     // A sign-out by another computer is shown: the log does not say who
