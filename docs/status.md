@@ -43,7 +43,8 @@ run for a few seconds each in CI. No issue is open in this repository.
   a draft). The account contracts take typed data instead, one signature for
   the log and the chain. The code is on the branches `feat/admission-format`
   and `feat/sign-in-admission` (#86), and waits for the agreed rules.
-- **The relay** the sign-in page talks to (`docs/sign-in.md`) is not built.
+- **The relay** the sign-in page talks to (`docs/sign-in.md`) is built up to
+  the chain. Its calls to the contract wait for the ABI.
 - **The account crate, part 2.** The account's address on the chain, the
   operations that create it and the key-change statements need the
   contracts' shared bindings. This public repository cannot build against
