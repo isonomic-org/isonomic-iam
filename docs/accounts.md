@@ -20,8 +20,8 @@ way for good. Nothing is registered anywhere and nothing goes on the chain.
 The account page shows no chain line.
 
 **Email account.** The person types an address and the code sent to it.
-There is no password, and no passkey creates an account or signs in to
-one. The email login then holds one key of the account, inside a secure
+There is no password. A passkey creates no account; once added, it can take
+the place of the code on the sign-in page. The email login then holds one key of the account, inside a secure
 enclave. That key is what lets it sign a new computer in. The address
 itself is never written into the account's key log or onto the chain.
 
