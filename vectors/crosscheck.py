@@ -27,8 +27,8 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from crosscheck_lib import (  # noqa: E402
-    K256, Bad, cbor, ed_public, ed_verify, eth_address, eth_recover, known_answers, need,
-    p256_verify)
+    K256, Bad, admission_hash, cbor, ed_public, ed_verify, eth_address, eth_recover,
+    eth_recover_hash, known_answers, need, p256_verify)
 
 NOW = 1_800_000_000  # the time the version 1 grant chain is checked at
 
@@ -135,6 +135,7 @@ class Log:
     def __init__(self, lines, name, count):
         self.keys, self.eth, self.owner, self.seq = set(), None, None, -1
         self.owned = False
+        self.last_word = -1  # the number of the last wallet's word
         self.next, self.at, self.head = [], 0, None
         for n in range(count):
             self.entry(Envelope(lines.hex(f"{name}.{n}"), "log"), n)
@@ -155,26 +156,23 @@ class Log:
 
     def vouched(self, body, env, nxt, n):
         """Rule 2, the other way in: the owner wallet's word for one new device."""
-        word = fields(body["vch"], ("s", "a", "exp", "c", "p"))
+        word = fields(body["vch"], ("s", "a", "n", "exp", "c", "x", "p"))
         need(word["s"] == "eth" and self.eth is not None, "rule 2: a wallet the log binds")
         need(self.owned and self.kind == "person", "rule 2: the wallet is a person's owner now")
         need(len(body["ops"]) == 1 and set(body["ops"][0]) == {"add"}, "rule 2: one add alone")
         need(key_of(body["ops"][0]["add"]["k"]) == env.key, "rule 2: signed by the key it adds")
         need(env.key not in self.keys, "rule 2: a new device")
         enc = body["ops"][0]["add"].get("e")
-        need(enc != b"", "rule 2: an encryption key is not empty")
+        need(enc, "rule 2: with an encryption key")
         need(nxt[:-1] == self.next and nxt[-1][1] == "device", "rule 2: one more commitment")
         need(nxt[-1][0] not in [k for k, _ in self.next], "rule 2: a new rotation key")
-        need(body["at"] <= word["exp"] and len(word["a"]) == 20, "rule 2: deadline and account")
+        need(body["at"] <= word["exp"], "rule 2: before the deadline")
+        need(len(word["a"]) == 20 and len(word["x"]) == 20, "rule 2: two addresses")
+        need(word["n"] > self.last_word, "rule 2: a number above the last")
+        self.last_word = word["n"]
         need(int.from_bytes(word["p"][32:64], "big") <= K256.n // 2, "rule 2: one signature form")
-        message = "\n".join((
-            "Add a computer to your Isonomic Account", "Format: draft 1, not final",
-            f"Account: 0x{word['a'].hex()}", f"Wallet: 0x{self.eth['a'].hex()}",
-            f"Identity: {self.id}", f"Computer key: {env.key[0]} {env.key[1].hex()}",
-            f"Rotation key: {nxt[-1][0].hex()}",
-            f"Encryption key: {'none' if enc is None else enc.hex()}", f"Position: {n}",
-            f"Valid until: {word['exp']}", f"Chain: {word['c']}"))
-        need(eth_recover(message.encode(), word["p"]) == self.eth["a"], "rule 2: the wallet's word")
+        digest = admission_hash(word, self.eth["a"], env.key, enc)
+        need(eth_recover_hash(digest, word["p"]) == self.eth["a"], "rule 2: the wallet's word")
 
     def entry(self, env, n):
         body = fields(env.body, ("v", "seq", "ops", "next", "at"), ("prev", "gen", "vch"))

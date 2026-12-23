@@ -10,8 +10,8 @@ use id_core::log::{
 };
 use id_core::{to_cbor, Digest, PublicKey, Signed, Signer};
 use id_eth::{
-    binding_message, bound_address, owner_address, owner_message, EthBinding, EthKey, WalletJoin,
-    SCHEME,
+    binding_message, bound_address, owner_address, owner_message, AdmissionContract, EthBinding,
+    EthKey, WalletJoin, SCHEME,
 };
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
 use std::sync::Arc;
@@ -60,18 +60,24 @@ fn log(owner: bool) -> Log {
     log
 }
 
+/// An encryption key of the right shape.
+fn enc(n: u8) -> Vec<u8> {
+    [&[2, 4][..], &[n; 64]].concat()
+}
+
 /// What the wallet signs to let `device` in next.
-fn join(log: &Log, device: &PublicKey, rotation: Digest) -> WalletJoin {
+fn join(log: &Log, device: &PublicKey) -> WalletJoin {
     WalletJoin {
         account: wallet().address(),
         wallet: wallet().address(),
-        identity: log.id().clone(),
         device_key: device.clone(),
-        rotation_key: rotation,
-        encryption_key: vec![],
-        seq: log.state().seq + 1,
+        encryption_key: enc(7),
+        sequence: log.state().vouched.map_or(0, |n| n + 1),
         deadline: 200,
-        chain_id: CHAIN,
+        contract: AdmissionContract {
+            chain_id: CHAIN,
+            address: [0xad; 20],
+        },
     }
 }
 
@@ -79,9 +85,18 @@ fn vouch(join: &WalletJoin, by: &EthKey) -> Vouch {
     Vouch {
         scheme: SCHEME.to_string(),
         account: join.account.to_vec(),
+        sequence: join.sequence,
         deadline: join.deadline,
-        chain_id: join.chain_id,
-        proof: by.sign_message(&join.message()),
+        chain_id: join.contract.chain_id,
+        contract: join.contract.address.to_vec(),
+        proof: by.sign_join(join),
+    }
+}
+
+fn add(device: &PublicKey, enc: Option<Vec<u8>>) -> Op {
+    Op::AddKey {
+        key: device.clone(),
+        enc: enc.map(Into::into),
     }
 }
 
@@ -95,10 +110,10 @@ fn good(log: &Log) -> Entry {
         seq: log.state().seq + 1,
         prev: Some(log.state().head),
         genesis: None,
-        ops: vec![Op::add(device.clone())],
+        ops: vec![add(&device, Some(enc(7)))],
         next,
         at: 150,
-        vouch: Some(vouch(&join(log, &device, fp(21)), &wallet())),
+        vouch: Some(vouch(&join(log, &device), &wallet())),
     }
 }
 
@@ -116,9 +131,9 @@ fn an_owner_wallet_lets_a_device_add_itself() {
     assert_eq!(owner_address(log.state()), Some(wallet().address()));
     let by_hand = with(&log, &good(&log), 2).expect("the entry made by hand");
     let before = log.state().next.clone();
-    let word = vouch(&join(&log, &key(2).public_key(), fp(21)), &wallet());
+    let word = vouch(&join(&log, &key(2).public_key()), &wallet());
     let state = log
-        .append_vouched(fp(21), None, word, 150, &key(2), CHECKS)
+        .append_vouched(fp(21), enc(7), word, 150, &key(2), CHECKS)
         .expect("joined");
     assert_eq!(state.keys.len(), 2);
     assert_eq!(state.next[..2], before[..]);
@@ -160,51 +175,95 @@ fn the_word_is_plain_text_and_differs_from_a_binding() {
 }
 
 #[test]
+fn the_digest_is_the_typed_data_of_the_standard() {
+    // Each hash written out from EIP-712, for fixed values.
+    let join = WalletJoin {
+        account: [0x11; 20],
+        wallet: [0x22; 20],
+        device_key: PublicKey::new(id_core::KeyAlg::Ed25519, vec![0x33; 32]).expect("key"),
+        encryption_key: enc(0x44),
+        sequence: 5,
+        deadline: 1_800_000_000,
+        contract: AdmissionContract {
+            chain_id: 31_337,
+            address: [0x55; 20],
+        },
+    };
+    assert_eq!(id_core::hex(&join.digest()), DIGEST);
+}
+
+/// Made by another implementation of EIP-712.
+const DIGEST: &str = "1b07eb3fabd858b3cfab306b955f8e344acb316eee3d6d7f6b28b41b4b10f00b";
+
+#[test]
 fn the_word_covers_the_encryption_key() {
     let log = log(true);
     let device = key(2).public_key();
-    let add = |enc: Option<Vec<u8>>| Op::AddKey {
-        key: device.clone(),
-        enc: enc.map(Into::into),
-    };
-    let signed_with = |enc: &[u8]| {
-        let mut join = join(&log, &device, fp(21));
-        join.encryption_key = enc.to_vec();
-        vouch(&join, &wallet())
-    };
     let try_with = |carried: Option<Vec<u8>>, signed: &[u8]| {
+        let mut join = join(&log, &device);
+        join.encryption_key = signed.to_vec();
         let mut entry = good(&log);
-        entry.ops = vec![add(carried)];
-        entry.vouch = Some(signed_with(signed));
+        entry.ops = vec![add(&device, carried)];
+        entry.vouch = Some(vouch(&join, &wallet()));
         with(&log, &entry, 2)
     };
-    let enc = vec![7; 32];
-    let entries = try_with(Some(enc.clone()), &enc).expect("the key the wallet saw");
+    let entries = try_with(Some(enc(7)), &enc(7)).expect("the key the wallet saw");
     // Read again from what is known, it is checked the same way.
     let mut known = Directory::default();
     for _ in 0..2 {
         let state = known.accept(&entries, CHECKS).expect("accepted");
-        assert_eq!(state.keys[&device], Some(enc.clone()));
+        assert_eq!(state.keys[&device], Some(enc(7)));
     }
-    let mut own = log.clone();
-    let state = own
-        .append_vouched(
-            fp(21),
-            Some(enc.clone()),
-            signed_with(&enc),
-            150,
-            &key(2),
-            CHECKS,
-        )
-        .expect("written");
-    assert_eq!(state.keys[&device], Some(enc.clone()));
-    assert_eq!(own.entries(), entries);
-
     let refused = Some(LogError::NotVouched(2));
-    assert_eq!(try_with(Some(vec![8; 32]), &enc).err(), refused, "another");
-    assert_eq!(try_with(None, &enc).err(), refused, "left out");
-    assert_eq!(try_with(Some(enc), &[]).err(), refused, "put in");
+    assert_eq!(try_with(Some(enc(8)), &enc(7)).err(), refused, "another");
+    assert_eq!(try_with(None, &enc(7)).err(), refused, "left out");
+    assert_eq!(try_with(None, &[]).err(), refused, "none signed for");
     assert_eq!(try_with(Some(vec![]), &[]).err(), refused, "empty");
+    // A kind of key made later is for its reader to know.
+    assert!(try_with(Some(vec![9; 40]), &[9; 40]).is_ok());
+}
+
+/// The wallet does not see the rotation key. The new device picks it and
+/// signs the entry that holds it, so nobody else can change it.
+#[test]
+fn the_rotation_key_is_the_new_devices_to_choose() {
+    let log = log(true);
+    let mut entry = good(&log);
+    entry.next[2] = dev(22);
+    assert!(with(&log, &entry, 2).is_ok());
+    let by_other = with(&log, &entry, 3);
+    assert_eq!(by_other.err(), Some(LogError::NotVouched(2)));
+}
+
+#[test]
+fn an_old_word_is_never_taken_again() {
+    let mut log = log(true);
+    let mut first = join(&log, &key(2).public_key());
+    first.sequence = 7;
+    let word = vouch(&first, &wallet());
+    log.append_vouched(fp(21), enc(7), word.clone(), 150, &key(2), CHECKS)
+        .expect("joined");
+    assert_eq!(log.state().vouched, Some(7));
+    // The kit removes the device, and the wallet is bound as owner again.
+    let out = vec![
+        Op::RemoveKey(key(2).public_key()),
+        Op::Bind(wallet().bind_owner(log.id())),
+    ];
+    log.append(out, vec![dev(13), rec_after()], 160, &key(90), CHECKS)
+        .expect("the kit's");
+    let again = log.append_vouched(fp(22), enc(7), word, 170, &key(2), CHECKS);
+    assert_eq!(again.err(), Some(LogError::NotVouched(4)));
+    // Nor is one that was signed earlier and never used.
+    for (sequence, fits) in [(6, false), (7, false), (8, true)] {
+        let mut join = join(&log, &key(3).public_key());
+        join.sequence = sequence;
+        let word = vouch(&join, &wallet());
+        let got = log
+            .clone()
+            .append_vouched(fp(23), enc(7), word, 170, &key(3), CHECKS)
+            .is_ok();
+        assert_eq!(got, fits, "{sequence}");
+    }
 }
 
 #[test]
@@ -242,12 +301,17 @@ fn any_other_shape_is_refused() {
     refused("a recovery key of its own", &|e| {
         e.next[2].role = Role::Recovery;
     });
-    refused("another rotation key", &|e| e.next[2] = dev(22));
     refused("a key committed already", &|e| e.next[2] = dev(12));
     refused("written after the deadline", &|e| e.at = 201);
     let word = |f: fn(&mut Vouch)| move |e: &mut Entry| f(e.vouch.as_mut().expect("vouch"));
     refused("a later deadline", &word(|v| v.deadline += 1));
     refused("another chain", &word(|v| v.chain_id += 1));
+    refused("another contract", &word(|v| v.contract[0] ^= 1));
+    refused(
+        "a contract of another length",
+        &word(|v| v.contract.push(0)),
+    );
+    refused("another number", &word(|v| v.sequence += 1));
     refused("another account", &word(|v| v.account[0] ^= 1));
     refused("an account of another length", &word(|v| v.account.push(0)));
     refused("another scheme", &word(|v| v.scheme = "other".into()));
@@ -256,10 +320,10 @@ fn any_other_shape_is_refused() {
 }
 
 #[test]
-fn the_word_of_another_wallet_place_or_identity_is_refused() {
+fn the_word_of_another_wallet_or_for_another_device_is_refused() {
     let log = log(true);
     let device = key(2).public_key();
-    let good_join = join(&log, &device, fp(21));
+    let good_join = join(&log, &device);
     let not_vouched = Some(LogError::NotVouched(2));
     let try_with = |v: Vouch| {
         let mut entry = good(&log);
@@ -272,12 +336,6 @@ fn the_word_of_another_wallet_place_or_identity_is_refused() {
     let mut other = good_join.clone();
     other.wallet = thief.address();
     assert_eq!(try_with(vouch(&other, &thief)), not_vouched);
-    let mut other = good_join.clone();
-    other.seq += 1;
-    assert_eq!(try_with(vouch(&other, &wallet())), not_vouched);
-    let mut other = good_join.clone();
-    other.identity = self::log(true).id().clone();
-    assert_eq!(try_with(vouch(&other, &wallet())), not_vouched);
     let mut other = good_join;
     other.device_key = key(3).public_key();
     assert_eq!(try_with(vouch(&other, &wallet())), not_vouched);
@@ -286,7 +344,7 @@ fn the_word_of_another_wallet_place_or_identity_is_refused() {
 #[test]
 fn a_word_counts_once_and_only_from_the_new_key() {
     let mut log = log(true);
-    let word = vouch(&join(&log, &key(2).public_key(), fp(21)), &wallet());
+    let word = vouch(&join(&log, &key(2).public_key()), &wallet());
     // Signed by a key it does not add, or carried where it has no use.
     let entry = good(&log);
     let by_other = with(&log, &entry, 3);
@@ -298,15 +356,15 @@ fn a_word_counts_once_and_only_from_the_new_key() {
     assert_eq!(with(&log, &bare, 2).err(), Some(LogError::NotCommitted(2)));
 
     // Without the checker, and then used and tried again.
-    let blind = log.append_vouched(fp(21), None, word.clone(), 150, &key(2), &[]);
+    let blind = log.append_vouched(fp(21), enc(7), word.clone(), 150, &key(2), &[]);
     assert_eq!(blind.err(), Some(LogError::NotVouched(2)));
-    log.append_vouched(fp(21), None, word.clone(), 150, &key(2), CHECKS)
+    log.append_vouched(fp(21), enc(7), word.clone(), 150, &key(2), CHECKS)
         .expect("joined");
-    let again = log.append_vouched(fp(22), None, word, 150, &key(2), CHECKS);
+    let again = log.append_vouched(fp(22), enc(7), word, 150, &key(2), CHECKS);
     assert_eq!(again.err(), Some(LogError::NotVouched(3)));
     // Nor does the wallet add a key the identity already has.
-    let own = vouch(&join(&log, &key(2).public_key(), fp(22)), &wallet());
-    let again = log.append_vouched(fp(22), None, own, 150, &key(2), CHECKS);
+    let own = vouch(&join(&log, &key(2).public_key()), &wallet());
+    let again = log.append_vouched(fp(22), enc(7), own, 150, &key(2), CHECKS);
     assert_eq!(again.err(), Some(LogError::NotVouched(3)));
 }
 

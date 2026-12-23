@@ -4,9 +4,10 @@
 
 - A wallet account's own wallet lets a new computer in on one signature,
   checked offline (`Account::admit_by_wallet`), and the entry is written on
-  it alone (`Account::join_by_wallet`). `docs/wallet-join.md` has the
-  message, a draft and not frozen, and every refusal (`WalletRefusal`). It
-  covers the encryption key the computer brings, if any.
+  it alone (`Account::join_by_wallet`). It is the typed
+  data the account contract takes, so one signature serves both, and it
+  covers the encryption key the computer brings. `docs/wallet-join.md` has
+  the format, a draft and not frozen, and every refusal (`WalletRefusal`).
 - Key log rule 2 takes such an entry: signed by the device key it adds and
   vouched for by an outside account the log binds (`Vouch`,
   `BindingCheck::vouches`). It counts as a device's. A log without one
@@ -21,7 +22,7 @@
 - An owner wallet that is not the account's is seen by every computer
   (`Account::wrong_owner`) and ends with the computer that is removed
   (`Account::remove_computer`).
-- `id-eth`: `recover_strict` refuses high-`s` signatures.
+- `id-eth`: `recover_hash_strict` refuses high-`s` signatures.
 
 ## 23 Dec 2026, the end of a key log is kept for the recovery kit
 

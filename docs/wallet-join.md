@@ -12,74 +12,77 @@ The wallet's signature counts as a device's (`KeyHolder::Wallet`, role
 can remove a computer the wallet let in, and the wallet cannot touch the
 kit's commitments.
 
-## The message
+## What the wallet signs
 
 **The format is a draft and not frozen.** It is not part of the version 1
-formats and may change before any account relies on it; its second line
-says so.
+formats and may change before any account relies on it. The domain's name and
+version are the account contract's to choose.
 
-The wallet signs it as a personal message (the same prefix as the `eth`
-binding in `docs/spec.md`). It is plain text, one field a line, so a
-wallet shows the person what they agree to:
+The wallet makes one typed-data signature (EIP-712). The account contract
+takes the same one, so the key log and the chain need no second:
 
 ```
-Add a computer to your Isonomic Account
-Format: draft 1, not final
-Account: 0x<the account's address, 40 hex digits>
-Wallet: 0x<the wallet's address, 40 hex digits>
-Identity: did:iso:<the identity>
-Computer key: <p256 or ed25519> <the new device key, hex>
-Rotation key: <fingerprint of the rotation key the computer brings, hex>
-Encryption key: <the computer's encryption key, hex, or none>
-Position: <the position the entry that adds the computer will have>
-Valid until: <Unix seconds>
-Chain: <the chain ID>
+Admission(address account,address wallet,bytes key,bytes encryptionKey,uint64 sequence,uint64 deadline)
 ```
 
-The encryption key is the one others seal keys to for this computer. Its
-line holds the bytes the entry carries beside the device key (`e`), or the
-word `none` when the entry has no `e`. An empty `e` is refused, so each
-entry has one text. No computer makes such a key yet.
+| Field | Meaning |
+| --- | --- |
+| `account` | The account's address |
+| `wallet` | The wallet's address |
+| `key` | The new computer's device key: a scheme byte (1 Ed25519, 2 P-256), then the key |
+| `encryptionKey` | The key others seal keys to for this computer: the byte 2, then an uncompressed P-256 point (65 bytes). It is made for this alone and is never the device key |
+| `sequence` | A number above that of every admission before |
+| `deadline` | The last second, in Unix time, at which it counts |
 
-The account's address and the wallet's address are separate lines. Today
-a wallet account lives at its wallet's address, so they are equal; a
-check compares each with its own value, so that they can part later. The
-message names the account and its identity, nothing broader or narrower,
-so one wallet's signature for one account says nothing about another.
+The domain is `name: "IsonomicAccountAdmissions"`, `version: "1"`, the chain
+ID and the contract's address (`verifyingContract`).
+
+`account` and `wallet` are separate. Today a wallet account lives at its
+wallet's address, so they are equal; a check compares each with its own
+value, so that they can part later.
+
+**The identity and the rotation key are not in it.** The new computer's
+device key signs the log entry, which holds both, and the wallet names that
+key. So nobody else can take the wallet's signature and write another entry
+with it. If one wallet is the owner in two identities, its signature does
+not say which of them it is for; only the computer it names could use it in
+the other.
 
 ## The checks
 
-`Account::admit_by_wallet(log, join, signature, chain_id, now)` checks,
+`Account::admit_by_wallet(log, join, signature, contract, now)` checks,
 offline and in this order; the first failure is the answer:
 
 | Check | Refusal (`code`) |
 | --- | --- |
 | The account is a wallet account | `not_signed_in` for a local identity, `wrong_account_kind` for an email account |
 | `log` is this account's verified key log | `other_identity` |
-| `Account` and `Identity` are this account's | `wallet_join_wrong_account` |
-| `Wallet` is the account's wallet, and the log binds it under `eth` | `wallet_join_wrong_wallet` |
-| `Chain` is the chain the caller is on | `wallet_join_wrong_chain` |
-| `now`, and the `at` of the log's last entry, are not after `Valid until` | `wallet_join_expired` |
-| `Position` is the next position of the log | `wallet_join_wrong_sequence` |
+| `account` is this account's | `wallet_join_wrong_account` |
+| `wallet` is the account's wallet, and the log binds it under `eth` | `wallet_join_wrong_wallet` |
+| The chain is the one the caller is on | `wallet_join_wrong_chain` |
+| The contract is the one the caller uses there | `wallet_join_wrong_contract` |
+| `now`, and the `at` of the log's last entry, are not after `deadline` | `wallet_join_expired` |
+| `sequence` is above the last one in the log | `wallet_join_wrong_sequence` |
 | The device key is not in the account now | `wallet_join_already_in` |
 | The device key was never removed from the account | `wallet_join_removed_computer` |
 | The device key has its scheme's length | `wallet_join_bad_device_key` |
+| The encryption key is of the kind above and is not the device key | `wallet_join_bad_encryption_key` |
 | The signature is not a contract wallet's (below) | `wallet_join_contract_wallet` |
 | The signature is 65 well-formed bytes, last byte 0, 1, 27 or 28 | `wallet_join_malformed_signature` |
 | Its `s` is in the lower half of the curve order | `wallet_join_malleable_signature` |
-| It recovers to the wallet's address over this message | `wallet_join_not_the_wallet` |
+| It recovers to the wallet's address over this admission | `wallet_join_not_the_wallet` |
 
 What each line stops:
 
-- **Another account, computer, rotation key or encryption key.** They are in the message,
-  so a signature for one is not the wallet's over another.
-- **Another chain.** The chain ID is in the message and is compared with
-  the chain the caller is on.
-- **Another time.** The deadline is in the message. The position is the
-  log's next one, so once any entry takes it, the signature is spent, and
-  it cannot be used before the log reaches it.
+- **Another account, computer or encryption key.** They are in what the
+  wallet signs, so a signature for one is not the wallet's over another.
+- **Another chain or contract.** Both are in the domain and are compared
+  with the ones the caller uses.
+- **Another time.** The deadline is signed. The number only goes up in a log,
+  so a signature that was used, or an older one that never was, is refused
+  from then on. Numbers may be skipped.
 - **A second form of the signature.** A high-`s` signature is refused by
-  name (`id_eth::recover_strict`), so each signature has one form.
+  name (`id_eth::recover_hash_strict`), so each signature has one form.
 - **A removed computer.** Its key does not come back on the wallet alone;
   the recovery kit or an approval can bring it back, or it joins with a
   fresh key.
@@ -105,7 +108,8 @@ in place of a committed rotation key. Any verifier of the key log checks
 it offline, by this part of key log rule 2:
 
 1. The identity is a person. The entry's only change is one `add`, of the
-   key that signs it, which the identity does not hold already.
+   key that signs it with an encryption key, and the identity does not hold
+   that key already.
 2. Its `next` is the `next` of the entry before, in the same order, and
    then one new commitment under the role `device`. So the wallet can
    never touch the recovery kit's commitments, or anyone else's.
@@ -115,14 +119,15 @@ it offline, by this part of key log rule 2:
    | --- | --- |
    | `s` | The binding scheme, `eth` |
    | `a` | The account's address, 20 bytes |
-   | `exp` | `Valid until`. The entry's `at` is not after it. |
+   | `n` | `sequence`, above that of every such entry before |
+   | `exp` | `deadline`. The entry's `at` is not after it. |
    | `c` | The chain ID |
+   | `x` | The contract's address, 20 bytes |
    | `p` | The signature, in its one form |
 
 4. The log binds a wallet under `eth` as its owner (below), and `p` is that
-   wallet's signature over the message above, with the entry's own
-   position, the key it adds with its encryption key, and the commitment it
-   adds.
+   wallet's signature over the admission above, with the key the entry adds
+   and its encryption key.
 
 Such an entry counts as signed by a device-role key: it changes no recovery
 key and cannot be among the last entries of a log, which are kept for the
@@ -131,19 +136,29 @@ A log without one is read as before, and an earlier reader refuses one
 that has it. A sign-in notice for it names the wallet's way (`way` 4), and
 no other.
 
-The key log does not know the caller's chain, the time now or whether a key
-was removed before. `Account` checks those three on the computer that
+The key log does not know the caller's chain and contract, the time now,
+whether a key was removed before or what kind an encryption key is.
+`Account` checks those on the computer that
 joins, and a reader of the log cannot tell that it did. So:
 
-- **The position spends the signature, not the deadline.** `at` is what
-  the new computer says. A signature that was made and not used stays good
-  until another entry takes its position, whatever its deadline. Someone who
-  changes their mind adds any entry to the log, such as a new rotation key.
-- Even then, the unused signature can make a branch that a verifier with no
-  copy of the log takes for the real one, as an unused rotation key can
-  (`docs/spec.md`, the key log).
+- **An unused signature stays good for a while.** `at` is what the new
+  computer says. A signature that was made and not used works until the log
+  has an admission with a number at or above its own, or an entry dated after
+  its deadline. So deadlines are minutes, and someone who changes their mind
+  adds an entry once the deadline has passed.
+- Even then, the computer it names can use it to make a branch that a
+  verifier with no copy of the log takes for the real one, as an unused
+  rotation key can (`docs/spec.md`, the key log).
 - A removed computer that skips the check needs a fresh signature from the
   wallet, which could as well name a fresh key.
+
+### The log and the chain
+
+The log decides who is in the account. A recovery kit's entry ends the
+wallet's right to add computers (below), and the contract may not know of
+it, so a record on the chain alone does not make a computer a member. The log
+cannot see that the chain refused an admission either: send it to the chain
+first, then write the entry.
 
 ## The owner wallet
 

@@ -35,7 +35,7 @@ struct Known {
 struct Outside {
     seq: u64,
     binding: Binding,
-    adds: Option<(Op, Digest, Vouch)>,
+    adds: Option<(Op, Vouch)>,
 }
 
 /// The digest of a whole envelope: its payload's ID, its key's fingerprint
@@ -59,12 +59,11 @@ fn outside_of(log: &[Signed], mut bound: BTreeMap<String, Binding>) -> Vec<Outsi
             continue;
         };
         let seq = entry.seq;
-        let add = entry.ops.first().cloned();
-        if let (Some(vouch), Some(add), Some(new)) = (entry.vouch, add, entry.next.last()) {
+        if let (Some(vouch), Some(add)) = (entry.vouch, entry.ops.first()) {
             out.extend(bound.get(&vouch.scheme).cloned().map(|binding| Outside {
                 seq,
                 binding,
-                adds: Some((add, new.key, vouch)),
+                adds: Some((add.clone(), vouch)),
             }));
         }
         for op in entry.ops {
@@ -99,17 +98,13 @@ fn recheck<'a>(
         let check = checks.iter().find(|c| c.scheme() == o.binding.scheme);
         let holds = |c: &&dyn BindingCheck| match &o.adds {
             None => c.verify(id, &o.binding),
-            Some((Op::AddKey { key, enc }, rotation, vouch)) => {
-                let seq = o.seq;
-                let new = Newcomer {
+            Some((
+                Op::AddKey {
                     key,
-                    rotation,
-                    enc: enc.as_ref().map(|e| e.as_slice()),
-                    seq,
-                    vouch,
-                };
-                c.vouches(id, &o.binding, &new)
-            }
+                    enc: Some(enc),
+                },
+                vouch,
+            )) => c.vouches(id, &o.binding, &Newcomer { key, enc, vouch }),
             Some(_) => false,
         };
         if !check.is_some_and(holds) {
