@@ -257,6 +257,15 @@ fn a_computer_cannot_take_the_managed_key_out() {
     let sent = client(&first.device).update(&mut mock, &first.log, &log, T0);
     assert_eq!(sent, Err(LoginError::Refused(Refusal::BadLog)));
     assert_eq!(mock.account_of(&first.email), Some(&first.local));
+
+    // The kit can still, on top of that log.
+    let kit2 = key(&first.store, "kit-2");
+    let recovery = id_core::log::Commitment::recovery(&kit2.public_key());
+    log.append(Vec::new(), vec![dev(&r), recovery], T0, &first.kit, &[])
+        .expect("kit");
+    let sent = client(&first.device).update(&mut mock, &first.log, &log, T0);
+    assert_eq!(sent, Ok(false));
+    assert_eq!(mock.account_of(&first.email), None);
 }
 
 #[test]
@@ -383,4 +392,31 @@ fn what_the_kit_signed_is_not_shown_as_the_code() {
     let own = first.device.public_key();
     let shown = notices(&mut Shown::new(), &log, &[said], &own);
     assert_eq!(shown[0].way, Way::Kit);
+}
+
+#[test]
+fn the_code_alone_does_not_count_again_when_the_kit_ends_the_wallets_hold() {
+    let mut mock = MockService::new(T0);
+    let first = first_sign_in(&mut mock, ADDRESS);
+    let wallet = EthKey::from_seed(&[7; 32]);
+    let c1 = client(&first.device);
+    let r = key(&first.store, "r-owner");
+    let mut next = first.log.state().next.clone();
+    next.retain(|c| *c != dev(&first.rotation));
+    next.push(dev(&r));
+    let bind = vec![Op::Bind(wallet.bind_owner(first.log.id()))];
+    let mut log = first.log.clone();
+    log.append(bind, next.clone(), T0, &first.rotation, &[&EthBinding])
+        .expect("bind");
+    assert_eq!(c1.update(&mut mock, &first.log, &log, T0), Ok(true));
+
+    let kit2 = key(&first.store, "kit-2");
+    next.retain(|c| *c != first.recovery());
+    next.push(id_core::log::Commitment::recovery(&kit2.public_key()));
+    let before = log.clone();
+    log.append(Vec::new(), next, T0, &first.kit, &[&EthBinding])
+        .expect("kit");
+    assert_eq!(c1.update(&mut mock, &before, &log, T0), Ok(true));
+    assert!(c1.fetch(&mut mock, &log, T0).expect("fetch").strict);
+    assert_eq!(c1.set_strict(&mut mock, &log, false, T0), Ok(false));
 }

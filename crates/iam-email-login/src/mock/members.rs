@@ -85,14 +85,18 @@ impl MockService {
             }
             let row = self.accounts.get_mut(&state.id).ok_or(Refusal::NoAccount)?;
             row.log = log;
+            // The code alone does not count again when the wallet stops
+            // owning the account, until somebody asks for that.
+            row.strict |= owner_address(&state).is_some();
             return Ok(Answer::Updated { managed: true });
         }
         // The log no longer commits the managed key. Only the kit may take
-        // it out: then forget the account, its address and the key.
+        // it out, or agree to it after a computer did: then forget the
+        // account, its address and the key.
         let key = row.managed.public_key().fingerprint();
         let added = added(&log, row.log.len())?;
-        let by_kit = added.iter().find(|(state, _)| !has_managed(state, &key));
-        if !by_kit.is_some_and(|(_, kit)| *kit) {
+        let by_kit = |(state, kit): &(State, bool)| *kit && !has_managed(state, &key);
+        if !added.iter().any(by_kit) {
             return refuse(Refusal::BadLog);
         }
         self.left.insert(state.id.clone(), (log.len(), state.head));
