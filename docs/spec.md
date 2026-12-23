@@ -43,9 +43,9 @@ Everything signed or hashed is framed first:
 "isonomic-id/v1/" + domain + 0x00 + message
 ```
 
-The domain names the purpose (`log`, `grant`, `key`, and later
-`approval`, `transfer`, `sign-in-notice`, `row-data`, `row` and
-`checkpoint`), so a signature or digest made for one purpose is never valid
+The domain names the purpose (`log`, `grant`, `key`,
+`approval`, `transfer`, `sign-in-notice`, `row-data`, `row`, `checkpoint`,
+`join-request`), so a signature or digest made for one purpose is never valid
 for another.
 
 ## Encoding

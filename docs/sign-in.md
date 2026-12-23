@@ -164,6 +164,52 @@ and changes with the relay, which is separate work:
 Tests use a fake relay that keeps what it is handed and refuses a
 signature its wallet did not make.
 
+## A passkey, if the person wants one
+
+Once the computer is signed in, the page offers a passkey, with **Add a
+passkey** and **Skip**. Nothing done here can undo the sign-in. The page does
+not offer one to a person who has one, to a person with a wallet of their own
+linked, since it could not sign them in here, or when no `passkeyDomain` is set.
+
+- **It never makes an account.** It is added to the person already signed in
+  (`passkeys/link`), and signing in with one Privy does not know is refused.
+- **When it does not work out.** The page says what it knows: after a lost
+  answer the passkey may have been added, and it keeps saying so until it is
+  settled. One Privy refused is reported to the browser, where it can be, so
+  the device stops offering it. If the sign-in on the page has ended, the page
+  says so and goes on to the app.
+- **What it does.** On a later sign-in the person picks **Sign in with a
+  passkey** in place of an email code, then approves as before.
+- **What it cannot do.** It signs nothing for a wallet. With an external
+  wallet, letting in a computer still needs the wallet's signature, so a
+  person with a wallet of their own linked, or with no email, is told to
+  connect the wallet or sign in by email. The
+  passkey is also no key of the account: it is not in the key log and does
+  not replace the recovery kit.
+- **The domain.** A passkey works only for the domain it was made for. The
+  page sends `passkeyDomain`, the root domain, on every passkey call, and
+  makes or uses none if the answer names another. Changing the domain later
+  stops every passkey made before, so it is set before the first person
+  signs up.
+- **Which kind.** The device can find it by itself (a resident key), it asks
+  for a fingerprint, face or passcode every time, and no attestation is
+  asked for.
+
+### Leaving Privy
+
+A passkey can be checked by anyone who has its public key and serves a page
+under its domain. The domain is ours. Privy's server API has the key: a
+person's `linked_accounts` entry of type `passkey` has `credential_id` and an
+optional `public_key`. The schema does not say when it is left out.
+
+- If a live app id shows that it is always there, our own service reads both
+  from Privy before the move, and people keep their passkeys.
+- If not, the page already holds the key when the passkey is made
+  (`getPublicKey`, sent to Privy as `public_key`). The proposal is to hand
+  the credential id and the key to our own service in the same step, with the
+  browser's answer, so that service checks and keeps them itself. This is not
+  built: it needs that service.
+
 ## Configuration
 
 `config.json`, served next to `index.html`, so one build serves every
@@ -179,6 +225,7 @@ environment:
 | `chainId` | The accounts' chain. |
 | `returnUrl` | The link that brings the app forward, such as `isonomic://sign-in/done`. No token, no code. |
 | `admissionSeconds` | How long a signed admission is valid. |
+| `passkeyDomain` | Optional: the root domain passkeys are bound to, the page's host or a parent of it. |
 
 No live Privy app id exists yet. The checked-in `config.json` holds
 `TEST-ONLY-not-a-real-privy-app-id` (`TEST_PRIVY_APP_ID`), and the page
@@ -224,6 +271,12 @@ Not confirmed until a live app id exists:
   documented as a public API, and whether this app needs a client id, an
   allowed origin or a CAPTCHA token for them is set in the app's
   dashboard.
+- The passkey calls (`/api/v1/passkeys/link`, `/authenticate` and their
+  `/init`) take the form in Privy's published packages
+  (`@privy-io/js-sdk-core` 0.83.0, `@privy-io/api-types` 0.29.0). That
+  `relying_party` takes the root domain as an `https` origin, and which
+  dashboard setting allows it, is unconfirmed.
+- Whether Privy's server API always returns a passkey's `public_key`.
 - The body of `device_verify`'s answers, so the page tells a wrong code
   from an expired one only by its own check of the request's expiry.
 
@@ -234,7 +287,8 @@ HTTP (device codes, polling, email codes, sign-in with Ethereum that
 checks the signature, `device_verify`), a fake wallet with a real
 secp256k1 key, a fake relay, and a fake computer with a real P-256 or
 Ed25519 key. Both sign-ins run end to end, from the computer's device
-code to its token. Also covered: deny, an expired request, a code that
+code to its token. The passkey is made and used with real P-256
+keys behind a fake of the browser's interface. Also covered: deny, an expired request, a code that
 expires at Privy, a wrong code, a link whose code does not match its
 request, a cancelled signature, a signature from another wallet, a
 swapped device key, a lost answer from the relay or from

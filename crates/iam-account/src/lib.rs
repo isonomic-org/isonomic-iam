@@ -19,9 +19,11 @@
 //! and every other computer of the account is told ([`Account::admit`],
 //! [`notice`]). With strict sign-in on, and always for a wallet
 //! account, it needs the recovery kit or an approval from a computer
-//! already in the account; a wallet account also takes its own wallet's
-//! signature, checked offline ([`Account::admit_by_wallet`]). The email
-//! login's key is one of the account's device keys, held in a secure
+//! already in the account: that computer shows a code, the new one sends a
+//! signed request with it, and the person approves or refuses ([`Offer`],
+//! [`JoinRequest`], [`approval_entry`]). A wallet account also takes its own
+//! wallet's signature, checked offline ([`Account::admit_by_wallet`]). The
+//! email login's key is one of the account's device keys, held in a secure
 //! enclave, so the recovery kit outranks it ([`KeyHolder`], [`managed`]).
 //! "Only this device" pauses the chain checks and every call to the email
 //! login ([`Reach`]).
@@ -98,6 +100,7 @@
 #![warn(missing_docs)]
 
 mod account;
+mod approve;
 mod devices;
 mod export;
 mod join;
@@ -105,16 +108,22 @@ pub mod managed;
 pub mod notice;
 mod owner;
 mod reach;
+mod request;
 mod review;
 mod status;
 mod wallet_join;
 
 pub use account::{Account, AccountKind, Email, Method, SignInMethods, SignOutGuard};
+pub use approve::{approval_entry, approval_next, JoinRefused, Offer, Pending, CODE_TRIES};
 pub use devices::{devices, sign_out_entry, sign_out_next, Device, NEW_COMPUTER_NOTICE};
 pub use export::{AccountState, ExportError, EXPORT_FORMAT, EXPORT_VERSION, MAX_EXPORT_BYTES};
 pub use join::{Admission, JoinRule, JoinWay, KeyHolder};
 pub use owner::WRONG_OWNER_NOTICE;
 pub use reach::{Gate, Reach, Step};
+pub use request::{
+    JoinCode, JoinRequest, SignedJoinRequest, CODE_DIGITS, CODE_SECONDS, JOIN_REQUEST_DOMAIN,
+    JOIN_REQUEST_VERSION,
+};
 pub use review::{review, Concern, CLOCK_SLACK, ROOM_WARNING};
 pub use status::{anchor_status, confirmed_len, Anchor, AnchorStatus, ChainStatus, Network};
 pub use wallet_join::{WalletJoin, WalletRefusal, WALLET_JOIN_HEADER};
@@ -162,6 +171,10 @@ pub enum AccountError {
     NotRecovery,
     /// The entry does not do what the step says, and only that.
     BadEntry,
+    /// The text is not a six-digit code.
+    BadCode,
+    /// A new computer was not let in by another computer's approval.
+    Join(JoinRefused),
     /// "Only this device" is on; it is to be turned off first.
     OnlyThisDevice,
     /// The owner wallet's signature did not let a computer in.
@@ -193,6 +206,8 @@ impl AccountError {
             AccountError::NotManaged => "not_managed_key",
             AccountError::NotRecovery => "needs_recovery_key",
             AccountError::BadEntry => "bad_entry",
+            AccountError::BadCode => "bad_join_code",
+            AccountError::Join(why) => why.code(),
             AccountError::OnlyThisDevice => "only_this_device",
             AccountError::WalletJoin(r) => r.code(),
             AccountError::Log(e) => e.code(),
@@ -236,6 +251,18 @@ impl fmt::Display for AccountError {
             AccountError::NotRecovery => write!(f, "a recovery key is needed"),
             AccountError::BadEntry => {
                 write!(f, "the entry does not do exactly what the step asks")
+            }
+            AccountError::BadCode => write!(f, "not a six-digit code"),
+            AccountError::Join(why) => {
+                // `words` start a sentence for the screen; inside a message
+                // they follow the same rule as every other refusal.
+                let words = why.words();
+                let mut chars = words.chars();
+                if let Some(first) = chars.next() {
+                    write!(f, "{}{}", first.to_lowercase(), chars.as_str())
+                } else {
+                    Ok(())
+                }
             }
             AccountError::OnlyThisDevice => write!(f, "turn off \"Only this device\" first"),
             AccountError::WalletJoin(r) => write!(f, "{r}"),

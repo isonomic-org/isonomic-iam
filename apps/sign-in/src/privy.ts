@@ -9,10 +9,17 @@
 // token is kept in memory for this page and never stored or put in a link.
 
 import type { Config } from "./config.ts";
+import type { CreateOptions, GetOptions, PasskeyAnswer } from "./passkey.ts";
 
 export interface PrivySession {
   userId: string;
   accessToken: string;
+  /** The person's email address, if they sign in with one. */
+  email?: string;
+  /** A wallet of the person's own is linked, one Privy holds no key for. */
+  ownWallet: boolean;
+  /** The person already has a passkey. */
+  hasPasskey: boolean;
 }
 
 export type VerifyAction = "approve" | "deny";
@@ -21,6 +28,7 @@ export type PrivyProblem =
   | "code_not_valid" // device_verify refused the user code: wrong, used or expired
   | "email_code_wrong" // the email code did not sign in
   | "wallet_refused" // the wallet's sign-in message was not accepted
+  | "passkey_refused" // the passkey was not accepted, or could not be added
   | "signed_out" // the access token was not accepted
   | "unavailable"; // anything else: network, server
 
@@ -40,17 +48,24 @@ export interface PrivyAuth {
   /** A nonce for a sign-in-with-Ethereum message. */
   siweNonce(address: string): Promise<string>;
   loginWithSiwe(message: string, signature: string, chainId: number): Promise<PrivySession>;
+  /** What the browser needs to make a passkey for the signed-in person. */
+  passkeyLinkOptions(session: PrivySession): Promise<CreateOptions>;
+  /** Adds the passkey to the signed-in person. */
+  linkPasskey(session: PrivySession, answer: PasskeyAnswer): Promise<void>;
+  /** What the browser needs to sign in with a passkey. */
+  passkeyLoginOptions(): Promise<GetOptions>;
+  /** Signs in a person who has the passkey. It never makes a new one. */
+  loginWithPasskey(challenge: string, answer: PasskeyAnswer): Promise<PrivySession>;
   deviceVerify(session: PrivySession, userCode: string, action: VerifyAction): Promise<void>;
 }
 
+type PrivyConfig = Pick<Config, "privyAppId" | "privyClientId" | "privyBaseUrl" | "passkeyDomain">;
+
 /** Privy over HTTP. */
 export class HttpPrivy implements PrivyAuth {
-  private readonly config: Pick<Config, "privyAppId" | "privyClientId" | "privyBaseUrl">;
+  private readonly config: PrivyConfig;
   private readonly fetcher: typeof fetch;
-  constructor(
-    config: Pick<Config, "privyAppId" | "privyClientId" | "privyBaseUrl">,
-    fetcher: typeof fetch = (...a) => fetch(...a),
-  ) {
+  constructor(config: PrivyConfig, fetcher: typeof fetch = (...a) => fetch(...a)) {
     this.config = config;
     this.fetcher = fetcher;
   }
@@ -80,6 +95,43 @@ export class HttpPrivy implements PrivyAuth {
       mode: "login-or-sign-up",
     };
     return session(await this.post("/api/v1/siwe/authenticate", body, undefined, "wallet_refused"));
+  }
+
+  async passkeyLinkOptions(s: PrivySession): Promise<CreateOptions> {
+    const r = await this.post("/api/v1/passkeys/link/init", this.party(), s, "passkey_refused");
+    const o = r.options as CreateOptions | undefined;
+    if (typeof o?.challenge !== "string" || !o.rp || !o.user || !Array.isArray(o.pub_key_cred_params)) {
+      throw new PrivyError("unavailable");
+    }
+    return o;
+  }
+
+  async linkPasskey(s: PrivySession, answer: PasskeyAnswer): Promise<void> {
+    const body = { ...this.party(), authenticator_response: answer };
+    await this.post("/api/v1/passkeys/link", body, s, "passkey_refused");
+  }
+
+  async passkeyLoginOptions(): Promise<GetOptions> {
+    const r = await this.post(
+      "/api/v1/passkeys/authenticate/init",
+      this.party(),
+      undefined,
+      "passkey_refused",
+    );
+    const o = r.options as GetOptions | undefined;
+    if (typeof o?.challenge !== "string") throw new PrivyError("unavailable");
+    return o;
+  }
+
+  async loginWithPasskey(challenge: string, answer: PasskeyAnswer): Promise<PrivySession> {
+    const body = { ...this.party(), challenge, authenticator_response: answer };
+    const r = await this.post("/api/v1/passkeys/authenticate", body, undefined, "passkey_refused");
+    return session(r);
+  }
+
+  /** The domain asked for, on every passkey call. */
+  private party(): { relying_party: string } {
+    return { relying_party: `https://${this.config.passkeyDomain}` };
   }
 
   async deviceVerify(s: PrivySession, userCode: string, action: VerifyAction): Promise<void> {
@@ -114,7 +166,11 @@ export class HttpPrivy implements PrivyAuth {
     // timeout does not make a good code bad.
     if ([400, 404, 409, 410, 422].includes(res.status)) throw new PrivyError(on4xx, res.status);
     if (!res.ok) throw new PrivyError("unavailable", res.status);
-    const text = await res.text();
+    // The connection can drop while the answer is read: that is a lost
+    // answer like any other.
+    const text = await res.text().catch(() => {
+      throw new PrivyError("unavailable", res.status);
+    });
     if (!text) return {};
     try {
       const v: unknown = JSON.parse(text);
@@ -129,5 +185,18 @@ function session(r: Record<string, unknown>): PrivySession {
   const user = r.user as Record<string, unknown> | undefined;
   const token = r.privy_access_token ?? r.token;
   if (typeof user?.id !== "string" || typeof token !== "string") throw new PrivyError("unavailable");
-  return { userId: user.id, accessToken: token };
+  const linked = (Array.isArray(user.linked_accounts) ? user.linked_accounts : []) as Record<
+    string,
+    unknown
+  >[];
+  const email = linked.find((a) => a?.type === "email")?.address;
+  return {
+    userId: user.id,
+    accessToken: token,
+    ...(typeof email === "string" ? { email } : {}),
+    // Privy's own wallets say so. A smart wallet is a type of its own and
+    // stands on one of the wallets listed here.
+    ownWallet: linked.some((a) => a?.type === "wallet" && a.connector_type !== "embedded"),
+    hasPasskey: linked.some((a) => a?.type === "passkey"),
+  };
 }

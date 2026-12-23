@@ -32,13 +32,38 @@
   concern, however many computers the account has.
 - No frozen format or key-log rule changed.
 
-## 23 Dec 2026, the end of a key log is kept for the recovery kit
+## 23 Dec 2026, a computer already in the account approves a new one
 
-- Key log rule 6: the last 64 of the 4096 entries a log can hold are signed
-  by a recovery key (`RECOVERY_ENTRIES`, `log_kept_for_recovery`). A log
-  shorter than 4033 entries is read as before; no vector changes.
-- A change to a version 1 rule with no new version number, approved by the
-  owner, since nothing has shipped on version 1.
+- This is the way into a wallet account, or an email account with strict
+  sign-in on, without the recovery kit. It works for every account and
+  needs no network beyond the two computers.
+- `Offer`: a computer in the account shows a six-digit code (`JoinCode`)
+  with a ten-minute countdown. The random bytes for the code are handed
+  in, so the crate still draws none. A local identity, or a key that is
+  not in the account, cannot open one.
+- `JoinRequest`: the new computer sends the account, its device key, the
+  fingerprint of its first rotation key and the code typed, signed by that device key under the domain `join-request`
+  (version 1, not frozen, in `docs/join-request.md`). `SignedJoinRequest::from_bytes` is in the
+  `signed_formats` fuzz target; the ten-minute run with it is still to do.
+- `Offer::receive` refuses a request that is badly signed, for another
+  account, for a key already in the account, or with the wrong code, and
+  every new request once the code's time is up by its own clock. Only a wrong
+  code uses one of five tries; the last closes the offer. A code takes one
+  request: a match uses the offer up. A request sent again uses no second
+  try, and one that matched is told what became of it, also later.
+  `Offer::close` cancels an approval that still waits.
+- The match gives a `Pending` with the key's fingerprint for the person
+  to compare. `Pending::refuse` drops it and changes nothing.
+  `approval_entry` is the one entry, signed by the approving computer's
+  rotation key, that adds the device key and commits the new computer's
+  rotation key and the approver's next one; every other commitment stays
+  (`approval_next`). It is refused once the time is up, when signed by a
+  recovery key, when the key got in meanwhile, or when the approving
+  computer left the account meanwhile. An approval is good once.
+- The code matches a request to the offer on screen and nothing more: the
+  person's check of the fingerprint and the approver's signature are what
+  let the computer in.
+- No frozen format changes.
 
 ## 23 Dec 2026, a new computer let in by the owner wallet
 
@@ -63,6 +88,28 @@
   meanwhile, and `Account::other_owners` says when an imported account's
   address is worth a check by the person.
 - `id-eth`: `recover_strict` refuses high-`s` signatures.
+
+## 23 Dec 2026, the end of a key log is kept for the recovery kit
+
+- Key log rule 6: the last 64 of the 4096 entries a log can hold are signed
+  by a recovery key (`RECOVERY_ENTRIES`, `log_kept_for_recovery`). A log
+  shorter than 4033 entries is read as before; no vector changes.
+- A change to a version 1 rule with no new version number, approved by the
+  owner, since nothing has shipped on version 1.
+
+## 23 Dec 2026, an optional passkey on the sign-in page
+
+- After a sign-in the page offers a passkey, with Skip. It is added to the
+  person signed in, never makes an account, and signs them in to an email
+  account later. It signs nothing for a wallet, so a person with a wallet of
+  their own is not offered one.
+- Every passkey is bound to `passkeyDomain`, our root domain; an answer that
+  names another domain is refused.
+- A passkey Privy refused is reported to the browser as unknown, an ended
+  sign-in goes on to the app, and a lost answer is never called "not added".
+- Privy's server API lists an optional `public_key` for each passkey. Whether
+  it is always there needs a live app id; `docs/sign-in.md` has the plan for
+  both cases.
 
 ## 23 Dec 2026, the sign-in page
 
@@ -306,32 +353,4 @@
 - `Reach`: "Only this device" pauses chain checks and the email login; the
   status line reads "Checking paused" once the network is live.
 
-## 14 Dec 2026, the account crate, part 1
-
-- `iam-account`: local, email account or wallet account, with the email
-  address and a wallet as the only two sign-in methods. Email sign-in keeps
-  the identity and marks the managed key; a wallet account is at the
-  wallet the key log binds; linking, unlinking, adding and changing an
-  email, strict sign-in, and what signing out the last computer needs.
-- `anchor_status` compares the head stored on the chain with the held log:
-  not anchored, anchored, pending, behind, or a fork. `confirmed_len` is how
-  far a computer with no head of its own accepts a log.
-- `ChainStatus` is the account page's line. Until the network is live it is
-  "Not on the chain yet", an ordinary state.
-- `devices` lists the computers from the log, and `sign_out_entry` removes
-  this computer's own key in one entry, offline.
-- No frozen format changes. The parts that need the contracts' bindings
-  wait for that repository to be public.
-
-## 14 Dec 2026, the name and the contracts pin
-
-- The prose says Isonomic IAM: `README.md`, `NOTICE`, `SECURITY.md`,
-  `docs/`. Crate names and every frozen wire value are unchanged, and the
-  vectors are untouched.
-- `names.rs` lists every place the earlier name is still allowed and fails
-  on any other.
-- `CONTRACTS_REF` pins `isonomic-contracts` at `9fe3a41`.
-- The version 2 format proposal is on the branch `iam2-spec-v2`, waiting
-  for the owner.
-
-Older entries are in `PROGRESS-before-14-dec.md`.
+Older entries are in `PROGRESS-older.md`.

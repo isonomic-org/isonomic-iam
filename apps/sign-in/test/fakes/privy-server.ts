@@ -5,11 +5,25 @@
 // the computer, email codes and sign-in with Ethereum for the page, and
 // device_verify. It checks what the real one is documented to check.
 
+import { createHash, createPublicKey, verify } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { recoverAddress } from "../../src/admission.ts";
 import { TEST_PRIVY_APP_ID } from "../../src/config.ts";
+import type { PasskeyAnswer } from "../../src/passkey.ts";
+
+/** Checks a passkey's signature as WebAuthn says: over the authenticator's
+ * data and the hash of the client's. */
+function assertionHolds(a: PasskeyAnswer, publicKey: string): boolean {
+  const part = (k: string) => Buffer.from(String(a.response[k]), "base64url");
+  const key = createPublicKey({ key: Buffer.from(publicKey, "base64url"), format: "der", type: "spki" });
+  const signed = Buffer.concat([
+    part("authenticator_data"),
+    createHash("sha256").update(part("client_data_json")).digest(),
+  ]);
+  return verify("sha256", signed, key, part("signature"));
+}
 
 type DeviceStatus = "pending" | "approved" | "denied";
 
@@ -33,6 +47,19 @@ export class FakePrivy {
   failNextVerify = false;
   /** Does what the next device_verify asks, but answers with an error. */
   loseNextVerify = false;
+  /** Passkeys by credential id, with the user each belongs to. */
+  readonly passkeys = new Map<string, { user: string; publicKey: string }>();
+  /** Another domain answered in place of the one asked for. */
+  wrongDomain = false;
+  /** Leaves the domain out of its answers. */
+  noDomain = false;
+  /** Accounts linked to a user besides the one they signed in with. */
+  readonly linked = new Map<string, Record<string, unknown>[]>();
+  /** Adds the next passkey, but answers with an error. */
+  loseNextLink = false;
+  /** Refuses the next passkey. */
+  refuseNextLink = false;
+  private readonly challenges = new Set<string>();
   private readonly tokens = new Map<string, string>(); // token -> user id
   private readonly nonces = new Set<string>();
   private server: Server | null = null;
@@ -71,6 +98,23 @@ export class FakePrivy {
     return `${prefix}${this.n.toString().padStart(4, "0")}`;
   }
 
+  private challenge(): string {
+    const c = Buffer.from(this.next("challenge")).toString("base64url");
+    this.challenges.add(c);
+    return c;
+  }
+
+  private rpId(body: Record<string, unknown>): string | undefined {
+    if (this.noDomain) return undefined;
+    return this.wrongDomain ? "elsewhere.test" : new URL(String(body.relying_party)).hostname;
+  }
+
+  /** Each challenge is good for one answer. */
+  private spend(a: PasskeyAnswer): boolean {
+    const data = JSON.parse(Buffer.from(String(a.response.client_data_json), "base64url").toString());
+    return this.challenges.delete(data.challenge);
+  }
+
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const send = (status: number, body: unknown) => {
       res.writeHead(status, { "Content-Type": "application/json" });
@@ -92,7 +136,18 @@ export class FakePrivy {
       const token = this.next("tok-");
       this.tokens.set(token, userId);
       send(200, {
-        user: { id: userId },
+        user: {
+          id: userId,
+          linked_accounts: [
+            userId.startsWith("did:privy:email:")
+              ? { type: "email", address: userId.slice("did:privy:email:".length) }
+              : { type: "wallet", address: userId.slice("did:privy:wallet:".length) },
+            ...(this.linked.get(userId) ?? []),
+            ...[...this.passkeys]
+              .filter(([, p]) => p.user === userId)
+              .map(([id, p]) => ({ type: "passkey", credential_id: id, public_key: p.publicKey })),
+          ],
+        },
         token,
         privy_access_token: token,
         refresh_token: "r",
@@ -161,6 +216,44 @@ export class FakePrivy {
         }
         if (signer !== address) return send(400, { error: "signature" });
         return login(`did:privy:wallet:${address}`);
+      }
+      case "/api/v1/passkeys/link/init": {
+        if (!user) return send(401, { error: "unauthorized" });
+        const mine = [...this.passkeys].filter(([, p]) => p.user === user);
+        return send(200, {
+          options: {
+            challenge: this.challenge(),
+            rp: { id: this.rpId(body), name: "Isonomic" },
+            user: { id: Buffer.from(user).toString("base64url"), name: user, display_name: user },
+            pub_key_cred_params: [{ type: "public-key", alg: -7 }],
+            exclude_credentials: mine.map(([id]) => ({ type: "public-key", id })),
+            timeout: 60000,
+          },
+        });
+      }
+      case "/api/v1/passkeys/link": {
+        if (!user) return send(401, { error: "unauthorized" });
+        const a = body.authenticator_response as PasskeyAnswer;
+        if (!this.spend(a) || this.refuseNextLink) {
+          this.refuseNextLink = false;
+          return send(400, { error: "challenge" });
+        }
+        this.passkeys.set(a.id, { user, publicKey: String(a.response.public_key) });
+        if (this.loseNextLink) {
+          this.loseNextLink = false;
+          return send(503, { error: "unavailable" });
+        }
+        return send(200, { success: true });
+      }
+      case "/api/v1/passkeys/authenticate/init":
+        return send(200, { options: { challenge: this.challenge(), rp_id: this.rpId(body) } });
+      case "/api/v1/passkeys/authenticate": {
+        const a = body.authenticator_response as PasskeyAnswer;
+        const held = this.passkeys.get(a.id);
+        if (!held || !this.spend(a) || !assertionHolds(a, held.publicKey)) {
+          return send(422, { error: "passkey" });
+        }
+        return login(held.user);
       }
       case "/api/oauth/v2/device_verify": {
         if (!user) return send(401, { error: "unauthorized" });
