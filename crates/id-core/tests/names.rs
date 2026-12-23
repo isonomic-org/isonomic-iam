@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 /// frozen as well and is not searched; the script there that checks the
 /// vectors a second time spells the same frozen values.
 const ALLOWED: &[(&str, &str)] = &[
+    ("apps/sign-in/src/request.ts", "\"isonomic-id/v1/\""),
     ("crates/id-core/src/key.rs", "b\"isonomic-id/v1/\""),
     ("crates/id-eth/src/lib.rs", "Isonomic ID binding v1"),
     ("crates/id-eth/src/lib.rs", "b\"isonomic-id/v1/account\\0\""),
@@ -31,11 +32,14 @@ const ALLOWED: &[(&str, &str)] = &[
     ("spikes/root/src/keylog.rs", "Isonomic ID binding v1"),
 ];
 
-/// Not searched: build output, local fuzzing data, git's own files, the
-/// frozen vectors and this file, which has to spell the values out.
+/// Not searched: build output, installed packages, local fuzzing data,
+/// git's own files, the frozen vectors and this file, which has to spell
+/// the values out.
 const SKIPPED: &[&str] = &[
     ".git",
     "target",
+    "apps/sign-in/node_modules",
+    "apps/sign-in/dist",
     "fuzz/target",
     "fuzz/corpus",
     "fuzz/artifacts",

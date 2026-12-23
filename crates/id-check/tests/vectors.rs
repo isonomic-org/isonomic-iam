@@ -9,12 +9,13 @@
 //! write a new one (only for a new format version), run the tests with
 //! `ISONOMIC_WRITE_VECTORS=1`. The `dual` lines were added on 6 Dec 2026 with
 //! the rule that a key committed under both roles signs as a recovery key;
-//! the lines before them are unchanged.
+//! the lines before them are unchanged. So are all lines before `joined`,
+//! added on 23 Dec 2026 with the rule that an owner wallet can let a device in.
 
 use id_check::{check, Context, Decision, Reason, Request, World};
-use id_core::log::{Commitment, Directory, Kind, Log, Op};
+use id_core::log::{Commitment, Directory, Kind, Log, Op, Vouch};
 use id_core::{KeyAlg, KeyResolver, PrincipalId, PublicKey, Signed, Signer, Timestamp};
-use id_eth::{bound_address, EthBinding, EthKey};
+use id_eth::{bound_address, owner_address, EthBinding, EthKey, WalletJoin};
 use id_grants::{verify_chain, Action, Grant, GrantId, Revocations, SignedGrant};
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
 use id_resource::{ResourceId, ResourceLookup, ResourceMeta, Selector};
@@ -171,6 +172,42 @@ fn write() -> String {
     dual.append(vec![], next, 200, &b2, &checks)
         .expect("rotate");
 
+    // A person whose owner wallet, and nothing else, lets a second device in.
+    let (w1, w2, w3) = (seeded("w1", 30), seeded("w2", 31), seeded("w3", 32));
+    let (w4, kit) = (seeded("w4", 33), seeded("w5", 34));
+    let next = |k: &StoredKey| {
+        let kit = Commitment::recovery(&kit.public_key());
+        vec![Commitment::device(&k.public_key()), kit]
+    };
+    let first = vec![Op::add(w1.public_key())];
+    let mut joined = Log::create(Kind::Person, None, first, next(&w2), 100, &w1).expect("create");
+    let owner = EthKey::from_seed(&[35; 32]);
+    let bind = vec![Op::Bind(owner.bind_owner(joined.id()))];
+    joined
+        .append(bind, next(&w3), 200, &w2, &checks)
+        .expect("bind");
+    let device = seeded("w6", 36);
+    let join = WalletJoin {
+        account: owner.address(),
+        wallet: owner.address(),
+        identity: joined.id().clone(),
+        device_key: device.public_key(),
+        rotation_key: w4.public_key().fingerprint(),
+        seq: 2,
+        deadline: 900,
+        chain_id: 8453,
+    };
+    let vouch = Vouch {
+        scheme: id_eth::SCHEME.to_string(),
+        account: join.account.to_vec(),
+        deadline: join.deadline,
+        chain_id: join.chain_id,
+        proof: owner.sign_message(&join.message()),
+    };
+    joined
+        .append_vouched(join.rotation_key, vouch, 300, &device, &checks)
+        .expect("join");
+
     let mut out = String::new();
     for (name, log) in [("person", &person), ("agent", &agent), ("subagent", &sub)] {
         put_log(&mut out, name, log);
@@ -181,6 +218,7 @@ fn write() -> String {
         let _ = writeln!(out, "{name}.id {}", g.id().to_hex());
     }
     put_log(&mut out, "dual", &dual);
+    put_log(&mut out, "joined", &joined);
     out
 }
 
@@ -226,6 +264,12 @@ fn version_1_bytes_still_verify_to_the_same_answers() {
     let dual = Log::open(log(&v, "dual"), &checks).expect("dual-role log verifies");
     assert_eq!(dual.id().to_string(), v["dual.id"]);
     assert_eq!(dual.state().seq, 1);
+
+    // An owner wallet let a second device in at entry 2.
+    let joined = Log::open(log(&v, "joined"), &checks).expect("joined log verifies");
+    assert_eq!(joined.id().to_string(), v["joined.id"]);
+    assert_eq!((joined.state().seq, joined.state().keys.len()), (2, 2));
+    assert!(owner_address(joined.state()).is_some());
 
     let chain: Vec<SignedGrant> = ["grant.1", "grant.2"]
         .iter()

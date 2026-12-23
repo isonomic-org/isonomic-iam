@@ -23,6 +23,9 @@ Every rotation key has one of two roles:
 | The email login, for an email account | Device | A secure enclave run by the email login |
 | The recovery kit | Recovery | Nowhere: it is made again from the 24 words when they are typed |
 
+A wallet account's own wallet holds no rotation key. Its signature can let
+one computer in, counts as a device's for that, and does nothing else.
+
 ## Who can add a computer
 
 | Signed by | Email account, Strict sign-in off | Email account, Strict sign-in on | Wallet account |
@@ -30,30 +33,38 @@ Every rotation key has one of two roles:
 | The email login, after the email code | Yes | No | No |
 | The recovery kit | Yes | Yes | Yes |
 | A computer already in the account | Yes | Yes | Yes |
+| The account's own wallet | No | No | Yes |
 
 Nobody else can. In particular:
 
-- **The wallet alone does not add a computer.** It proves that the address
-  belongs to the person, and nothing more.
-- **A passkey does not create an account or sign in to one**, and there is
-  no password.
+- **A wallet linked to an email account does not add a computer.** It proves
+  that the address belongs to the person, and nothing more.
+- **A wallet account's wallet adds one only if it agreed to** when it was
+  bound to the account (`docs/wallet-join.md`). Whoever controls that wallet
+  can then add a computer, as whoever reads the email can with Strict
+  sign-in off.
+- **A passkey creates no account and is no key of one.** For an email account
+  it can take the place of the email code on the sign-in page, where that
+  code is enough. There is no password.
 - **An email address on a wallet account adds nobody.** It only helps the
   person find the account.
 
-With Strict sign-in off, whoever can read the person's email can add a
-computer. That is the price of signing in with a code alone, and the switch
-is there for people who do not want it. Strict sign-in is kept by the email
-login, which is trusted to follow it: the key log does not record the
-switch, so it cannot enforce it.
+With Strict sign-in off, whoever can read the person's email, or unlock a
+device that holds their passkey, can add a computer. That is the price of
+signing in with a code alone, and the switch is there for people who do not
+want it. Strict sign-in is kept by the email login, which is trusted to
+follow it: the key log does not record the switch, so it cannot enforce it.
 
 Every computer in the account shows "A new computer signed in to your
 account" once it reads a change that adds a device key. It works that out
 from the key log itself, so nobody has to be trusted to announce it. The
-notice is about computers added, not about every change to the account.
+notice is about computers added. A computer also checks every change it did
+not write against what the account's own steps do (`review`) and shows what
+goes further, such as a wallet bound or another computer taken out.
 
 ## What the recovery kit can override
 
-The kit outranks the computers and the email login.
+The kit outranks the computers, the email login and the wallet.
 
 - **It can undo what they do**: remove any computer, and take the email
   login's key out of the account.
@@ -61,6 +72,10 @@ The kit outranks the computers and the email login.
   the email login is refused if it touches the recovery keys.
 - **It needs nothing from the computers.** The words are enough, together
   with a copy of the account's key log.
+- **It ends a wallet's say.** After any change the kit signs, no wallet adds
+  a computer until one is bound for it again.
+- **It always has room.** A key log can hold 4096 changes, and only the kit
+  signs the last 64. So nobody can fill the log to keep the kit out.
 
 What the kit does not do:
 
@@ -72,9 +87,9 @@ What the kit does not do:
 
 If the kit is lost, a computer in the account carries on as before but
 cannot make a new kit by itself. If every computer and the kit are lost, an
-email account with Strict sign-in off comes back with the email code. No
-other account has a step that lets a computer in then: a wallet still proves
-the address is the person's, but it does not yet add a computer.
+email account with Strict sign-in off comes back with the email code, and a
+wallet account with its wallet, unless the wallet's say had ended. An email
+account with Strict sign-in on does not come back.
 
 ## A lost or stolen computer
 
@@ -90,6 +105,7 @@ removed:
 | Sign as the person, within what others accept from the person | Read or use the recovery kit, which is never stored on it |
 | Approve another computer | Replace the recovery kit or change its keys |
 | Remove other computers from the account, and change which device-role rotation keys it names | Sign for a wallet whose key it does not hold |
+| Bind a wallet to the account, or unbind one | |
 | Read what is already on it | |
 
 **Removing it** is one change to the account, best signed by the recovery
@@ -102,9 +118,13 @@ to leave in the account only what is known to belong there:
   login's if there is one, and the kit's. Drop every other one, not only
   the one known to be the lost computer's: a rotation key left behind can
   still change the account.
+- **Bindings:** end a wallet that is not the account's. A wallet stays bound
+  after the computer that bound it is gone, and one bound to add computers
+  could let it back in.
 
-`iam-account` has a ready-made step for a computer to sign itself out, but
-none yet for removing another one.
+`Account::remove_computer` gives the first and the last of these for one
+computer. The rotation keys are the caller's to choose, since the log does
+not say which one is whose.
 
 **After it is removed**, nothing it signs is accepted as the person's, and
 the permissions it signed before stop working too: a signing key must be in
@@ -126,10 +146,9 @@ Two limits:
 ## What Isonomic holds
 
 - **For a local identity and a wallet account:** no key.
-- **For an email account:** the address and one device-role key. The email
-  login uses it to let a computer in, and the step that does so
-  (`managed::admit_entry`) refuses to do anything else. The key log itself
-  sees one more computer's key, so if the email login were taken over, that
-  key could do what an unlocked computer's rotation key can, and no more.
-  It cannot touch the kit, and the kit can remove it.
+- **For an email account:** the address and one device-role key, which the
+  email login uses to let a computer in (`managed::admit_entry`). The key
+  log gives it the rank of a computer's rotation key: it cannot touch the
+  kit, and the kit can remove it. No real email account is made on version
+  1; version 2 names this key in the log.
 - **Never** the recovery kit, a computer's keys or a wallet's key.

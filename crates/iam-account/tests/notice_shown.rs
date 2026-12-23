@@ -291,6 +291,7 @@ fn a_join_is_named_by_its_entry_and_key() {
         entry: Digest::from_bytes([4; 32]),
         at: 50,
         signed_by: Role::Device,
+        by_wallet: false,
     };
     let other_time = Join {
         seq: 7,

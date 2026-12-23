@@ -7,11 +7,11 @@
 //! are reached.
 
 use id_core::log::{
-    replay, Binding, BindingCheck, Commitment, Entry, Genesis, Kind, LogError, Op, State, DOMAIN,
-    VERSION,
+    replay, Binding, BindingCheck, Commitment, Entry, Genesis, Kind, LogError, Op, State, Vouch,
+    DOMAIN, VERSION,
 };
 use id_core::{to_cbor, Digest, KeyAlg, PrincipalId, PublicKey, Signed, Signer};
-use id_eth::{EthBinding, EthKey, SCHEME};
+use id_eth::{EthBinding, EthKey, WalletJoin, SCHEME};
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
 use serde_bytes::ByteBuf;
 use std::sync::{Arc, OnceLock};
@@ -131,7 +131,11 @@ fn ops(r: &mut Reader<'_>, id: Option<&PrincipalId>) -> Vec<Op> {
                     // A wallet's proof over this log's ID, or over another.
                     let wallet = &wallets()[usize::from(pick & 1)];
                     let own = id.filter(|_| pick & 2 == 0).cloned();
-                    let mut binding: Binding = wallet.bind(&own.unwrap_or_else(|| name(pick)));
+                    let id = own.unwrap_or_else(|| name(pick));
+                    let mut binding: Binding = match pick & 8 {
+                        0 => wallet.bind(&id),
+                        _ => wallet.bind_owner(&id),
+                    };
                     if pick & 4 != 0 {
                         binding.scheme = "other".to_string();
                     }
@@ -166,8 +170,10 @@ pub fn position(error: &LogError) -> Option<u64> {
         | LogError::BadSignature(n)
         | LogError::BrokenChain(n)
         | LogError::NotCommitted(n)
+        | LogError::NotVouched(n)
         | LogError::Reused(n)
         | LogError::RecoveryChanged(n)
+        | LogError::KeptForRecovery(n)
         | LogError::Binding(n) => Some(*n),
         LogError::GenesisSigner => Some(0),
         _ => None,
@@ -200,7 +206,7 @@ pub fn build_log(r: &mut Reader<'_>, steps: usize) -> Option<Built> {
             (0xff, before) => before.saturating_sub(1),
             (step, before) => before + u64::from(step),
         };
-        let entry = Entry {
+        let mut entry = Entry {
             version: if flags == 0xff { 2 } else { VERSION },
             seq: n + u64::from(flags == 0xfe),
             prev: match flags {
@@ -212,8 +218,15 @@ pub fn build_log(r: &mut Reader<'_>, steps: usize) -> Option<Built> {
             ops: ops(r, state.as_ref().map(|s| &s.id)),
             next: commitments(r),
             at,
+            vouch: None,
         };
-        let signer: &dyn Signer = key(r.byte());
+        let by = r.byte();
+        let signer: &dyn Signer = key(by);
+        // Now and then a wallet vouches for the signer, in the one shape the
+        // rules take or in what the input made of the entry.
+        if let (0xf0..=0xf7, Some(state)) = (flags, &state) {
+            vouch_for(&mut entry, state, &signer.public_key(), by, flags & 1 == 0);
+        }
         let payload = to_cbor(&entry).expect("an entry encodes");
         let signed = Signed::seal(DOMAIN, payload, signer).expect("a pool key signs");
         entries.push(signed);
@@ -235,6 +248,35 @@ pub fn build_log(r: &mut Reader<'_>, steps: usize) -> Option<Built> {
         state,
         refused,
     })
+}
+
+/// Puts a wallet's word for `device` on `entry`. With `fit`, the entry is
+/// first made to add that device and to commit to one key more than before.
+fn vouch_for(entry: &mut Entry, state: &State, device: &PublicKey, by: u8, fit: bool) {
+    let rotation = key(by >> 3).public_key();
+    if fit {
+        entry.ops = vec![Op::add(device.clone())];
+        entry.next = state.next.clone();
+        entry.next.push(Commitment::device(&rotation));
+    }
+    let wallet = &wallets()[usize::from(by >> 6 & 1)];
+    let join = WalletJoin {
+        account: wallet.address(),
+        wallet: wallet.address(),
+        identity: state.id.clone(),
+        device_key: device.clone(),
+        rotation_key: rotation.fingerprint(),
+        seq: state.seq + 1,
+        deadline: state.at + 128,
+        chain_id: 1,
+    };
+    entry.vouch = Some(Vouch {
+        scheme: SCHEME.to_string(),
+        account: join.account.to_vec(),
+        deadline: join.deadline,
+        chain_id: join.chain_id,
+        proof: wallet.sign_message(&join.message()),
+    });
 }
 
 /// Splits input into parts, each preceded by a two-byte big-endian length.

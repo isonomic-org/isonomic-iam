@@ -137,3 +137,38 @@ jobs:
 
       - name: Build the docs, warnings as errors
         run: cargo doc --workspace --no-deps --all-features --locked
+
+  # The sign-in page is a TypeScript app outside the Cargo workspace, with
+  # its own pinned dependencies and lockfile.
+  sign-in:
+    name: sign-in page
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/sign-in
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.24.0
+          package-manager-cache: false
+
+      # No install scripts run: nothing the page depends on needs one.
+      - name: Install from the lockfile
+        run: npm ci --ignore-scripts
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Tests, both sign-ins against the fakes
+        run: npm test
+
+      - name: Build
+        run: npm run build

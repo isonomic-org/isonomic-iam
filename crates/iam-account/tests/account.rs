@@ -67,6 +67,12 @@ impl Person {
         let binding = wallet.bind(self.log.id());
         self.append(vec![Op::Bind(binding)]);
     }
+
+    /// As [`Person::bind`], with the wallet agreeing to be the owner.
+    fn bind_owner(&mut self, wallet: &EthKey) {
+        let binding = wallet.bind_owner(self.log.id());
+        self.append(vec![Op::Bind(binding)]);
+    }
 }
 
 fn email(text: &str) -> Email {
@@ -121,7 +127,7 @@ fn a_wallet_account_lives_at_the_wallet_the_log_proves() {
         Err(AccountError::NoWallet)
     );
     let wallet = EthKey::generate();
-    p.bind(&wallet);
+    p.bind_owner(&wallet);
     let account = local.connect_wallet(p.log.state()).expect("connect");
     assert_eq!(account.kind(), AccountKind::Wallet);
     assert_eq!(account.wallet_address(), Some(wallet.address()));
@@ -137,7 +143,7 @@ fn a_wallet_account_lives_at_the_wallet_the_log_proves() {
 fn a_log_of_another_identity_proves_nothing() {
     let mut p = person();
     let other = person();
-    p.bind(&EthKey::generate());
+    p.bind_owner(&EthKey::generate());
     let local = Account::local(other.log.id().clone());
     assert_eq!(
         local.connect_wallet(p.log.state()),
@@ -178,7 +184,7 @@ fn an_email_account_links_and_unlinks_a_wallet_without_changing_identity() {
 #[test]
 fn a_wallet_account_adds_and_removes_an_email_with_no_managed_key() {
     let mut p = person();
-    p.bind(&EthKey::generate());
+    p.bind_owner(&EthKey::generate());
     let account = Account::local(p.log.id().clone())
         .connect_wallet(p.log.state())
         .expect("connect");
@@ -241,7 +247,7 @@ fn signing_out_the_last_computer_needs_a_way_back() {
         .sign_in_with_email(email("a@example.com"))
         .expect("in");
     let strict = email_account.with_strict_sign_in(true).expect("strict");
-    p.bind(&EthKey::generate());
+    p.bind_owner(&EthKey::generate());
     let wallet_account = Account::local(p.log.id().clone())
         .connect_wallet(p.log.state())
         .expect("connect");

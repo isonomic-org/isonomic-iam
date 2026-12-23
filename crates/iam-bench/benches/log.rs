@@ -7,23 +7,26 @@
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
 use iam_bench::{append_rotation, kit, person, rotation, T0};
 use id_core::log::Commitment;
-use id_core::log::{replay, Directory};
+use id_core::log::{replay, Directory, MAX_ENTRIES, RECOVERY_ENTRIES};
 use id_core::Signer;
 use std::hint::black_box;
 
-/// Log lengths measured. 4096 is the longest a log may grow.
 fn device(key: &dyn Signer) -> Commitment {
     Commitment::device(&key.public_key())
 }
 
-const LENGTHS: [usize; 4] = [1, 16, 256, 4096];
+/// The longest log a device's keys can write; the rest is the kit's.
+const LONGEST: usize = MAX_ENTRIES - RECOVERY_ENTRIES;
+
+/// Log lengths measured.
+const LENGTHS: [usize; 4] = [1, 16, 256, LONGEST];
 
 fn append(c: &mut Criterion) {
     let recovery = kit().commitment(0);
     let mut group = c.benchmark_group("log/append");
     for len in LENGTHS {
-        if len == 4096 {
-            continue; // a full log refuses to grow
+        if len == LONGEST {
+            continue; // a device cannot add to it
         }
         let log = person(len);
         // Keys are derived before timing, so only the append is measured.

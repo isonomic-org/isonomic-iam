@@ -217,7 +217,7 @@ fn settings_the_log_does_not_bear_out_are_refused() {
     let fingerprint = Some(Value::Bytes(vec![9; 32]));
     let mk = with(&good, "mk", fingerprint.clone());
     assert_eq!(refused(&mk), ExportError::ManagedKey);
-    // Called an email account, it would gain a managed key: refused.
+    // Called an email account, it has no managed key.
     let as_email = with(&good, "kind", text("email"));
     assert_eq!(refused(&as_email), ExportError::Inconsistent);
 

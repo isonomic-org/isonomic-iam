@@ -1,7 +1,7 @@
 // Copyright 2026 Anud Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The words and codes of every error and key log refusal, reached through the public calls.
+//! The words and codes of every error and key log refusal.
 
 use id_core::log::{replay, Binding, Commitment, Directory, Kind, Log, LogError, Op};
 use id_core::transfer::{Consent, SignedConsent};
@@ -10,7 +10,7 @@ use id_core::{
     MAX_ENCODED_BYTES,
 };
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem::discriminant;
 use std::sync::Arc;
 
@@ -57,8 +57,7 @@ fn errors() -> Vec<(Error, &'static str, &'static str)> {
     ]
 }
 
-/// Every key log refusal with its exact words and code. Positions are
-/// chosen so that each shows up in the words.
+/// Every key log refusal with its exact words and code.
 fn log_errors() -> Vec<(LogError, &'static str, &'static str)> {
     vec![
         (LogError::Empty, "the log has no entries", "log_empty"),
@@ -89,6 +88,11 @@ fn log_errors() -> Vec<(LogError, &'static str, &'static str)> {
             "log_not_committed",
         ),
         (
+            LogError::NotVouched(47),
+            "entry 47 carries an outside account's word that does not let its signer in",
+            "log_not_vouched",
+        ),
+        (
             LogError::Reused(57),
             "entry 57 commits again to the rotation key that signed it",
             "log_key_reused",
@@ -97,6 +101,11 @@ fn log_errors() -> Vec<(LogError, &'static str, &'static str)> {
             LogError::RecoveryChanged(61),
             "entry 61 changes the recovery keys but is signed by a device key",
             "log_recovery_changed",
+        ),
+        (
+            LogError::KeptForRecovery(67),
+            "entry 67 is kept for the recovery keys but is signed by a device key",
+            "log_kept_for_recovery",
         ),
         (
             LogError::Binding(79),
@@ -128,9 +137,8 @@ fn log_errors() -> Vec<(LogError, &'static str, &'static str)> {
     ]
 }
 
-/// The variant's name, and the entry position it carries if any. There is
-/// no catch-all arm: a new variant does not compile until it is named here,
-/// and [`ERROR_VARIANTS`] and the table above are extended with it.
+/// The variant's name and its entry position, if any. With no catch-all arm,
+/// a new variant does not compile until it is named here and counted.
 fn error_variant(e: &Error) -> (&'static str, Option<u64>) {
     match e {
         Error::BadSignature => ("BadSignature", None),
@@ -153,15 +161,17 @@ fn log_variant(e: &LogError) -> (&'static str, Option<u64>) {
         LogError::BrokenChain(n) => ("BrokenChain", Some(*n)),
         LogError::GenesisSigner => ("GenesisSigner", None),
         LogError::NotCommitted(n) => ("NotCommitted", Some(*n)),
+        LogError::NotVouched(n) => ("NotVouched", Some(*n)),
         LogError::Reused(n) => ("Reused", Some(*n)),
         LogError::RecoveryChanged(n) => ("RecoveryChanged", Some(*n)),
+        LogError::KeptForRecovery(n) => ("KeptForRecovery", Some(*n)),
         LogError::Binding(n) => ("Binding", Some(*n)),
         LogError::Signing => ("Signing", None),
         LogError::Fork { at, .. } => ("Fork", Some(*at)),
     }
 }
 
-const LOG_VARIANTS: usize = 12;
+const LOG_VARIANTS: usize = 14;
 
 fn is_snake_case(code: &str) -> bool {
     let mut bytes = code.bytes();
@@ -199,14 +209,9 @@ fn every_error_has_its_words_and_code() {
         assert_eq!(e.to_string(), message, "{e:?}");
         assert_eq!(e.code(), code, "{e:?}");
     }
-    let mut names: Vec<&str> = errors().iter().map(|(e, ..)| error_variant(e).0).collect();
-    names.sort_unstable();
-    names.dedup();
-    assert_eq!(
-        names.len(),
-        ERROR_VARIANTS,
-        "a variant is missing: {names:?}"
-    );
+    let table = errors();
+    let names: BTreeSet<&str> = table.iter().map(|(e, ..)| error_variant(e).0).collect();
+    assert_eq!(names.len(), ERROR_VARIANTS, "one is missing: {names:?}");
 }
 
 #[test]
@@ -215,21 +220,14 @@ fn every_key_log_refusal_has_its_words_and_code() {
         assert_eq!(e.to_string(), message, "{e:?}");
         assert_eq!(e.code(), code, "{e:?}");
     }
-    let mut names: Vec<&str> = log_errors()
-        .iter()
-        .map(|(e, ..)| log_variant(e).0)
-        .collect();
-    names.sort_unstable();
-    names.dedup();
-    assert_eq!(names.len(), LOG_VARIANTS, "a variant is missing: {names:?}");
-    let forks = log_errors()
-        .iter()
-        .filter_map(|(e, ..)| match e {
-            LogError::Fork { by_recovery, .. } => Some(*by_recovery),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(forks, [false, true], "both kinds of fork are listed");
+    let table = log_errors();
+    let names: BTreeSet<&str> = table.iter().map(|(e, ..)| log_variant(e).0).collect();
+    assert_eq!(names.len(), LOG_VARIANTS, "one is missing: {names:?}");
+    let forks = table.iter().filter_map(|(e, ..)| match e {
+        LogError::Fork { by_recovery, .. } => Some(*by_recovery),
+        _ => None,
+    });
+    assert!(forks.eq([false, true]), "both kinds of fork are listed");
 }
 
 #[test]

@@ -22,10 +22,16 @@ pub enum LogError {
     GenesisSigner,
     /// The signer was not committed to by the previous entry.
     NotCommitted(u64),
+    /// The entry carries an outside account's word that does not let its
+    /// signer in, or that it has no use for.
+    NotVouched(u64),
     /// The entry commits again to the rotation key that signed it.
     Reused(u64),
     /// A device rotation key tried to change the recovery commitments.
     RecoveryChanged(u64),
+    /// A device rotation key signed one of the log's last entries, which are
+    /// kept for recovery keys.
+    KeptForRecovery(u64),
     /// A binding has no checker, its proof does not verify, or it is in the
     /// first entry.
     Binding(u64),
@@ -54,8 +60,10 @@ impl LogError {
             LogError::BrokenChain(_) => "log_broken_chain",
             LogError::GenesisSigner => "log_genesis_signer",
             LogError::NotCommitted(_) => "log_not_committed",
+            LogError::NotVouched(_) => "log_not_vouched",
             LogError::Reused(_) => "log_key_reused",
             LogError::RecoveryChanged(_) => "log_recovery_changed",
+            LogError::KeptForRecovery(_) => "log_kept_for_recovery",
             LogError::Binding(_) => "log_bad_binding",
             LogError::Signing => "log_signing_failed",
             LogError::Fork { .. } => "log_fork",
@@ -84,6 +92,10 @@ impl fmt::Display for LogError {
                 f,
                 "entry {n} is signed by a key the entry before it did not commit to"
             ),
+            LogError::NotVouched(n) => write!(
+                f,
+                "entry {n} carries an outside account's word that does not let its signer in"
+            ),
             LogError::Reused(n) => write!(
                 f,
                 "entry {n} commits again to the rotation key that signed it"
@@ -91,6 +103,10 @@ impl fmt::Display for LogError {
             LogError::RecoveryChanged(n) => write!(
                 f,
                 "entry {n} changes the recovery keys but is signed by a device key"
+            ),
+            LogError::KeptForRecovery(n) => write!(
+                f,
+                "entry {n} is kept for the recovery keys but is signed by a device key"
             ),
             LogError::Binding(n) => write!(
                 f,
