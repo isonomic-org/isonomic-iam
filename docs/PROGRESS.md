@@ -30,6 +30,22 @@
   notice is judged by the entry that added each key, so a key that left
   and came back is shown again.
 
+## 14 Dec 2026, the account crate under generated cases
+
+- `iam-account` gets tests over generated cases with fixed seeds:
+  `email_props.rs` reads 20,000 generated texts as email addresses;
+  `account_props.rs` holds the join rule, strict sign-in, wallet linking
+  and "Only this device" to plain models over random histories of account
+  changes; `managed_props.rs` mutates the
+  managed key's entries one commitment at a time, on accounts of one to
+  four computers, and checks each change beyond the step is refused with
+  nothing appended.
+- Fixed: an email address is also limited to 254 bytes once its domain is
+  in lower case, which can take more bytes than the domain as typed.
+- Fixed: an email account can unlink its wallet once the key log binds
+  another wallet in its place; only the linked wallet still bound holds the
+  unlink back.
+
 ## 14 Dec 2026, the key log held to a model
 
 - `crates/id-recovery/tests/key_log_model.rs` (an integration test split
@@ -65,6 +81,21 @@
   that one's code.
 - The format is in `docs/account-export.md`; one export of each kind is
   pinned in `crates/iam-account/tests/vectors/exports.txt`. No frozen format changes.
+
+## 14 Dec 2026, benchmarks
+
+- `iam-bench`: benchmarks of appending to and verifying a key log, making
+  and opening a recovery kit, and signing in (email sign-in, a new
+  computer let in with the email code, connecting a wallet, reading the
+  account's computers). Baseline numbers in `docs/benchmarks.md`.
+  Run with `cargo bench -p iam-bench`.
+- `Directory::accept` verifies only the new entries of a continuation of a
+  log it knows: one more entry on a 256-entry log went from 15 ms to
+  0.24 ms. Its answers do not change: known bindings are checked again
+  with the checkers passed in, and entries whose bytes differ from the
+  ones it accepted, signature included, are verified in full. `Directory`
+  moved to its own file, `crates/id-core/src/log/directory.rs`. Tested in
+  `crates/id-core/tests/directory.rs`.
 
 ## 14 Dec 2026, the signed notice of a new computer
 

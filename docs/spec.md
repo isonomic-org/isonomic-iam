@@ -1,6 +1,6 @@
 # Specification
 
-What the Isonomic IAM crates promise. **Version 1 is frozen** as of 15 Nov 2026.
+What the IAM crates promise. **Version 1 is frozen** since 15 Nov 2026.
 `vectors/v1/vectors.txt` holds real key logs and grants as bytes, with the
 IDs and the decision they must produce; every later version must still
 decode and verify them to the same answers (`crates/id-check/tests/vectors.rs`).
@@ -43,7 +43,7 @@ Everything signed or hashed is framed first:
 "isonomic-id/v1/" + domain + 0x00 + message
 ```
 
-The domain names the purpose (`log`, `grant`, `key`, and the later
+The domain names the purpose (`log`, `grant`, `key`, and later
 `approval`, `transfer`, `sign-in-notice`, `row-data`, `row` and
 `checkpoint`), so a signature or digest made for one purpose is never valid
 for another.
@@ -117,7 +117,8 @@ replaces what it knew; an older copy changes nothing; a log that parts ways
 with the known one is refused as a fork, with the position and whether the
 competing entry was signed by a recovery key. A person decides what to do
 with a fork. Nothing switches branches on its own. `Directory::version`
-goes up whenever what it knows changes.
+goes up with each change. Entries already accepted, signature included,
+only have their bindings checked again.
 
 What this does not stop: someone holding an unused rotation key from a lost,
 unlocked device can show a forged branch to a verifier that has never seen
