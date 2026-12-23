@@ -10,7 +10,8 @@ use iam_account::managed::{
     admission_next, admit_entry, commit_managed_entry, has_managed, managed, remove_managed_entry,
     Handover, Joining,
 };
-use iam_account::{devices, new_computers, AccountError};
+use iam_account::notice::Shown;
+use iam_account::{devices, AccountError};
 use id_core::log::{Commitment, Kind, Log, Op, Role};
 use id_core::{Digest, KeyAlg, Signer};
 use id_keys::{KeyStore, MemoryKeyStore, StoredKey};
@@ -196,6 +197,7 @@ fn each_admission_does_exactly_its_step_and_the_used_key_signs_no_more() {
         w.commit(rng.below(n), &now);
         let recovery = w.recovery();
         let mut computers = devices(&w.log);
+        let mut shown = Shown::caught_up(&w.log);
         for _ in 0..3 {
             let (d, r, then, new) = (w.fresh(), w.fresh(), w.fresh(), w.fresh());
             let keys = Handover {
@@ -272,9 +274,10 @@ fn each_admission_does_exactly_its_step_and_the_used_key_signs_no_more() {
             assert!(has_managed(&after, &fp(&then)) && !has_managed(&after, &fp(&now)));
             assert_eq!(after.keys.len(), state.keys.len() + 1);
             let listed = devices(&w.log);
-            let told = new_computers(&computers, &listed);
+            let own = computers[0].key.clone();
+            let told = shown.news(&w.log, &own);
             assert_eq!(told.len(), 1, "the others are told of one computer");
-            assert_eq!(told[0].key, d.public_key());
+            assert_eq!(told[0].computer, d.public_key());
             computers = listed;
 
             // The used key signs nothing more.

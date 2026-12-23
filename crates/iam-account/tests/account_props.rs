@@ -417,18 +417,19 @@ fn a_wallet_the_log_no_longer_binds_can_be_unlinked() {
 // ---------------------------------------------------------------------------
 // "Only this device"
 
-const STEPS: [Step; 7] = [
+const STEPS: [Step; 8] = [
     Step::ChainCheck,
     Step::SignIn,
     Step::SignOut,
     Step::LinkWallet,
     Step::ChangeEmail,
     Step::SetStrict,
+    Step::Approve,
     Step::Close,
 ];
 
-/// True for a step a person asks for. This match stops compiling when a
-/// step is added, so the list above is checked to be whole.
+/// True for a step a person asks for. `Step` is non-exhaustive, so a step
+/// added later falls to the last arm; `STEPS` above lists every step now.
 fn asked_for(step: Step) -> bool {
     match step {
         Step::ChainCheck => false,
@@ -437,7 +438,9 @@ fn asked_for(step: Step) -> bool {
         | Step::LinkWallet
         | Step::ChangeEmail
         | Step::SetStrict
+        | Step::Approve
         | Step::Close => true,
+        _ => true,
     }
 }
 

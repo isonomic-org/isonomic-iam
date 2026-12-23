@@ -22,13 +22,16 @@
 //! not a continuation of it.
 
 use crate::{
-    from_cbor, to_cbor, Digest, KeyResolver, PrincipalId, PublicKey, Signed, Signer, Timestamp,
+    from_cbor, to_cbor, Digest, Error, KeyResolver, PrincipalId, PublicKey, Signed, Signer,
+    Timestamp,
 };
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
+
+mod error;
+pub use error::LogError;
 
 /// The signing and hashing domain of log entries.
 pub const DOMAIN: &str = "log";
@@ -177,46 +180,6 @@ pub struct Entry {
     pub at: Timestamp,
 }
 
-/// Why a log was refused. Numbers are entry positions, from zero.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LogError {
-    Empty,
-    TooLong,
-    /// The entry does not decode, has the wrong version or position, or adds
-    /// a key whose length does not match its scheme.
-    Malformed(u64),
-    BadSignature(u64),
-    /// The entry does not follow the one before it.
-    BrokenChain(u64),
-    /// The first entry is not signed by a key it adds.
-    GenesisSigner,
-    /// The signer was not committed to by the previous entry.
-    NotCommitted(u64),
-    /// The entry commits again to the rotation key that signed it.
-    Reused(u64),
-    /// A device rotation key tried to change the recovery commitments.
-    RecoveryChanged(u64),
-    /// A binding has no checker, or its proof does not verify.
-    Binding(u64),
-    /// The key store refused to sign.
-    Signing,
-    /// The log shown is not a continuation of the one accepted before. It
-    /// parts ways at entry `at`; `by_recovery` says whether the competing
-    /// entry was signed by a recovery key. A person decides what to do.
-    Fork {
-        at: u64,
-        by_recovery: bool,
-    },
-}
-
-impl fmt::Display for LogError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
-
-impl std::error::Error for LogError {}
-
 /// What a verified log says about its identity right now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
@@ -351,7 +314,10 @@ pub fn replay(log: &[Signed], checks: &[&dyn BindingCheck]) -> Result<State, Log
 
 fn seal(entry: &Entry, signer: &dyn Signer) -> Result<Signed, LogError> {
     let payload = to_cbor(entry).map_err(|_| LogError::Malformed(entry.seq))?;
-    Signed::seal(DOMAIN, payload, signer).map_err(|_| LogError::Signing)
+    Signed::seal(DOMAIN, payload, signer).map_err(|e| match e {
+        Error::TooLarge => LogError::Malformed(entry.seq),
+        _ => LogError::Signing,
+    })
 }
 
 /// A log its owner can add to.

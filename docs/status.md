@@ -4,8 +4,7 @@ Updated 14 Dec 2026.
 
 ## Summary
 
-Version 1 has been frozen since 15 Nov 2026. This section is the state in
-brief; the rest of the file has the detail.
+Version 1 has been frozen since 15 Nov 2026.
 
 **Done.** Key-log identities, grants, the check function with a cache of
 verified chains, the Ethereum binding, the Mac key store (tested on the Intel
@@ -29,24 +28,29 @@ no pull request or issue is open in this repository.
   and owners' consents, are proposed in isonomic-capsule #139 and
   isonomic-harness #119. Answer their questions; do not change the frozen
   formats to suit them without `needs-master`.
-- **Issue 14:** the recovery kit is built (`id-recovery`, below). The
-  small items left around it are listed under "Open" at the end of this file.
-- **Issue 15:** signed checkpoints for data are built (`id-stream`, specified
-  in `docs/spec.md`).
 - **Not decided:** the account factory, so no smart-account address is bound.
 - **Version 2 formats, proposed.** The account-address identifier, the
   genesis record, wallet keys, P-256 recovery keys, the key-change statement,
   new domains, organisations and per-device rotation keys are written up as
   exact bytes in `docs/spec-v2.md` with draft vectors under
   `vectors/v2-draft/`, on the branch `iam2-spec-v2`. It changes no code and
-  waits for the owner's approval with `needs-master`. Version 2 code waits
-  for that approval.
+  waits for the owner's approval with `needs-master`.
+- **The managed key in version 2, proposed** on the branch
+  `iam12-managed-key-spec`, which continues that proposal: how the email
+  login's key is named in the log, the entry at email sign-in, the entry
+  and statement that add a computer, and its removal by a recovery key,
+  each with draft vectors. No code or contract encoding changes; it waits
+  for the same approval.
+- **Waiting for that approval:** version 2 formats in code, the sign-in
+  challenge a device key signs for a service or an app, managed
+  commitments in `id-core`, and wallet connection.
 - **The account crate** (`iam-account`). Its first part is built: the
   account model and everything that needs no contract bindings (below).
   The account's address on the chain, the operations that create it and
   the key-change statements need the contracts' shared bindings, and this
   public repository cannot build against `isonomic-contracts` while that
-  repository is private. They wait for that to change.
+  repository is private. They wait for that to change; it was still
+  private on 14 Dec 2026, so `CONTRACTS_REF` has not moved.
 - **New computers and the managed key, built.** An email code alone signs a
   new computer into an email account, and every other computer shows a
   notice. Strict sign-in, off by default, asks for the recovery kit or an
@@ -58,9 +62,16 @@ no pull request or issue is open in this repository.
   or approve another later), and only a recovery key removes the managed
   key. "Only this device" pauses chain checks and every call to the email
   login, and signing out waits for it to be off, since sign-out also tells
-  the email login and the other computers. The log does not yet name which
-  commitment is the managed one (a version 2 item); the computer keeps its
-  fingerprint.
+  the email login and the other computers; approving a new computer waits
+  the same way. Every step is listed (`Step::ALL`) and its gate tested;
+  the account methods do not check the switch themselves, so the code
+  that calls them asks the gate first, and a test caller that does so is
+  run on every account path with the switch on, off, and turned off
+  again. The log does not yet name which commitment is the managed one (proposed for version 2, above); the
+  computer keeps its fingerprint.
+- **The signed notice of a new computer, built.** A signed record of a
+  join, checked against the log (`docs/spec.md`). Each join is shown
+  once, never to the computer that joined.
 - **Not built, open:** the flow that takes an email account out of the
   managed login, and the export file.
 
@@ -73,6 +84,9 @@ no pull request or issue is open in this repository.
 - **Frozen formats.** The ID rule, key log, grant format and check function
   change only with the `needs-master` label. Never edit
   `vectors/v1/vectors.txt` by hand; a new format version gets `vectors/v2/`.
+  `vectors/crosscheck.py`, a second implementation in plain Python, checks
+  every line under `vectors/`; a new line or directory fails the tests
+  until it does.
 - **Names.** CI fails if the older product name appears anywhere, history
   included. The product is Isonomic IAM; the name it had before stays only
   in frozen wire values, listed in `crates/id-core/tests/names.rs`, which
@@ -87,7 +101,11 @@ no pull request or issue is open in this repository.
   without `--ignored`, on any system; it is run by hand. Builds use
   `--locked`, so a manifest change needs its lockfile change, and every new
   package needs a reviewed line in `docs/deps-allow.txt`. Source and doc
-  files stay under 20 KB.
+  files stay under 20 KB. Next to the shared checks, `cargo deny` checks
+  advisories, licences, sources and the same allow-list (`deny.toml`); the
+  workspace builds on its `rust-version`; and the docs build with warnings
+  as errors. RUSTSEC-2026-0387 (crypto-bigint 0.5) is ignored until k256
+  and p256 move to 0.14.
 - **Mac key store.** Its keychain test is ignored by default; run it by hand
   on a Mac with `cargo test -p id-keys --test macos -- --ignored
   --nocapture`. The secure chip is used only by a signed app with a keychain
@@ -123,7 +141,7 @@ under both roles and replaces the recovery commitment.
 
 | Crate | State |
 | --- | --- |
-| `id-core` | IDs, the key log, the directory, keys, digests, codec, envelope |
+| `id-core` | IDs, the key log, the directory, keys, digests, codec, envelope. Every error has plain words and a fixed code (`code()`), both pinned by `crates/id-core/tests/errors.rs`. |
 | `id-keys` | Trait, in-memory store, and `MacKeyStore`: the secure chip where allowed, the login keychain otherwise. Tested on the Intel Mac. |
 | `id-resource` | IDs, record, graph walks, selectors |
 | `id-grants` | Format, narrowing, revocation, chain verification |
@@ -131,7 +149,7 @@ under both roles and replaces the recovery commitment.
 | `id-eth` | Key derivation, address, two-way binding, account address arithmetic |
 | `id-recovery` | The recovery kit: a 24-word phrase, recovery keys derived from it, the key a log is waiting for found without stored state, the Ethereum key restored. Pinned by `vectors/kit/vectors.txt`. |
 | `id-stream` | Rows chained by digest, signed checkpoints over a stream's head, verified from row 0 or from a trusted earlier point. Pinned by `vectors/stream/vectors.txt`; described in `docs/streams.md`. |
-| `iam-account` | The account on a computer, part 1. A person is local, or has an email account or a wallet account; there are exactly two ways in, email and a wallet, and no passkey creates an account. Email sign-in keeps the local identity; a wallet is taken from the binding its log proves; strict sign-in, linking and unlinking, and the sign-out guard. What a new computer needs (the email code alone, or the kit or an approval with strict sign-in and for wallet accounts) and the notice the others show. The managed key's entries, each checked against all of the account's commitments: committed at email sign-in, an admission signed by it that also commits the new computer's rotation key, its removal by a recovery key only. "Only this device" gates, and "Checking paused". The computers in an account from its log, and signing out by one entry, offline. The anchor read from the chain compared with the held log (anchored, pending, behind, fork, not anchored), and the status line: "Not on the chain yet" until the network is live. Tests over generated cases with fixed seeds hold all of it to plain models. |
+| `iam-account` | The account on a computer, part 1. A person is local, or has an email account or a wallet account; there are exactly two ways in, email and a wallet, and no passkey creates an account. Email sign-in keeps the local identity; a wallet is taken from the binding its log proves; strict sign-in, linking and unlinking, and the sign-out guard. What a new computer needs (the email code alone, or the kit or an approval with strict sign-in and for wallet accounts) and the notice the others show, also as a signed record, shown once. The managed key's entries, each checked against all of the account's commitments: committed at email sign-in, an admission signed by it that also commits the new computer's rotation key, its removal by a recovery key only. "Only this device" gates, and "Checking paused". The computers in an account from its log, and signing out by one entry, offline. The anchor read from the chain compared with the held log (anchored, pending, behind, fork, not anchored), and the status line: "Not on the chain yet" until the network is live. Every refusal has plain words and a fixed code (`code()`); a key log refusal keeps the key log's own. Pinned by `crates/iam-account/tests/errors.rs`. |
 | `id-testkit` | Principals, world, clock |
 | `spikes/root` | The evidence behind the root decision. Kept, not shipped. |
 
@@ -241,12 +259,6 @@ The Intel figures are from a second run on 15 Nov. The first run, on a busy
 machine, took 1499 µs for a first chain check, over the target; that is why
 verified chains are cached: the broker verifies a chain once per session, and
 `ChainCache` makes every later check a few microseconds.
-
-To measure again on the Intel Mac, from a checkout:
-
-```sh
-cargo run --release -p root-spike
-```
 
 ## Fuzzing
 
