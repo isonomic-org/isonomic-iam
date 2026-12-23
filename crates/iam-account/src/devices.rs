@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 /// A device key of the account: one computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
+    /// The device key. A signature shows which computer made it.
     pub key: PublicKey,
     /// The position of the entry that added the key.
     pub added_in: u64,
@@ -20,7 +21,8 @@ pub struct Device {
 }
 
 /// The account's current device keys, oldest first, with the entry that
-/// added each. Names are the engine's; the log carries none.
+/// added each. Names are the engine's; the log carries none. A key that
+/// was removed and added again counts from the entry that added it last.
 pub fn devices(log: &Log) -> Vec<Device> {
     let mut added: BTreeMap<PublicKey, (u64, Timestamp)> = BTreeMap::new();
     for signed in log.entries() {
@@ -88,6 +90,14 @@ pub fn new_computers(seen: &[Device], now: &[Device]) -> Vec<Device> {
 /// signing key must be committed under the role `device`; a recovery key
 /// does not sign a computer out. The computer then goes back to a local
 /// identity of its own. Nothing changes if the entry is refused.
+///
+/// # Errors
+///
+/// [`AccountError::NotADevice`] when `own_key` is not a current device key
+/// of the account; [`AccountError::BadEntry`] when `rotation_key` is a
+/// recovery key or `next` drops or adds any other commitment; and
+/// [`AccountError::Log`] when the key log refuses the entry, for instance
+/// because `rotation_key` is not committed.
 pub fn sign_out_entry<'a>(
     log: &'a mut Log,
     own_key: &PublicKey,
