@@ -1,5 +1,12 @@
 # Progress
 
+## 23 Dec 2026, the relay, up to the chain
+
+- `apps/sign-in/relay/`: takes a signed admission over HTTP, checks what the
+  contract and the key log would refuse, and puts it on the chain once.
+- The chain is an interface. The tests use a contract in memory; the real
+  part waits for the ABI.
+
 ## 23 Dec 2026, signing out near a log's end, and a found fork stays shown
 
 - In the entries kept for the recovery kit, `sign_out_entry` takes the kit's

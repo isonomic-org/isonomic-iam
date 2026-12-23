@@ -1,9 +1,9 @@
 // Copyright 2026 Anud Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Where a signed admission goes. The relay that puts it on the chain is
-// separate work; this page needs only the two calls below. The HTTP paths
-// are provisional and change with the relay.
+// Where a signed admission goes: the relay (`relay/`), which puts it on the
+// chain. The page needs only the two calls below. They are provisional until
+// the contract is final.
 
 import { hexToBytes } from "@noble/hashes/utils.js";
 import { type Address, isAddress, normalizeAddress } from "./address.ts";

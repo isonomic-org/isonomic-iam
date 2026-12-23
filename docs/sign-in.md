@@ -163,17 +163,34 @@ the chain ID and the contract (`verifyingContract`).
 
 ### The relay
 
-The page uses two calls (`src/relay.ts`), whose HTTP form is provisional
-and changes with the relay, which is separate work:
+The relay (`apps/sign-in/relay/`) puts a signed admission on the chain and
+pays for it. It holds no key of an account and is trusted with nothing: the
+contract and the key log check the wallet's signature themselves. Two calls,
+provisional until the contract is final:
 
 - `GET <relayUrl>/v1/accounts?wallet=0x…` returns
   `{"accounts": [{"account", "wallet", "genesis", "next_sequence", "label"?}]}`.
 - `POST <relayUrl>/v1/admissions` with `{"typed_data", "signature"}`. The
-  same admission sent twice must succeed twice and count once, and a `4xx`
-  other than `408` and `429` must mean it was not taken.
+  same admission sent twice succeeds twice and is paid for once, also after
+  its deadline.
 
-Tests use a fake relay that keeps what it is handed and refuses a
-signature its wallet did not make.
+| Answer | Meaning |
+| --- | --- |
+| `200` | It is on the chain. |
+| `400` `malformed`, `wrong_contract`, `bad_signature`, `bad_encryption_key` | Not an admission for this contract that the key log would take. `typed_data` has to be exactly what the page builds, with nothing added. |
+| `409` `refused` | The contract does not take it. |
+| `410` `expired` | Its deadline has passed and it was never taken. |
+| `429` | Too many calls from one client, or the relay has paid for as many as it does in an hour. |
+| `503` | Not known. The same admission may be sent again. |
+
+A `4xx` other than `408` and `429` means it was not taken and will not be; the
+page asks the wallet again only then.
+
+The chain is behind `AdmissionChain` (`relay/chain.ts`). **Its real part is
+not built**: it waits for the contract's ABI, so there is no command that
+starts the relay yet. The tests run it over HTTP with the page's own client
+and a contract in memory. Behind a proxy, `client` has to say who is calling,
+or everyone shares one limit.
 
 ## A passkey, if the person wants one
 
