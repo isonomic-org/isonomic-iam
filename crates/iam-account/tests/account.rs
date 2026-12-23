@@ -67,6 +67,12 @@ impl Person {
         let binding = wallet.bind(self.log.id());
         self.append(vec![Op::Bind(binding)]);
     }
+
+    /// As [`Person::bind`], with the wallet agreeing to be the owner.
+    fn bind_owner(&mut self, wallet: &EthKey) {
+        let binding = wallet.bind_owner(self.log.id());
+        self.append(vec![Op::Bind(binding)]);
+    }
 }
 
 fn email(text: &str) -> Email {
@@ -104,7 +110,7 @@ fn email_sign_in_keeps_the_identity_and_commits_a_managed_key() {
         vec![Method::Email(email("Ana@example.com"))]
     );
     assert_eq!(account.wallet_address(), None);
-    assert!(!account.strict());
+    assert!(!account.strict_sign_in());
     // Signing in again from an account is refused.
     assert_eq!(
         account.sign_in_with_email(email("b@example.com")),
@@ -121,7 +127,7 @@ fn a_wallet_account_lives_at_the_wallet_the_log_proves() {
         Err(AccountError::NoWallet)
     );
     let wallet = EthKey::generate();
-    p.bind(&wallet);
+    p.bind_owner(&wallet);
     let account = local.connect_wallet(p.log.state()).expect("connect");
     assert_eq!(account.kind(), AccountKind::Wallet);
     assert_eq!(account.wallet_address(), Some(wallet.address()));
@@ -137,7 +143,7 @@ fn a_wallet_account_lives_at_the_wallet_the_log_proves() {
 fn a_log_of_another_identity_proves_nothing() {
     let mut p = person();
     let other = person();
-    p.bind(&EthKey::generate());
+    p.bind_owner(&EthKey::generate());
     let local = Account::local(other.log.id().clone());
     assert_eq!(
         local.connect_wallet(p.log.state()),
@@ -178,7 +184,7 @@ fn an_email_account_links_and_unlinks_a_wallet_without_changing_identity() {
 #[test]
 fn a_wallet_account_adds_and_removes_an_email_with_no_managed_key() {
     let mut p = person();
-    p.bind(&EthKey::generate());
+    p.bind_owner(&EthKey::generate());
     let account = Account::local(p.log.id().clone())
         .connect_wallet(p.log.state())
         .expect("connect");
@@ -192,7 +198,7 @@ fn a_wallet_account_adds_and_removes_an_email_with_no_managed_key() {
     assert_eq!(without.methods().email, None);
     // Strict sign-in is for email accounts only.
     assert_eq!(
-        account.set_strict(true),
+        account.with_strict_sign_in(true),
         Err(AccountError::WrongKind(AccountKind::Wallet))
     );
 }
@@ -210,7 +216,10 @@ fn changes_open_to_one_kind_are_refused_to_the_others() {
         local.change_email(e.clone()),
         Err(AccountError::NotSignedIn)
     );
-    assert_eq!(local.set_strict(true), Err(AccountError::NotSignedIn));
+    assert_eq!(
+        local.with_strict_sign_in(true),
+        Err(AccountError::NotSignedIn)
+    );
     assert_eq!(
         local.link_wallet(p.log.state()),
         Err(AccountError::NotSignedIn)
@@ -237,8 +246,8 @@ fn signing_out_the_last_computer_needs_a_way_back() {
     let email_account = Account::local(p.log.id().clone())
         .sign_in_with_email(email("a@example.com"))
         .expect("in");
-    let strict = email_account.set_strict(true).expect("strict");
-    p.bind(&EthKey::generate());
+    let strict = email_account.with_strict_sign_in(true).expect("strict");
+    p.bind_owner(&EthKey::generate());
     let wallet_account = Account::local(p.log.id().clone())
         .connect_wallet(p.log.state())
         .expect("connect");
@@ -259,7 +268,10 @@ fn signing_out_the_last_computer_needs_a_way_back() {
         wallet_account.sign_out_guard(1, false),
         Ok(SignOutGuard::WarnWalletBringsBack)
     );
-    assert!(!strict.set_strict(false).expect("off").strict());
+    assert!(!strict
+        .with_strict_sign_in(false)
+        .expect("off")
+        .strict_sign_in());
 }
 
 #[test]
@@ -311,4 +323,20 @@ fn email_addresses_are_checked_as_typed() {
     assert_eq!(Email::parse(&long), Err(AccountError::BadEmail));
     let longest = format!("a@{}.com", "b".repeat(Email::MAX_LEN));
     assert_eq!(Email::parse(&longest), Err(AccountError::BadEmail));
+}
+
+#[test]
+fn an_address_keeps_to_the_limit_once_in_lower_case() {
+    // This capital letter is two bytes as typed and three in lower case, so
+    // the address fits the limit as typed and not as kept.
+    let typed = format!("ana@{}.org", "\u{130}".repeat(120));
+    assert!(typed.len() <= Email::MAX_LEN);
+    assert!(typed.to_lowercase().len() > Email::MAX_LEN);
+    assert_eq!(Email::parse(&typed), Err(AccountError::BadEmail));
+
+    // A shorter one is kept, and what is kept reads back as itself.
+    let typed = format!("ana@{}.org", "\u{130}".repeat(20));
+    let kept = email(&typed);
+    assert!(kept.as_str().len() > typed.len() && kept.as_str().len() <= Email::MAX_LEN);
+    assert_eq!(Email::parse(kept.as_str()), Ok(kept));
 }

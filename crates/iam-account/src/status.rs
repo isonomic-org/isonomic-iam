@@ -7,6 +7,7 @@
 use crate::Reach;
 use id_core::log::{Log, DOMAIN};
 use id_core::Digest;
+use std::fmt;
 
 /// Whether the Isonomic network is live. Until it is, every account reads
 /// "Not on the chain yet", and that is an ordinary state.
@@ -23,7 +24,10 @@ pub enum Network {
 /// and its digest, written by the account on its own keys' authority.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Anchor {
+    /// The position of the anchored entry in the account's key log, the
+    /// first entry being 0.
     pub position: u64,
+    /// The digest of that entry.
     pub head: Digest,
 }
 
@@ -37,17 +41,28 @@ pub enum AnchorStatus {
     Anchored,
     /// The held log leads to the anchor and goes on past it: entries made
     /// offline whose statements are not on the chain yet.
-    Pending { anchored: u64 },
+    Pending {
+        /// The position of the entry the chain holds.
+        anchored: u64,
+    },
     /// The anchor is further on than the held log. Fetch the newer entries
     /// from another computer and verify them before accepting them.
-    Behind { anchored: u64 },
+    Behind {
+        /// The position of the entry the chain holds.
+        anchored: u64,
+    },
     /// The anchor names an entry the held log does not lead to. Shown to
     /// the person; nothing switches on its own.
-    Fork { at: u64 },
+    Fork {
+        /// The anchored position, where the held log has another entry.
+        at: u64,
+    },
 }
 
 /// Compares the held log with the anchor read from the chain, `None` when
-/// the account is not deployed.
+/// the account is not deployed. The answer goes to [`ChainStatus::of`] for
+/// the line the account page shows.
+#[must_use]
 pub fn anchor_status(held: &Log, anchored: Option<Anchor>) -> AnchorStatus {
     let Some(anchor) = anchored else {
         return AnchorStatus::NotAnchored;
@@ -78,6 +93,7 @@ pub fn anchor_status(held: &Log, anchored: Option<Anchor>) -> AnchorStatus {
 /// How many of the held log's entries, from the first, the anchor confirms.
 /// A computer with no head of its own to trust accepts a log only this far;
 /// later entries are unconfirmed.
+#[must_use]
 pub fn confirmed_len(held: &Log, anchored: Option<Anchor>) -> usize {
     match (anchor_status(held, anchored), anchored) {
         (AnchorStatus::Anchored | AnchorStatus::Pending { .. }, Some(a)) => {
@@ -100,13 +116,14 @@ pub enum ChainStatus {
     /// The chain names a key history this computer's does not lead to.
     ForkFound,
     /// "Only this device" is on, so the chain is not read. The last answer
-    /// stays as it was.
+    /// stays as it was, and a fork found before stays shown.
     CheckingPaused,
 }
 
 impl ChainStatus {
     /// The status for the network's state and the latest anchor answer,
     /// `None` while none has been read.
+    #[must_use]
     pub fn of(network: Network, anchor: Option<AnchorStatus>) -> Self {
         if network == Network::NotLive {
             return ChainStatus::NotOnChainYet;
@@ -116,10 +133,14 @@ impl ChainStatus {
 
     /// As [`ChainStatus::of`], with "Only this device" taken into account.
     /// Before the network is live there is nothing to check, so the line
-    /// still reads "Not on the chain yet".
+    /// still reads "Not on the chain yet". A fork already found stays
+    /// "Fork found" while checking is paused: pausing the checks does not
+    /// make it go away, and it is the one state that needs a banner.
+    #[must_use]
     pub fn with_reach(network: Network, anchor: Option<AnchorStatus>, reach: Reach) -> Self {
         match Self::of(network, anchor) {
             ChainStatus::NotOnChainYet if network == Network::NotLive => ChainStatus::NotOnChainYet,
+            ChainStatus::ForkFound => ChainStatus::ForkFound,
             _ if !reach.chain() => ChainStatus::CheckingPaused,
             status => status,
         }
@@ -136,6 +157,7 @@ impl ChainStatus {
     }
 
     /// The words shown.
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             ChainStatus::NotOnChainYet => "Not on the chain yet",
@@ -147,7 +169,15 @@ impl ChainStatus {
     }
 
     /// True only for a fork, the one state that needs a banner.
+    #[must_use]
     pub fn is_alarming(self) -> bool {
         self == ChainStatus::ForkFound
+    }
+}
+
+/// [`ChainStatus::label`].
+impl fmt::Display for ChainStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.label())
     }
 }

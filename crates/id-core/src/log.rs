@@ -7,6 +7,8 @@
 //! ID is the digest of the first entry, so it never changes. Every later
 //! entry names the entry before it and is signed by a rotation key that the
 //! previous entry committed to by fingerprint. A rotation key is used once.
+//! One kind of entry needs none: a device key adds itself on the word of an
+//! outside account the log binds ([`Vouch`]).
 //!
 //! Two kinds of key never mix:
 //!
@@ -21,14 +23,17 @@
 //! [`Directory`] remembers what it has accepted and refuses a log that is
 //! not a continuation of it.
 
-use crate::{
-    from_cbor, to_cbor, Digest, KeyResolver, PrincipalId, PublicKey, Signed, Signer, Timestamp,
-};
+use crate::{from_cbor, to_cbor, Digest, Error, PrincipalId, PublicKey, Signed, Signer, Timestamp};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
+
+mod error;
+pub use error::LogError;
+
+mod directory;
+pub use directory::Directory;
 
 /// The signing and hashing domain of log entries.
 pub const DOMAIN: &str = "log";
@@ -36,6 +41,11 @@ pub const DOMAIN: &str = "log";
 pub const VERSION: u8 = 1;
 /// The longest log [`replay`] accepts.
 pub const MAX_ENTRIES: usize = 4096;
+/// How many entries at the end of the longest log only a recovery key may
+/// sign, so that the recovery kit always has room to act.
+pub const RECOVERY_ENTRIES: usize = 64;
+/// The first position only a recovery key may sign at.
+const FIRST_RECOVERY_ENTRY: u64 = (MAX_ENTRIES - RECOVERY_ENTRIES) as u64;
 
 /// What kind of principal a log belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +131,51 @@ pub trait BindingCheck {
     fn scheme(&self) -> &str;
     /// True when `binding.proof` is the account's signature over `id`.
     fn verify(&self, id: &PrincipalId, binding: &Binding) -> bool;
+    /// True when `binding` is an owner's: its account agreed, when it was
+    /// bound, to let devices in. A scheme with no owners keeps this answer.
+    fn owns(&self, _id: &PrincipalId, _binding: &Binding) -> bool {
+        false
+    }
+    /// True when `binding` is an owner's and `newcomer.vouch.proof` is its
+    /// signature letting this device in.
+    fn vouches(&self, _id: &PrincipalId, _binding: &Binding, _newcomer: &Newcomer<'_>) -> bool {
+        false
+    }
+}
+
+/// An outside account's word for one new device, carried by the entry that
+/// adds it. What the account signs is its scheme's own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vouch {
+    /// The scheme of the account, which the log binds.
+    #[serde(rename = "s")]
+    pub scheme: String,
+    /// The account on the chain it signed for, as the scheme writes one. It
+    /// is not the outside account itself, which the log's binding names.
+    #[serde(rename = "a", with = "serde_bytes")]
+    pub account: Vec<u8>,
+    /// The last time at which the word counts.
+    #[serde(rename = "exp")]
+    pub deadline: Timestamp,
+    /// The chain the account signed for.
+    #[serde(rename = "c")]
+    pub chain_id: u64,
+    /// The account's signature.
+    #[serde(rename = "p", with = "serde_bytes")]
+    pub proof: Vec<u8>,
+}
+
+/// What an outside account has to have signed for a [`Vouch`] to hold.
+#[derive(Clone, Copy, Debug)]
+pub struct Newcomer<'a> {
+    /// The device key the entry adds, which also signs it.
+    pub key: &'a PublicKey,
+    /// The rotation key the entry commits to for the device.
+    pub rotation: &'a Digest,
+    /// The entry's position.
+    pub seq: u64,
+    /// The word itself.
+    pub vouch: &'a Vouch,
 }
 
 /// One change to an identity.
@@ -175,47 +230,33 @@ pub struct Entry {
     /// When the author says the entry was written. Never goes backwards.
     #[serde(rename = "at")]
     pub at: Timestamp,
+    /// The word of an outside account, in place of a committed signer.
+    #[serde(rename = "vch", default, skip_serializing_if = "Option::is_none")]
+    pub vouch: Option<Vouch>,
 }
 
-/// Why a log was refused. Numbers are entry positions, from zero.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LogError {
-    Empty,
-    TooLong,
-    /// The entry does not decode, has the wrong version or position, or adds
-    /// a key whose length does not match its scheme.
-    Malformed(u64),
-    BadSignature(u64),
-    /// The entry does not follow the one before it.
-    BrokenChain(u64),
-    /// The first entry is not signed by a key it adds.
-    GenesisSigner,
-    /// The signer was not committed to by the previous entry.
-    NotCommitted(u64),
-    /// The entry commits again to the rotation key that signed it.
-    Reused(u64),
-    /// A device rotation key tried to change the recovery commitments.
-    RecoveryChanged(u64),
-    /// A binding has no checker, or its proof does not verify.
-    Binding(u64),
-    /// The key store refused to sign.
-    Signing,
-    /// The log shown is not a continuation of the one accepted before. It
-    /// parts ways at entry `at`; `by_recovery` says whether the competing
-    /// entry was signed by a recovery key. A person decides what to do.
-    Fork {
-        at: u64,
-        by_recovery: bool,
-    },
-}
-
-impl fmt::Display for LogError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
+impl Entry {
+    /// The new device and its rotation key, when this entry has the one
+    /// shape an outside account can vouch for: it adds its own signer, and
+    /// commits to what `before` held, in that order, then to one key more
+    /// under the role `device`.
+    fn newcomer(&self, before: &[Commitment], signer: &PublicKey) -> Option<Newcomer<'_>> {
+        let [Op::AddKey { key, .. }] = self.ops.as_slice() else {
+            return None;
+        };
+        let (new, kept) = self.next.split_last()?;
+        let fits = key == signer
+            && kept == before
+            && new.role == Role::Device
+            && before.iter().all(|c| c.key != new.key);
+        Some(Newcomer {
+            key,
+            rotation: &new.key,
+            seq: self.seq,
+            vouch: self.vouch.as_ref().filter(|_| fits)?,
+        })
     }
 }
-
-impl std::error::Error for LogError {}
 
 /// What a verified log says about its identity right now.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -229,6 +270,10 @@ pub struct State {
     pub next: Vec<Commitment>,
     /// Bound outside accounts, by scheme.
     pub bindings: BTreeMap<String, Binding>,
+    /// The schemes whose bound account is an owner now: its word alone lets
+    /// a device in. Only a person has any, and an entry signed by a recovery
+    /// key ends them all, except those it binds itself.
+    pub owners: BTreeSet<String>,
     /// The digest of the latest entry. This is what gets anchored later.
     pub head: Digest,
     pub seq: u64,
@@ -267,6 +312,9 @@ impl State {
         if entry.prev.is_some() {
             return Err(LogError::BrokenChain(0));
         }
+        if entry.vouch.is_some() {
+            return Err(LogError::NotVouched(0));
+        }
         let head = first.id(DOMAIN);
         let mut state = State {
             id: PrincipalId::from_genesis(&head),
@@ -275,6 +323,7 @@ impl State {
             keys: BTreeMap::new(),
             next: Vec::new(),
             bindings: BTreeMap::new(),
+            owners: BTreeSet::new(),
             head,
             seq: 0,
             at: entry.at,
@@ -293,17 +342,42 @@ impl State {
             return Err(LogError::BrokenChain(n));
         }
         let signer = signed.signer().fingerprint();
-        let role = committed_role(&self.next, &signer).ok_or(LogError::NotCommitted(n))?;
+        let role = match (committed_role(&self.next, &signer), &entry.vouch) {
+            (Some(role), None) => role,
+            (None, None) => return Err(LogError::NotCommitted(n)),
+            (None, Some(_)) if self.vouched(&entry, signed.signer(), checks) => Role::Device,
+            (_, Some(_)) => return Err(LogError::NotVouched(n)),
+        };
         if entry.next.iter().any(|c| c.key == signer) {
             return Err(LogError::Reused(n));
         }
         if role == Role::Device && recovery_keys(&entry.next) != recovery_keys(&self.next) {
             return Err(LogError::RecoveryChanged(n));
         }
+        if role == Role::Device && n >= FIRST_RECOVERY_ENTRY {
+            return Err(LogError::KeptForRecovery(n));
+        }
         self.head = signed.id(DOMAIN);
         self.seq = n;
         self.at = entry.at;
+        if role == Role::Recovery {
+            self.owners.clear();
+        }
         self.run(entry, checks)
+    }
+
+    /// True when an account this log binds lets the entry's signer in.
+    fn vouched(&self, entry: &Entry, signer: &PublicKey, checks: &[&dyn BindingCheck]) -> bool {
+        entry.newcomer(&self.next, signer).is_some_and(|new| {
+            let binding = self.bindings.get(&new.vouch.scheme);
+            let check = checks.iter().find(|c| c.scheme() == new.vouch.scheme);
+            self.owners.contains(&new.vouch.scheme)
+                && !self.keys.contains_key(new.key)
+                && entry.at <= new.vouch.deadline
+                && binding
+                    .zip(check)
+                    .is_some_and(|(b, c)| c.vouches(&self.id, b, &new))
+        })
     }
 
     fn run(&mut self, entry: Entry, checks: &[&dyn BindingCheck]) -> Result<(), LogError> {
@@ -320,13 +394,18 @@ impl State {
                 }
                 Op::Bind(binding) => {
                     let check = checks.iter().find(|c| c.scheme() == binding.scheme);
-                    if entry.seq == 0 || !check.is_some_and(|c| c.verify(&self.id, &binding)) {
-                        return Err(LogError::Binding(entry.seq));
+                    let check = check.filter(|c| c.verify(&self.id, &binding));
+                    let check = check.filter(|_| entry.seq > 0);
+                    let check = check.ok_or(LogError::Binding(entry.seq))?;
+                    self.owners.remove(&binding.scheme);
+                    if self.kind == Kind::Person && check.owns(&self.id, &binding) {
+                        self.owners.insert(binding.scheme.clone());
                     }
                     self.bindings.insert(binding.scheme.clone(), binding);
                 }
                 Op::Unbind(scheme) => {
                     self.bindings.remove(&scheme);
+                    self.owners.remove(&scheme);
                 }
                 Op::SetController(owner) => self.controller = Some(owner),
             }
@@ -351,7 +430,10 @@ pub fn replay(log: &[Signed], checks: &[&dyn BindingCheck]) -> Result<State, Log
 
 fn seal(entry: &Entry, signer: &dyn Signer) -> Result<Signed, LogError> {
     let payload = to_cbor(entry).map_err(|_| LogError::Malformed(entry.seq))?;
-    Signed::seal(DOMAIN, payload, signer).map_err(|_| LogError::Signing)
+    Signed::seal(DOMAIN, payload, signer).map_err(|e| match e {
+        Error::TooLarge => LogError::Malformed(entry.seq),
+        _ => LogError::Signing,
+    })
 }
 
 /// A log its owner can add to.
@@ -388,6 +470,7 @@ impl Log {
             ops,
             next,
             at,
+            vouch: None,
         };
         let first = seal(&entry, signer)?;
         let state = State::start(&first, &[])?;
@@ -413,6 +496,39 @@ impl Log {
         rotation_key: &dyn Signer,
         checks: &[&dyn BindingCheck],
     ) -> Result<&State, LogError> {
+        self.add(ops, next, at, None, rotation_key, checks)
+    }
+
+    /// Adds the entry that lets a new device in on the word of an outside
+    /// account this log binds. `device_key` signs it and is what it adds;
+    /// `rotation` is the fingerprint of the rotation key the device brings.
+    /// Nothing changes if the entry is refused.
+    pub fn append_vouched(
+        &mut self,
+        rotation: Digest,
+        vouch: Vouch,
+        at: Timestamp,
+        device_key: &dyn Signer,
+        checks: &[&dyn BindingCheck],
+    ) -> Result<&State, LogError> {
+        let ops = vec![Op::add(device_key.public_key())];
+        let mut next = self.state.next.clone();
+        next.push(Commitment {
+            key: rotation,
+            role: Role::Device,
+        });
+        self.add(ops, next, at, Some(vouch), device_key, checks)
+    }
+
+    fn add(
+        &mut self,
+        ops: Vec<Op>,
+        next: Vec<Commitment>,
+        at: Timestamp,
+        vouch: Option<Vouch>,
+        signer: &dyn Signer,
+        checks: &[&dyn BindingCheck],
+    ) -> Result<&State, LogError> {
         if self.entries.len() >= MAX_ENTRIES {
             return Err(LogError::TooLong);
         }
@@ -424,8 +540,9 @@ impl Log {
             ops,
             next,
             at,
+            vouch,
         };
-        let signed = seal(&entry, rotation_key)?;
+        let signed = seal(&entry, signer)?;
         let mut state = self.state.clone();
         state.step(&signed, checks)?;
         self.entries.push(signed);
@@ -447,70 +564,4 @@ impl Log {
     pub fn id(&self) -> &PrincipalId {
         &self.state.id
     }
-}
-
-/// The logs a verifier has accepted, one per identity.
-#[derive(Clone, Debug, Default)]
-pub struct Directory {
-    known: BTreeMap<PrincipalId, (Vec<Digest>, State)>,
-    version: u64,
-}
-
-impl Directory {
-    /// Verifies a log and remembers it. A longer continuation of a known log
-    /// replaces it; an older copy changes nothing; a log that parts ways
-    /// with the known one is refused as a [`LogError::Fork`].
-    pub fn accept(
-        &mut self,
-        log: &[Signed],
-        checks: &[&dyn BindingCheck],
-    ) -> Result<&State, LogError> {
-        let state = replay(log, checks)?;
-        let shown: Vec<Digest> = log.iter().map(|e| e.id(DOMAIN)).collect();
-        let id = state.id.clone();
-        let newer = match self.known.get(&id) {
-            None => true,
-            Some((seen, _)) => {
-                let same = seen.iter().zip(&shown).take_while(|(a, b)| a == b).count();
-                if same < seen.len() && same < shown.len() {
-                    let by_recovery = signer_role(log, same) == Some(Role::Recovery);
-                    return Err(LogError::Fork {
-                        at: same as u64,
-                        by_recovery,
-                    });
-                }
-                shown.len() > seen.len()
-            }
-        };
-        if newer {
-            self.known.insert(id.clone(), (shown, state));
-            self.version += 1;
-        }
-        Ok(&self.known[&id].1)
-    }
-
-    /// Goes up by one every time an accepted log changes what the directory
-    /// knows. Caches of verified grants compare it to notice key changes.
-    pub fn version(&self) -> u64 {
-        self.version
-    }
-
-    /// The last accepted state of an identity.
-    pub fn state(&self, id: &PrincipalId) -> Option<&State> {
-        self.known.get(id).map(|(_, state)| state)
-    }
-}
-
-impl KeyResolver for Directory {
-    fn is_current_key(&self, principal: &PrincipalId, key: &PublicKey, _at: Timestamp) -> bool {
-        self.state(principal)
-            .is_some_and(|state| state.keys.contains_key(key))
-    }
-}
-
-/// The role under which entry `i` of a verified log was signed.
-fn signer_role(log: &[Signed], i: usize) -> Option<Role> {
-    let before: Entry = from_cbor(log.get(i.checked_sub(1)?)?.payload()).ok()?;
-    let signer = log.get(i)?.signer().fingerprint();
-    committed_role(&before.next, &signer)
 }

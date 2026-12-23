@@ -21,18 +21,20 @@ test keeps it that way (`docs/deps-allow.txt`).
 | `id-check` | The check function, a cache of verified chains, and the check of a signed approval against a request. |
 | `id-eth` | The Ethereum key, its address and the two-way binding. No chain calls. |
 | `id-recovery` | The recovery kit: 24 words, the recovery keys and the Ethereum key they bring back. |
-| `id-stream` | Streams of rows chained by digest, and signed checkpoints over a stream's head. |
-| `iam-account` | The account on a computer: local, email account or wallet account, its two sign-in methods, the computers in it, how a new computer joins, the managed email key, "Only this device", signing out, and the chain status line ("Not on the chain yet" until the network is live). |
+| `id-stream` | Streams of rows chained by digest, and signed checkpoints over a stream's head (`docs/streams.md`). |
+| `iam-account` | The account on a computer: local, email account or wallet account, its two sign-in methods, the computers in it, how a new computer joins (by the email code, or by a code shown on a computer already in the account, which then approves it) and the signed notice the others get, the managed email key, "Only this device", signing out, the review of entries written elsewhere, the chain status line ("Not on the chain yet" until the network is live), and export and import of the account's state, never a secret (`docs/account-export.md`). |
+| `iam-bench` | Benchmarks of the key log, the recovery kit and signing in (`cargo bench -p iam-bench`; numbers in `docs/benchmarks.md`). Not shipped. |
 | `id-testkit` | Fake principals, a fake world and a manual clock. |
 | `spikes/root` | The two ways of rooting an identity that were tested before the key log was chosen. Evidence; not shipped. |
 
-Beside the crates:
+`apps/sign-in` is the web page that signs a new computer in, by an email
+code or a wallet, and sends the person back to the app (`docs/sign-in.md`).
+It is TypeScript outside the Cargo workspace: in that folder, `npm ci`,
+then `npm run lint`, `npm run typecheck`, `npm test` and `npm run build`.
 
-- `vectors/` holds reference bytes that every later version must reproduce:
-  `v1` for the frozen version 1 formats, `kit` for the recovery kit and
-  `stream` for streams.
-- `fuzz/` holds eight fuzz targets, kept out of the workspace; see
-  `fuzz/README.md`.
+`vectors/` holds reference bytes every later version must reproduce: `v1` for
+the frozen formats, `kit` for the recovery kit, `stream` for streams. `fuzz/`
+holds the fuzz targets, outside the workspace (`fuzz/README.md`).
 
 ## Working here
 
@@ -42,14 +44,20 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features --locked
 ```
 
+CI also runs `cargo deny` (`deny.toml`), a build on the workspace's
+`rust-version`, and `cargo doc` with warnings as errors.
+
 - One task per branch and pull request. Merge when every check is green.
 - The ID format, the grant format and the check function are shared
   contracts. Once frozen, a change to any of them gets the label
   `needs-master`.
 - Every source and doc file stays under 20 KB.
-- Cryptography comes from audited libraries. No primitive is written here.
+- Cryptography comes from audited libraries. No primitive is written here,
+  with one exception that no crate is built from: `vectors/crosscheck.py`
+  verifies the public test vectors a second time in plain Python, so that
+  the check shares nothing with those libraries.
 - Tests are hermetic. Anything that needs a Mac runs with one command, listed in
-  `docs/status.md`.
+  `docs/status.md`. The vectors' second check needs `python3` on the path.
 - The product is Isonomic IAM. The earlier name stays only in frozen wire
   values (prefixes, salts, the binding message, key-store labels and
   `vectors/`); `crates/id-core/tests/names.rs` holds the list.
@@ -57,6 +65,6 @@ cargo test --workspace --all-features --locked
   written against: one line of 40 lower-case hexadecimal characters, checked
   by the same test.
 
-Read `docs/spec.md` for the contracts, `docs/streams.md` for streams and
-checkpoints, `docs/status.md` for where things stand, and `docs/PROGRESS.md`
-for the log.
+Read `docs/spec.md` for the contracts, `docs/accounts.md` for accounts in
+product terms, `docs/status.md` for where things stand, and
+`docs/PROGRESS.md` for the log.
