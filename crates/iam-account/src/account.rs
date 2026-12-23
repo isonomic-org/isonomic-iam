@@ -59,29 +59,25 @@ impl Email {
     /// # Errors
     ///
     /// [`AccountError::BadEmail`] when the text is not such an address, is
-    /// longer than [`Email::MAX_LEN`], or its name is longer than 64 bytes.
+    /// longer than [`Email::MAX_LEN`] (as typed or as kept), or its name is longer than 64 bytes.
     pub fn parse(text: &str) -> Result<Self, AccountError> {
         let text = text.trim();
         if text.len() > Self::MAX_LEN || text.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return Err(AccountError::BadEmail);
         }
         let (name, domain) = text.split_once('@').ok_or(AccountError::BadEmail)?;
+        let domain = domain.to_lowercase();
         let labels_ok = domain
             .split('.')
             .all(|l| !l.is_empty() && !l.starts_with('-') && !l.ends_with('-'));
         if name.is_empty() || name.len() > 64 || !domain.contains('.') || !labels_ok {
             return Err(AccountError::BadEmail);
         }
-        if domain.contains('@') {
+        // Some letters are longer in lower case than as typed.
+        if domain.contains('@') || name.len() + 1 + domain.len() > Self::MAX_LEN {
             return Err(AccountError::BadEmail);
         }
-        // Lower case can take more bytes than the domain as typed, so the
-        // limit holds for the address kept as well.
-        let address = format!("{name}@{}", domain.to_lowercase());
-        if address.len() > Self::MAX_LEN {
-            return Err(AccountError::BadEmail);
-        }
-        Ok(Email(address))
+        Ok(Email(format!("{name}@{domain}")))
     }
 
     /// The address as text.
