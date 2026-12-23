@@ -284,9 +284,9 @@ fn a_fetch_sent_again_is_refused_and_an_update_changes_nothing() {
     let c2 = client(&second.device);
     assert_eq!(c2.update(&mut tap, &joined.log, &after, now), Ok(true));
     let update = tap.last();
-    // The computer that signed it is out now, so the copy is refused.
+    // The computer that signed it is out now, and may not have heard.
     let answer = again(&mut mock, &update);
-    assert_eq!(answer, Answer::Refused(Refusal::NotAComputer));
+    assert_eq!(answer, Answer::Updated { managed: true });
     assert_eq!(mock.log_of(&first.local), Some(after.entries()));
 
     // From a computer still in the account, the log the email login holds

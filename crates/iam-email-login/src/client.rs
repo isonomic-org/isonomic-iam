@@ -24,7 +24,8 @@ pub struct Held {
     pub log: Log,
     /// The fingerprint of the managed key the log commits now.
     pub managed: Digest,
-    /// Whether strict sign-in is on.
+    /// Whether a new computer needs more than the email code: strict
+    /// sign-in is on, or a wallet owns the account.
     pub strict: bool,
     /// The computers the email login says it let in.
     pub admissions: Vec<AdmissionRecord>,
@@ -295,7 +296,13 @@ impl<'a> Client<'a> {
     /// ([`iam_account::sign_out_entry`]), a new rotation key or a linked
     /// wallet, or after the recovery kit brought this computer in.
     /// `before` is the log as it was. This computer has to be in one of
-    /// the two.
+    /// the two. A computer that no longer has the log as it was, or that is
+    /// [`LoginError::Behind`]'s cause, passes the newer log as both.
+    ///
+    /// When the answer was lost, send the same again. A log the email login
+    /// holds already is answered as before, also to a computer that signed
+    /// itself out with it. After the kit took the managed key out the
+    /// answer is [`crate::Refusal::NoAccount`]: it had gone through.
     ///
     /// Returns whether the email login still holds a managed key for the
     /// account. It is false after the recovery kit took the managed key
@@ -309,7 +316,7 @@ impl<'a> Client<'a> {
     ) -> Result<bool, LoginError> {
         self.in_log(before).or_else(|_| self.in_log(log))?;
         let (old, new) = (before.entries(), log.entries());
-        if new.len() <= old.len() || old.iter().zip(new).any(|(a, b)| a != b) {
+        if new.len() < old.len() || old.iter().zip(new).any(|(a, b)| a != b) {
             return Err(LoginError::NotThisAccount);
         }
         let call = Call::Update { log: new.to_vec() };

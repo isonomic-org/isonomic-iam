@@ -127,7 +127,10 @@ fn an_account_never_grows_past_what_can_be_sent() {
     next.retain(|c| *c != dev(&rotation));
     let mut out = held.log.clone();
     sign_out_entry(&mut out, &first.device, next, now, &rotation, &[]).expect("out");
-    assert_eq!(c1.update(&mut mock, &held.log, &out, now), Ok(true));
+    // The answer may be lost: the same is answered the same again.
+    for _ in 0..2 {
+        assert_eq!(c1.update(&mut mock, &held.log, &out, now), Ok(true));
+    }
 }
 
 #[test]
@@ -170,6 +173,9 @@ fn once_a_wallet_owns_the_account_the_code_alone_lets_nobody_in() {
     log.append(bind, next, T0, &first.rotation, &[&EthBinding])
         .expect("bind");
     assert_eq!(c1.update(&mut mock, &first.log, &log, T0), Ok(true));
+    // It says so, and strict sign-in cannot be turned off there.
+    assert!(c1.fetch(&mut mock, &log, T0).expect("fetch").strict);
+    assert_eq!(c1.set_strict(&mut mock, &log, false, T0), Ok(true));
     mock.advance(60);
     let second = computer(&first.store, "second");
     let refused = join(&mut mock, &second, &first.email, None).err();
@@ -205,4 +211,41 @@ fn a_log_too_long_for_more_computers_is_not_registered() {
     let sent = cl.register(&mut mock, &challenge, &log, managed, T0);
     assert_eq!(sent, Err(LoginError::Refused(Refusal::TooLarge)));
     assert_eq!(mock.account_of(&email(ADDRESS)), None);
+}
+
+#[test]
+fn a_computer_cannot_take_the_managed_key_out() {
+    let mut mock = MockService::new(T0);
+    let first = first_sign_in(&mut mock, ADDRESS);
+    let r = key(&first.store, "r-next");
+    let mut log = first.log.clone();
+    log.append(
+        Vec::new(),
+        vec![dev(&r), first.recovery()],
+        T0,
+        &first.rotation,
+        &[],
+    )
+    .expect("append");
+    let sent = client(&first.device).update(&mut mock, &first.log, &log, T0);
+    assert_eq!(sent, Err(LoginError::Refused(Refusal::BadLog)));
+    assert_eq!(mock.account_of(&first.email), Some(&first.local));
+}
+
+#[test]
+fn a_computer_that_kept_only_the_newer_log_sends_that() {
+    let mut mock = MockService::new(T0);
+    let first = first_sign_in(&mut mock, ADDRESS);
+    let r = key(&first.store, "r-next");
+    let mut next = first.log.state().next.clone();
+    next.retain(|c| *c != dev(&first.rotation));
+    next.push(dev(&r));
+    let mut log = first.log.clone();
+    log.append(Vec::new(), next, T0, &first.rotation, &[])
+        .expect("append");
+    let c1 = client(&first.device);
+    let behind = c1.fetch(&mut mock, &log, T0).err();
+    assert_eq!(behind, Some(LoginError::Behind));
+    assert_eq!(c1.update(&mut mock, &log, &log, T0), Ok(true));
+    c1.fetch(&mut mock, &log, T0).expect("fetch");
 }

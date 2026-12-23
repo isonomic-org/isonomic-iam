@@ -13,7 +13,6 @@ use iam_account::managed::{admission_next, admit_entry, Handover, Joining};
 use iam_account::AccountError;
 use id_core::log::{Log, State};
 use id_core::{to_cbor, Digest, PrincipalId, PublicKey, Signed, Signer};
-use id_eth::owner_address;
 
 /// More than an admission's entry takes besides its commitments, with its
 /// signature and its admission record.
@@ -62,9 +61,7 @@ impl MockService {
             None => false,
         };
         let today = row.let_in.iter().filter(|t| self.now - **t < 86_400);
-        // Once a wallet owns the account the code alone is not enough.
-        let strict = row.strict || owner_address(log.state()).is_some();
-        if strict && !approved {
+        if self.copy(&id)?.strict && !approved {
             return refuse(Refusal::NeedsApproval);
         }
         if !approved && today.count() >= ADMISSIONS_PER_DAY {

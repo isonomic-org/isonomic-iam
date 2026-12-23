@@ -13,6 +13,7 @@
 mod join;
 mod keys;
 mod look;
+mod members;
 mod saved;
 
 use crate::client::CHECKS;
@@ -22,7 +23,7 @@ use crate::{
 };
 use iam_account::managed::has_managed;
 use iam_account::Email;
-use id_core::log::{replay, State};
+use id_core::log::replay;
 use id_core::{to_cbor, Digest, KeyAlg, PrincipalId, PublicKey, Signed, Signer, Timestamp};
 use id_eth::owner_address;
 use id_keys::StoredKey;
@@ -318,10 +319,13 @@ impl MockService {
 
     fn copy(&self, id: &PrincipalId) -> Result<AccountCopy, Refusal> {
         let row = self.accounts.get(id).ok_or(Refusal::NoAccount)?;
+        // Once a wallet owns the account the code alone is not enough.
+        let state = replay(&row.log, CHECKS).map_err(|_| Refusal::BadLog)?;
+        let owned = owner_address(&state).is_some();
         Ok(AccountCopy {
             log: row.log.clone(),
             managed: row.managed.public_key().fingerprint(),
-            strict: row.strict,
+            strict: row.strict || owned,
             admissions: row.admissions.clone(),
         })
     }
@@ -398,68 +402,5 @@ impl MockService {
             },
         );
         Ok(Answer::Registered)
-    }
-
-    /// The account's row and verified state, for a computer in it.
-    fn member(&self, id: &PrincipalId, device: &PublicKey) -> Result<(&Row, State), Refusal> {
-        let row = self.accounts.get(id).ok_or(Refusal::NoAccount)?;
-        let state = replay(&row.log, CHECKS).map_err(|_| Refusal::BadLog)?;
-        if !state.keys.contains_key(device) {
-            return refuse(Refusal::NotAComputer);
-        }
-        Ok((row, state))
-    }
-
-    fn fetch(&self, id: &PrincipalId, device: &PublicKey) -> Result<Answer, Refusal> {
-        self.member(id, device)?;
-        Ok(Answer::Account(self.copy(id)?))
-    }
-
-    fn update(&mut self, log: Vec<Signed>, device: &PublicKey) -> Result<Answer, Refusal> {
-        let state = replay(&log, CHECKS).map_err(|_| Refusal::BadLog)?;
-        let row = self.accounts.get(&state.id).ok_or(Refusal::NoAccount)?;
-        // A computer that signed out is in the old log only, one that the
-        // recovery kit brought in is in the new one only.
-        if !state.keys.contains_key(device) {
-            self.member(&state.id, device)?;
-        }
-        if log.len() < row.log.len() || row.log.iter().zip(&log).any(|(a, b)| a != b) {
-            return refuse(Refusal::NotAContinuation);
-        }
-        if has_managed(&state, &row.managed.public_key().fingerprint()) {
-            let copy = AccountCopy {
-                log: log.clone(),
-                ..self.copy(&state.id)?
-            };
-            // The last part of the room is kept for taking a computer out.
-            let old = replay(&row.log, CHECKS).map_err(|_| Refusal::BadLog)?;
-            let takes_out = old.keys.keys().any(|key| !state.keys.contains_key(key));
-            let room = MAX_BYTES - if takes_out { 0 } else { RESERVE };
-            if !fits(copy, room) {
-                return refuse(Refusal::TooLarge);
-            }
-            let row = self.accounts.get_mut(&state.id).ok_or(Refusal::NoAccount)?;
-            row.log = log;
-            return Ok(Answer::Updated { managed: true });
-        }
-        // The log no longer commits the managed key: forget the account,
-        // its address and the key.
-        if let Some(row) = self.accounts.remove(&state.id) {
-            self.emails.remove(&row.email);
-            let _ = row.managed.destroy();
-        }
-        Ok(Answer::Updated { managed: false })
-    }
-
-    fn set_strict(
-        &mut self,
-        id: &PrincipalId,
-        on: bool,
-        device: &PublicKey,
-    ) -> Result<Answer, Refusal> {
-        self.member(id, device)?;
-        let row = self.accounts.get_mut(id).ok_or(Refusal::NoAccount)?;
-        row.strict = on;
-        Ok(Answer::Strict(on))
     }
 }
