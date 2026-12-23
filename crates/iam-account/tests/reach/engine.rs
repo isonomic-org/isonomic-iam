@@ -196,8 +196,7 @@ impl Engine {
                 let mut log = self.log.clone();
                 let next = self.next_with(&[]);
                 let at = self.at();
-                let own = self.device.public_key();
-                sign_out_entry(&mut log, &own, next, at, &self.rotation, CHECKS)?;
+                sign_out_entry(&mut log, &self.device, next, at, &self.rotation, CHECKS)?;
                 if self.account.methods().email.is_some() {
                     self.login.calls.push("sign out");
                 }

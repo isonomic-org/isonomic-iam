@@ -466,7 +466,7 @@ fn the_worked_out_commitments_sign_a_computer_out() {
     let mut w = world();
     let own = w.d2.public_key();
     let next = sign_out_next(w.log.state(), &fp(&w.r2));
-    let state = sign_out_entry(&mut w.log, &own, next.clone(), 130, &w.r2, &[]).expect("out");
+    let state = sign_out_entry(&mut w.log, &w.d2, next.clone(), 130, &w.r2, &[]).expect("out");
     assert!(!state.keys.contains_key(&own));
     assert!(state.keys.contains_key(&w.d1b.public_key()));
     assert_eq!(state.next, next);
