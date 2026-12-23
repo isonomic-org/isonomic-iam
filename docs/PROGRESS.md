@@ -89,6 +89,12 @@
   address is worth a check by the person.
 - `id-eth`: `recover_strict` refuses high-`s` signatures.
 
+## 23 Dec 2026, the security model written down
+
+- `docs/security-model.md`: who can add a computer, what the recovery kit
+  can override, and what a lost computer can and can't do, as the code has
+  it today.
+
 ## 23 Dec 2026, the end of a key log is kept for the recovery kit
 
 - Key log rule 6: the last 64 of the 4096 entries a log can hold are signed
