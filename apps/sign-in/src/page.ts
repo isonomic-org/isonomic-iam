@@ -271,8 +271,8 @@ export class SignInPage {
   }
 
   /** Offered once the computer is signed in, so nothing here can undo that.
-   * Only to someone who has none yet. */
-  private offerPasskey(who: SignedIn, error?: string): void {
+   * Only to someone who has none yet and could sign in here with one. */
+  private offerPasskey(session: PrivySession, error?: string): void {
     const button = (action: string, text: string, f: () => Promise<void>, cls = "") =>
       h(
         "button",
@@ -282,9 +282,9 @@ export class SignInPage {
     this.show(
       "passkey",
       h("h1", {}, TEXT.passkeyTitle),
-      h("p", {}, who.method === "wallet" ? TEXT.passkeyWalletBody : TEXT.passkeyBody),
+      h("p", {}, TEXT.passkeyBody),
       error && h("p", { role: "alert" }, error),
-      button("add-passkey", TEXT.passkeyAdd, () => this.addPasskey(who)),
+      button("add-passkey", TEXT.passkeyAdd, () => this.addPasskey(session)),
       button("skip-passkey", TEXT.passkeySkip, () => this.finished(), "quiet"),
     );
   }
@@ -349,10 +349,7 @@ export class SignInPage {
         const options = await this.d.privy.passkeyLoginOptions();
         const answer = await this.d.passkeys.get(options);
         const session = await this.d.privy.loginWithPasskey(options.challenge, answer);
-        // A passkey signs nothing for a wallet, and with one linked it does
-        // not say which account is meant, so it lets a computer in only
-        // where there is an email and no wallet of the person's own.
-        if (!session.email || session.ownWallet) return this.walletProblem(TEXT.passkeyNeedsWallet);
+        if (!session.email || !passkeyWorks(session)) return this.walletProblem(TEXT.passkeyNeedsWallet);
         this.confirm({ method: "email", session, email: session.email });
       } catch (e) {
         if (e instanceof PasskeyError && e.problem === "cancelled") {
@@ -364,17 +361,28 @@ export class SignInPage {
     });
   }
 
-  private async addPasskey(who: SignedIn): Promise<void> {
+  private async addPasskey(session: PrivySession): Promise<void> {
+    const { privy, passkeys } = this.d;
+    const link = async () => {
+      this.madePasskey ??= await passkeys.create(await privy.passkeyLinkOptions(session));
+      await privy.linkPasskey(session, this.madePasskey);
+    };
+    // After a lost answer the same passkey is sent again. If that is refused,
+    // it was taken the first time or is no longer good: asking anew tells
+    // which, since the device refuses to make a second one.
+    const resent = this.madePasskey !== null;
     try {
-      // If the answer to the last try was lost, the device already made one:
-      // it is sent again rather than making a second.
-      this.madePasskey ??= await this.d.passkeys.create(await this.d.privy.passkeyLinkOptions(who.session));
-      await this.d.privy.linkPasskey(who.session, this.madePasskey);
+      await link().catch((e) => {
+        if (!resent || !(e instanceof PrivyError && e.problem === "passkey_refused")) throw e;
+        this.madePasskey = null;
+        return link();
+      });
     } catch (e) {
       // The device holds one for this person already, so there is one to use.
       if (!(e instanceof PasskeyError && e.problem === "exists")) {
-        if (e instanceof PrivyError && e.problem !== "unavailable") this.madePasskey = null;
-        return this.offerPasskey(who, TEXT.passkeyNotAdded);
+        const lost = e instanceof PrivyError && e.problem === "unavailable" && this.madePasskey !== null;
+        if (!lost) this.madePasskey = null;
+        return this.offerPasskey(session, lost ? TEXT.passkeyUnknown : TEXT.passkeyNotAdded);
       }
     }
     await this.finished();
@@ -524,9 +532,18 @@ export class SignInPage {
         this.keyWarning(),
       );
     }
-    if (this.d.passkeys.available && !who.session.hasPasskey) return this.offerPasskey(who);
+    if (this.d.passkeys.available && passkeyWorks(who.session) && !who.session.hasPasskey) {
+      return this.offerPasskey(who.session);
+    }
     await this.finished();
   }
+}
+
+/** Whether a passkey can let a computer in for this person. It signs nothing
+ * for a wallet, and with one linked it does not say which account is meant:
+ * so only with an email and no wallet of the person's own. */
+function passkeyWorks(s: PrivySession): boolean {
+  return s.email !== undefined && !s.ownWallet;
 }
 
 function walletText(e: unknown): string {

@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import { TEXT } from "../src/messages.ts";
+import { Passkeys } from "../src/passkey.ts";
 import { FakeComputer } from "./fakes/computer.ts";
 import { waitFor } from "./support.ts";
 import {
@@ -84,13 +85,18 @@ describe("the offer", () => {
     assert.equal(w.device.held.length, 0);
   });
 
-  it("says what a passkey cannot do for a wallet", async () => {
+  it("is not made to a person with a wallet of their own", async () => {
     w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
     await open();
     await signInByWallet();
     click("approve");
-    await until("passkey");
-    assert.ok(w.root.textContent.includes(TEXT.passkeyWalletBody));
+    await until("go-back");
+
+    w.privy.linked.set("did:privy:email:ada@example.com", [{ type: "wallet", connector_type: "injected" }]);
+    await openAnother();
+    await signInByEmail();
+    click("approve");
+    await until("go-back");
   });
 });
 
@@ -133,12 +139,9 @@ describe("adding one", () => {
     await approvedByEmail();
     w.privy.loseNextLink = true;
     click("add-passkey");
-    await waitFor(() => assert.equal(alert(), TEXT.passkeyNotAdded));
+    await waitFor(() => assert.equal(alert(), TEXT.passkeyUnknown));
     // The same one is sent again and refused, its challenge being used. The
-    // next try finds that the device holds it already.
-    click("add-passkey");
-    await waitFor(() => assert.equal(w.root.getAttribute("aria-busy"), null));
-    assert.equal(step(), "passkey");
+    // device then says it holds one already.
     click("add-passkey");
     await until("go-back");
     assert.equal(w.device.held.length, 1);
@@ -162,31 +165,34 @@ describe("signing in with one", () => {
     assert.equal((await w.computer.poll()).status, 200);
   });
 
-  it("does not let a computer into a wallet account", async () => {
-    w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
-    await open();
-    await signInByWallet();
-    click("approve");
-    await until("passkey");
-    click("add-passkey");
-    await until("go-back");
+  /** A passkey this person made elsewhere, such as in the app. */
+  async function addElsewhere(user: string): Promise<void> {
+    const made = await new Passkeys(w.device, "test").create({
+      challenge: "eA",
+      rp: { name: "Isonomic" },
+      user: { id: "dQ", name: user, display_name: user },
+      pub_key_cred_params: [{ type: "public-key", alg: -7 }],
+    });
+    w.privy.passkeys.set(made.id, { user, publicKey: String(made.response.public_key) });
+  }
 
-    await openAnother();
+  it("does not let a computer into a wallet account", async () => {
+    await addElsewhere(`did:privy:wallet:${w.wallet.address}`);
+    await open();
     click("passkey");
     await until("wallet-problem");
     assert.equal(alert(), TEXT.passkeyNeedsWallet);
     assert.ok(!has("approve"));
-    assert.equal(w.privy.verifyCalls.length, 1);
+    assert.equal(w.privy.verifyCalls.length, 0);
   });
 
   for (const own of [true, false]) {
     it(`${own ? "refuses" : "allows"} an email person with ${own ? "their own" : "a Privy"} wallet`, async () => {
-      const wallet = own ? { connector_type: "injected" } : { connector_type: "embedded" };
-      w.privy.linked.set("did:privy:email:ada@example.com", [{ type: "wallet", ...wallet }]);
-      await approvedByEmail();
-      click("add-passkey");
-      await until("go-back");
-      await openAnother();
+      const user = "did:privy:email:ada@example.com";
+      const connector_type = own ? "injected" : "embedded";
+      w.privy.linked.set(user, [{ type: "wallet", connector_type }, { type: "smart_wallet" }]);
+      await addElsewhere(user);
+      await open();
       click("passkey");
       await until(own ? "wallet-problem" : "confirm");
       assert.equal(has("approve"), !own);

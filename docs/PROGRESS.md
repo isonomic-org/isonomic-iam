@@ -4,7 +4,8 @@
 
 - After a sign-in the page offers a passkey, with Skip. It is added to the
   person signed in, never makes an account, and signs them in to an email
-  account later. It signs nothing for a wallet, and the page says so.
+  account later. It signs nothing for a wallet, so a person with a wallet of
+  their own is not offered one.
 - Every passkey is bound to `passkeyDomain`, our root domain; an answer that
   names another domain is refused.
 - Privy's server API lists an optional `public_key` for each passkey. Whether

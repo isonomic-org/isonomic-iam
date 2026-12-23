@@ -190,8 +190,9 @@ function session(r: Record<string, unknown>): PrivySession {
     userId: user.id,
     accessToken: token,
     ...(typeof email === "string" ? { email } : {}),
-    // Privy's own wallets say so; anything else counts as the person's.
-    ownWallet: linked.some((a) => /wallet/.test(String(a?.type)) && a?.connector_type !== "embedded"),
+    // Privy's own wallets say so. A smart wallet is a type of its own and
+    // stands on one of the wallets listed here.
+    ownWallet: linked.some((a) => a?.type === "wallet" && a.connector_type !== "embedded"),
     hasPasskey: linked.some((a) => a?.type === "passkey"),
   };
 }

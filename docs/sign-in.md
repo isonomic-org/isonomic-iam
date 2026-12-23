@@ -168,7 +168,8 @@ signature its wallet did not make.
 
 Once the computer is signed in, the page offers a passkey, with **Add a
 passkey** and **Skip**. Nothing done here can undo the sign-in. The page does
-not offer one to a person who has one, or when no `passkeyDomain` is set.
+not offer one to a person who has one, to a person with a wallet of their own
+linked, since it could not sign them in here, or when no `passkeyDomain` is set.
 
 - **It never makes an account.** It is added to the person already signed in
   (`passkeys/link`), and signing in with one Privy does not know is refused.
