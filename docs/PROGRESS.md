@@ -1,5 +1,11 @@
 # Progress
 
+## 23 Dec 2026, the security model written down
+
+- `docs/security-model.md`: who can add a computer, what the recovery kit
+  can override, and what a lost computer can and can't do, as the code has
+  it today.
+
 ## 23 Dec 2026, clearer names and helpers in the account crate's API
 
 - Added, nothing removed: `Email` reads through `FromStr` and `TryFrom`;
