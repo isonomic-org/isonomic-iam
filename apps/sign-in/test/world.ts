@@ -128,7 +128,10 @@ export async function signInByWallet(): Promise<void> {
   await until("confirm");
 }
 
+/** The first entry's digest of every account here. */
+export const GENESIS = new Uint8Array(32).fill(0x9e);
+
 export function walletAccount(account: string = w.wallet.address, nextSequence = 0n, label?: string) {
-  const c = { account: normalizeAddress(account), wallet: w.wallet.address, nextSequence };
+  const c = { account: normalizeAddress(account), wallet: w.wallet.address, genesis: GENESIS, nextSequence };
   return label ? { ...c, label } : c;
 }

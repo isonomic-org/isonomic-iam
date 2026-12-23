@@ -5,6 +5,7 @@
 // separate work; this page needs only the two calls below. The HTTP paths
 // are provisional and change with the relay.
 
+import { hexToBytes } from "@noble/hashes/utils.js";
 import { type Address, isAddress, normalizeAddress } from "./address.ts";
 import { type SignedAdmission, typedData } from "./admission.ts";
 
@@ -14,6 +15,8 @@ import { type SignedAdmission, typedData } from "./admission.ts";
 export interface AccountChoice {
   account: Address;
   wallet: Address;
+  /** The digest of the first entry of its key log, 32 bytes. */
+  genesis: Uint8Array;
   /** The account's next admission number. */
   nextSequence: bigint;
   /** A name to show, if the relay has one. */
@@ -53,13 +56,16 @@ export class HttpRelay implements Relay {
     const body = (await res.json().catch(() => null)) as { accounts?: unknown } | null;
     if (!Array.isArray(body?.accounts)) throw new RelayError("unavailable");
     return body.accounts.map((a: Record<string, unknown>) => {
-      if (!isAddress(a.account) || !isAddress(a.wallet) || typeof a.next_sequence !== "string") {
+      const { genesis, next_sequence: next } = a;
+      if (!isAddress(a.account) || !isAddress(a.wallet)) throw new RelayError("unavailable");
+      if (typeof genesis !== "string" || !/^0x[0-9a-f]{64}$/.test(genesis))
         throw new RelayError("unavailable");
-      }
+      if (typeof next !== "string" || !/^\d{1,20}$/.test(next)) throw new RelayError("unavailable");
       const choice: AccountChoice = {
         account: normalizeAddress(a.account),
         wallet: normalizeAddress(a.wallet),
-        nextSequence: BigInt(a.next_sequence),
+        genesis: hexToBytes(genesis.slice(2)),
+        nextSequence: BigInt(next),
       };
       if (typeof a.label === "string") choice.label = a.label;
       return choice;

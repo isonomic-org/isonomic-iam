@@ -14,6 +14,7 @@ import {
   CONTRACT,
   click,
   field,
+  GENESIS,
   open,
   RETURN,
   signInByWallet,
@@ -45,6 +46,7 @@ describe("wallet sign-in", () => {
     assert.equal(signed!.admission.chainId, 31337n);
     assert.equal(signed!.admission.contract, CONTRACT);
     assert.deepEqual(signed!.admission.encryptionKey, w.computer.encryptionKey);
+    assert.deepEqual(signed!.admission.genesis, GENESIS);
     assert.equal(signed!.admission.deadline, BigInt(w.clock.now + 600));
     assert.equal(recoverSigner(signed!.admission, signed!.signature), w.wallet.address);
     assert.deepEqual(

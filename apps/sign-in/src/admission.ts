@@ -25,6 +25,9 @@ export interface Admission {
   account: Address;
   /** The wallet that signs. */
   wallet: Address;
+  /** The digest of the first entry of the account's key log: which identity
+   * the wallet means, since one wallet may own two. 32 bytes. */
+  genesis: Uint8Array;
   /** The new computer's public device key. */
   key: DeviceKey;
   /** The key others seal keys to for this computer: a scheme byte, then the
@@ -60,6 +63,7 @@ const TYPES: Types = {
   [ADMISSION_PRIMARY_TYPE]: [
     { name: "account", type: "address" },
     { name: "wallet", type: "address" },
+    { name: "genesis", type: "bytes32" },
     { name: "key", type: "bytes" },
     { name: "encryptionKey", type: "bytes" },
     { name: "sequence", type: "uint64" },
@@ -81,6 +85,7 @@ export function typedData(a: Admission) {
     message: {
       account: a.account,
       wallet: a.wallet,
+      genesis: `0x${bytesToHex(a.genesis)}`,
       key: `0x${bytesToHex(keyBytesTagged(a.key))}`,
       encryptionKey: `0x${bytesToHex(a.encryptionKey)}`,
       sequence: a.sequence.toString(),

@@ -16,7 +16,7 @@ import {
 } from "../src/admission.ts";
 import { ConfigError, isTestConfig, parseConfig } from "../src/config.ts";
 import { HttpPrivy, type PrivyError } from "../src/privy.ts";
-import { HttpRelay, type RelayError } from "../src/relay.ts";
+import { HttpRelay, RelayError } from "../src/relay.ts";
 import {
   fingerprint,
   frame,
@@ -75,6 +75,7 @@ describe("admission", () => {
   const base = (wallet: FakeWallet): Admission => ({
     account,
     wallet: wallet.address,
+    genesis: new Uint8Array(32).fill(6),
     key: { alg: "ed25519", bytes: new Uint8Array(32).fill(7) },
     encryptionKey: enc(7),
     sequence: 3n,
@@ -93,6 +94,7 @@ describe("admission", () => {
     const a: Admission = {
       account: of("11"),
       wallet: of("22"),
+      genesis: new Uint8Array(32).fill(0x66),
       key: { alg: "ed25519", bytes: new Uint8Array(32).fill(0x33) },
       encryptionKey: enc(0x44),
       sequence: 5n,
@@ -102,16 +104,25 @@ describe("admission", () => {
     };
     assert.equal(
       bytesToHex(admissionHash(a)),
-      "1b07eb3fabd858b3cfab306b955f8e344acb316eee3d6d7f6b28b41b4b10f00b",
+      "68725c6090ec67005f63e483cee263a6ba0cde80e5fa2efbd3d080b951d7e6f4",
     );
   });
 
   it("names the chain and the contract in the domain and the rest in the message", () => {
     const w = new FakeWallet();
     const m = typedData(base(w)).message;
-    assert.deepEqual(Object.keys(m), ["account", "wallet", "key", "encryptionKey", "sequence", "deadline"]);
+    assert.deepEqual(Object.keys(m), [
+      "account",
+      "wallet",
+      "genesis",
+      "key",
+      "encryptionKey",
+      "sequence",
+      "deadline",
+    ]);
     assert.equal(m.account, account);
     assert.equal(m.wallet, w.address);
+    assert.equal(m.genesis, `0x${"06".repeat(32)}`);
     assert.equal(m.key, `0x01${"07".repeat(32)}`);
     assert.equal(m.encryptionKey, `0x0204${"07".repeat(64)}`);
     const d = typedData(base(w)).domain;
@@ -127,6 +138,7 @@ describe("admission", () => {
       { ...a, account: w.address },
       { ...a, wallet: account },
       { ...a, key: { alg: "ed25519", bytes: new Uint8Array(32).fill(8) } },
+      { ...a, genesis: new Uint8Array(32).fill(5) },
       { ...a, sequence: 4n },
       { ...a, deadline: a.deadline + 1n },
       { ...a, chainId: 1n },
@@ -329,17 +341,33 @@ describe("the relay over HTTP", () => {
   it("reads every account of a wallet, account and wallet apart", async () => {
     const body = {
       accounts: [
-        { account, wallet, next_sequence: "4", label: "Home" },
-        { account: wallet, wallet, next_sequence: "0" },
+        { account, wallet, genesis: `0x${"0a".repeat(32)}`, next_sequence: "4", label: "Home" },
+        { account: wallet, wallet, genesis: `0x${"0b".repeat(32)}`, next_sequence: "0" },
       ],
     };
     const seen: { url: string }[] = [];
     const list = await new HttpRelay("https://relay.test", reply(200, body, seen)).accounts(wallet);
     assert.equal(seen[0]!.url, `https://relay.test/v1/accounts?wallet=${wallet}`);
     assert.deepEqual(list, [
-      { account, wallet, nextSequence: 4n, label: "Home" },
-      { account: wallet, wallet, nextSequence: 0n },
+      { account, wallet, genesis: new Uint8Array(32).fill(10), nextSequence: 4n, label: "Home" },
+      { account: wallet, wallet, genesis: new Uint8Array(32).fill(11), nextSequence: 0n },
     ]);
+  });
+
+  it("takes no account whose identity or number it cannot read", async () => {
+    const good = { account, wallet, genesis: `0x${"0a".repeat(32)}`, next_sequence: "4" };
+    const list = (a: unknown) =>
+      new HttpRelay("https://relay.test", reply(200, { accounts: [a] })).accounts(wallet);
+    assert.equal((await list(good)).length, 1);
+    for (const bad of [
+      { ...good, genesis: undefined },
+      { ...good, genesis: "0x0a" },
+      { ...good, genesis: "0a".repeat(33) },
+      { ...good, next_sequence: "-1" },
+      { ...good, next_sequence: "x" },
+    ]) {
+      await assert.rejects(list(bad), (e) => e instanceof RelayError && e.problem === "unavailable");
+    }
   });
 
   it("hands over the typed data and the signature", async () => {
@@ -347,6 +375,7 @@ describe("the relay over HTTP", () => {
     const admission: Admission = {
       account,
       wallet,
+      genesis: new Uint8Array(32),
       key: { alg: "ed25519", bytes: new Uint8Array(32) },
       encryptionKey: enc(1),
       sequence: 1n,

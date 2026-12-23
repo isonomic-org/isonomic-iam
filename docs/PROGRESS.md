@@ -100,6 +100,7 @@
 - The page asks the wallet for the account contract's type, `Admission`, with
   the chain and the contract in the domain. The domain's name and version are
   not final, and `config.json` holds a placeholder contract.
+- It names the identity (`genesis`), which the relay gives with each account.
 - The computer's request is version 2: it brings an encryption key, covered by
   the device key's proof. A version 1 request is refused; no app makes one.
 
@@ -349,22 +350,3 @@
   only.
 - Signing out waits while "Only this device" is on; the entry itself still
   needs no network. Both are documented and tested.
-
-## 14 Dec 2026, the account crate, new computers and the managed key
-
-- `Account::admit` says whether the email code, the recovery kit or an
-  approval from another computer lets a new computer in, and who signs it
-  in. The email code alone works for an email account with strict sign-in
-  off; strict sign-in and every wallet account need the kit or an approval.
-- `new_computers` gives the computers to show "A new computer signed in to
-  your account" for.
-- `KeyHolder`: the email login's key is a device key like a computer's,
-  and the recovery kit outranks both.
-- `managed`: the entry that commits the first managed key at email sign-in,
-  the admission the managed key signs (one new device key, the next managed
-  key, recovery commitments unchanged), and its removal, by a recovery key
-  only.
-- `Reach`: "Only this device" pauses chain checks and the email login; the
-  status line reads "Checking paused" once the network is live.
-
-Older entries are in `PROGRESS-older.md`.

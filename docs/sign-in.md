@@ -149,10 +149,14 @@ contract's to choose. The page fills it so:
 | --- | --- | --- |
 | `account` | `address` | The account the person picked. |
 | `wallet` | `address` | The wallet that signs. A separate field from `account`. |
+| `genesis` | `bytes32` | The digest of the first entry of the account's key log, from the relay: which identity the wallet means. |
 | `key` | `bytes` | The device key: a scheme byte (1 Ed25519, 2 P-256), then the key. |
 | `encryptionKey` | `bytes` | The encryption key, as in the request. |
 | `sequence` | `uint64` | The account's next admission number, from the relay. |
 | `deadline` | `uint64` | Unix seconds; the earlier of now plus `admissionSeconds` and the request's expiry. |
+
+The new computer reads the account's key log itself and refuses a word for
+another identity, so a wrong `genesis` from the relay lets nobody in.
 
 The EIP-712 domain is `name: "IsonomicAccountAdmissions"`, `version: "1"`,
 the chain ID and the contract (`verifyingContract`).
@@ -163,7 +167,7 @@ The page uses two calls (`src/relay.ts`), whose HTTP form is provisional
 and changes with the relay, which is separate work:
 
 - `GET <relayUrl>/v1/accounts?wallet=0x…` returns
-  `{"accounts": [{"account", "wallet", "next_sequence", "label"?}]}`.
+  `{"accounts": [{"account", "wallet", "genesis", "next_sequence", "label"?}]}`.
 - `POST <relayUrl>/v1/admissions` with `{"typed_data", "signature"}`. The
   same admission sent twice must succeed twice and count once, and a `4xx`
   other than `408` and `429` must mean it was not taken.
