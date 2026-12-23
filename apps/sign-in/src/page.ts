@@ -9,6 +9,7 @@ import { type Admission, recoverSigner, type SignedAdmission } from "./admission
 import { type Config, isTestConfig } from "./config.ts";
 import { h } from "./dom.ts";
 import { TEXT } from "./messages.ts";
+import { type PasskeyAnswer, PasskeyError, type Passkeys } from "./passkey.ts";
 import { type PrivyAuth, PrivyError, type PrivySession, type VerifyAction } from "./privy.ts";
 import { type AccountChoice, type Relay, RelayError } from "./relay.ts";
 import { fingerprint, RequestError, readRequest, type SignInRequest, shortFingerprint } from "./request.ts";
@@ -21,6 +22,7 @@ export interface PageDeps {
   privy: PrivyAuth;
   wallet: Wallet;
   relay: Relay;
+  passkeys: Passkeys;
   /** Unix seconds. */
   now: () => number;
   /** Opens the app's link. */
@@ -54,6 +56,8 @@ export class SignInPage {
   private handed: { signed: SignedAdmission; taken: boolean } | null = null;
   /** An approval was sent to Privy and its answer was lost. */
   private approveUnknown = false;
+  /** A passkey the device made whose way to Privy was lost. */
+  private madePasskey: PasskeyAnswer | null = null;
 
   private readonly d: PageDeps;
   constructor(deps: PageDeps) {
@@ -108,11 +112,12 @@ export class SignInPage {
     );
   }
 
-  private chooseMethod(): void {
+  private chooseMethod(error?: string): void {
     this.show(
       "choose",
       h("h1", {}, TEXT.title),
       this.asking(),
+      error && h("p", { role: "alert" }, error),
       isTestConfig(this.d.config) && h("p", { class: "warn" }, TEXT.testConfig),
       h(
         "button",
@@ -124,6 +129,17 @@ export class SignInPage {
         { type: "button", "data-action": "wallet", onclick: () => void this.walletStart() },
         TEXT.useWallet,
       ),
+      this.d.passkeys.available &&
+        h(
+          "button",
+          {
+            type: "button",
+            class: "quiet",
+            "data-action": "passkey",
+            onclick: () => void this.passkeyLogin(),
+          },
+          TEXT.usePasskey,
+        ),
     );
   }
 
@@ -254,6 +270,25 @@ export class SignInPage {
     );
   }
 
+  /** Offered once the computer is signed in, so nothing here can undo that.
+   * Only to someone who has none yet. */
+  private offerPasskey(who: SignedIn, error?: string): void {
+    const button = (action: string, text: string, f: () => Promise<void>, cls = "") =>
+      h(
+        "button",
+        { type: "button", class: cls, "data-action": action, onclick: () => void this.once(f) },
+        text,
+      );
+    this.show(
+      "passkey",
+      h("h1", {}, TEXT.passkeyTitle),
+      h("p", {}, who.method === "wallet" ? TEXT.passkeyWalletBody : TEXT.passkeyBody),
+      error && h("p", { role: "alert" }, error),
+      button("add-passkey", TEXT.passkeyAdd, () => this.addPasskey(who)),
+      button("skip-passkey", TEXT.passkeySkip, () => this.finished(), "quiet"),
+    );
+  }
+
   private async finished(): Promise<void> {
     this.show("done", h("h1", {}, TEXT.doneTitle), h("p", {}, TEXT.doneBody));
     this.d.openLink(this.d.config.returnUrl);
@@ -306,6 +341,42 @@ export class SignInPage {
         this.emailCode(email, wrong ? TEXT.emailCodeWrong : TEXT.unavailable);
       }
     });
+  }
+
+  private passkeyLogin(): Promise<void> {
+    return this.once(async () => {
+      try {
+        const options = await this.d.privy.passkeyLoginOptions();
+        const answer = await this.d.passkeys.get(options);
+        const session = await this.d.privy.loginWithPasskey(options.challenge, answer);
+        // A passkey signs nothing for a wallet, so it lets a computer into an
+        // email account only.
+        if (!session.email) return this.walletProblem(TEXT.passkeyNeedsWallet);
+        this.confirm({ method: "email", session, email: session.email });
+      } catch (e) {
+        if (e instanceof PasskeyError && e.problem === "cancelled") {
+          return this.chooseMethod(TEXT.passkeyCancelled);
+        }
+        const refused = e instanceof PrivyError && e.problem === "passkey_refused";
+        this.chooseMethod(refused ? TEXT.passkeyRefused : TEXT.unavailable);
+      }
+    });
+  }
+
+  private async addPasskey(who: SignedIn): Promise<void> {
+    try {
+      // If the answer to the last try was lost, the device already made one:
+      // it is sent again rather than making a second.
+      this.madePasskey ??= await this.d.passkeys.create(await this.d.privy.passkeyLinkOptions(who.session));
+      await this.d.privy.linkPasskey(who.session, this.madePasskey);
+    } catch (e) {
+      // The device holds one for this person already, so there is one to use.
+      if (!(e instanceof PasskeyError && e.problem === "exists")) {
+        if (e instanceof PrivyError && e.problem !== "unavailable") this.madePasskey = null;
+        return this.offerPasskey(who, TEXT.passkeyNotAdded);
+      }
+    }
+    await this.finished();
   }
 
   private walletStart(): Promise<void> {
@@ -452,6 +523,7 @@ export class SignInPage {
         this.keyWarning(),
       );
     }
+    if (this.d.passkeys.available && !who.session.hasPasskey) return this.offerPasskey(who);
     await this.finished();
   }
 }

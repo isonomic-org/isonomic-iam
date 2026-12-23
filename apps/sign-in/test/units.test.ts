@@ -245,6 +245,9 @@ describe("config", () => {
       { ...good, relayUrl: "ftp://x" },
       { ...good, chainId: 0 },
       { ...good, returnUrl: "javascript:alert(1)" },
+      { ...good, passkeyDomain: "elsewhere.test" },
+      { ...good, domain: "notlocalhost" },
+      { ...good, passkeyDomain: "" },
       null,
     ]) {
       assert.throws(() => parseConfig(bad), ConfigError);
@@ -317,7 +320,7 @@ describe("the relay over HTTP", () => {
 
 describe("Privy over HTTP", () => {
   const config = { privyAppId: "app", privyBaseUrl: "https://privy.test" };
-  const session = { userId: "u", accessToken: "t" };
+  const session = { userId: "u", accessToken: "t", hasPasskey: false };
   const problem = (status: number) =>
     new HttpPrivy(config, async () => new Response("{}", { status }))
       .deviceVerify(session, "C", "approve")

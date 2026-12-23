@@ -16,6 +16,19 @@ export const TEXT = {
   testConfig: "Test setup: this page is not connected to a live sign-in service.",
   useEmail: "Sign in with email",
   useWallet: "Connect a wallet",
+  usePasskey: "Sign in with a passkey",
+  passkeyCancelled: "No passkey was used. Try again, or sign in another way.",
+  passkeyRefused: "That passkey was not accepted. Sign in another way.",
+  passkeyNeedsWallet:
+    "This passkey belongs to a wallet account, and only the wallet can let a computer in. Go back and connect the wallet.",
+  passkeyTitle: "Add a passkey?",
+  passkeyBody:
+    "The computer is signed in. A passkey lets you sign in on this page next time with your fingerprint, face or passcode instead of an email code. You can skip this.",
+  passkeyWalletBody:
+    "The computer is signed in. A passkey can recognize you on this page, but it cannot sign for your wallet: letting in another computer still needs the wallet. You can skip this.",
+  passkeyAdd: "Add a passkey",
+  passkeySkip: "Skip",
+  passkeyNotAdded: "No passkey was added. Try again, or skip.",
   emailLabel: "Email address",
   sendCode: "Send code",
   codeLabel: (email: string) => `The code sent to ${email}`,

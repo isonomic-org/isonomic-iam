@@ -22,6 +22,10 @@ export interface Config {
   returnUrl: string;
   /** Seconds a signed admission stays valid. */
   admissionSeconds: number;
+  /** The root domain passkeys are bound to: the page's own host or a parent
+   * of it. Changing it later stops every passkey made before. Without it the
+   * page offers no passkeys. */
+  passkeyDomain?: string;
 }
 
 /** The app id in the checked-in `config.json`. It is not a real Privy app:
@@ -71,6 +75,14 @@ export function parseConfig(raw: unknown): Config {
     admissionSeconds: int("admissionSeconds"),
   };
   if (r.privyClientId !== undefined) config.privyClientId = str("privyClientId");
+  if (r.passkeyDomain !== undefined) {
+    const root = str("passkeyDomain");
+    const host = config.domain.replace(/:\d+$/, "");
+    if (host !== root && !host.endsWith(`.${root}`)) {
+      throw new ConfigError("config.passkeyDomain is not the page's domain or a parent of it");
+    }
+    config.passkeyDomain = root;
+  }
   return config;
 }
 
