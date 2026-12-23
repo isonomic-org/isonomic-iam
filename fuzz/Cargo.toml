@@ -78,3 +78,6 @@ name = "notice"
 path = "fuzz_targets/notice.rs"
 test = false
 doc = false
+
+[lints.rust]
+unsafe_code = "forbid"
