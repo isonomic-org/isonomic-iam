@@ -85,7 +85,8 @@ security-framework
 security-framework-sys
 # Benchmarks only (crates/iam-bench, a development dependency): criterion
 # and what it uses to time, compare and report runs. Nothing here is linked
-# into the library, and none of it opens a socket.
+# into the library, and none of it opens a socket. Enforced by
+# crates/id-core/tests/core.rs: no other crate may reach these.
 aho-corasick
 anes
 anstyle

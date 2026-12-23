@@ -5,7 +5,7 @@
 //! verifying only the new entries and the known bindings, and still refuses
 //! anything changed.
 
-use id_core::log::{replay, Binding, BindingCheck, Commitment, Directory, Kind, Log, LogError};
+use id_core::log::{replay, Binding, BindingCheck, Commitment, Directory, Kind, Log, LogError, Op};
 use id_core::{Error, KeyAlg, PrincipalId, PublicKey, Signed, Signer};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use std::cell::Cell;
@@ -41,6 +41,18 @@ impl BindingCheck for Counting {
     }
 }
 
+/// Accepts bindings of the scheme `test` except the one for subject 1.
+struct Picky;
+
+impl BindingCheck for Picky {
+    fn scheme(&self) -> &str {
+        "test"
+    }
+    fn verify(&self, _id: &PrincipalId, binding: &Binding) -> bool {
+        binding.subject != [1]
+    }
+}
+
 fn next(n: u8) -> Vec<Commitment> {
     vec![
         Commitment::device(&Ed::new(n).public_key()),
@@ -48,27 +60,37 @@ fn next(n: u8) -> Vec<Commitment> {
     ]
 }
 
-/// A log of `len` entries: entry `n` is signed by key `n` and commits key
-/// `n + 1`. Entry 1 binds an account of the scheme `test`.
-fn log(len: u8, checks: &[&dyn BindingCheck]) -> Log {
-    let add = id_core::log::Op::add(Ed::new(100).public_key());
+/// Binds `subject` under the scheme `test`.
+fn bind(subject: u8) -> Op {
+    Op::Bind(Binding {
+        scheme: "test".into(),
+        subject: vec![subject],
+        proof: vec![2],
+    })
+}
+
+/// A log of `len` entries: entry `n` is signed by key `n`, commits key
+/// `n + 1` and carries `ops(n)`.
+fn log_of(len: u8, ops: impl Fn(u8) -> Vec<Op>, checks: &[&dyn BindingCheck]) -> Log {
+    let add = Op::add(Ed::new(100).public_key());
     let mut log =
         Log::create(Kind::Person, None, vec![add], next(1), 10, &Ed::new(100)).expect("genesis");
     for n in 1..len {
-        let ops = if n == 1 {
-            vec![id_core::log::Op::Bind(Binding {
-                scheme: "test".into(),
-                subject: vec![1],
-                proof: vec![2],
-            })]
-        } else {
-            Vec::new()
-        };
         let at = 10 + u64::from(n);
-        log.append(ops, next(n + 1), at, &Ed::new(n), checks)
+        log.append(ops(n), next(n + 1), at, &Ed::new(n), checks)
             .expect("entry");
     }
     log
+}
+
+/// A log of `len` entries where entry 1 binds an account of the scheme
+/// `test`.
+fn log(len: u8, checks: &[&dyn BindingCheck]) -> Log {
+    log_of(
+        len,
+        |n| if n == 1 { vec![bind(1)] } else { Vec::new() },
+        checks,
+    )
 }
 
 /// The envelope with the last byte of its signature changed.
@@ -204,4 +226,96 @@ fn a_fork_of_a_known_log_is_still_a_fork() {
 fn an_empty_log_is_refused() {
     let mut directory = Directory::default();
     assert_eq!(directory.accept(&[], &[]).err(), Some(LogError::Empty));
+}
+
+/// For every copy known and every copy shown, under each set of checkers,
+/// the directory answers as `replay` does: a longer copy gets replay's
+/// state, an older or equal copy replay's error or the known state.
+fn answers_like_replay(full: &Log) {
+    let check = Counting::default();
+    let sets: [&[&dyn BindingCheck]; 3] = [&[&check], &[&Picky], &[]];
+    let entries = full.entries();
+    for known in 1..=entries.len() {
+        for shown in 1..=entries.len() {
+            for checks in sets {
+                let mut directory = Directory::default();
+                let before = directory.accept(&entries[..known], &[&check]);
+                let before = before.expect("known").clone();
+                let got = directory.accept(&entries[..shown], checks).cloned();
+                let want = replay(&entries[..shown], checks);
+                let want = match want {
+                    Ok(_) if shown <= known => Ok(before),
+                    other => other,
+                };
+                assert_eq!(got, want, "known {known}, shown {shown}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_dropped_binding_is_answered_like_replay() {
+    let check = Counting::default();
+    let ops = |n| match n {
+        1 => vec![bind(1)],
+        3 => vec![Op::Unbind("test".into())],
+        _ => Vec::new(),
+    };
+    let full = log_of(6, ops, &[&check]);
+    let state = replay(full.entries(), &[&check]).expect("replays");
+    assert!(state.bindings.is_empty(), "the binding was dropped");
+    // The dropped binding is still checked, so without its checker, or
+    // with one that refuses it, every copy from entry 1 on is refused.
+    assert_eq!(
+        replay(full.entries(), &[&Picky]).err(),
+        Some(LogError::Binding(1))
+    );
+    answers_like_replay(&full);
+}
+
+#[test]
+fn a_replaced_binding_is_answered_like_replay() {
+    let check = Counting::default();
+    let ops = |n| match n {
+        1 => vec![bind(1)],
+        3 => vec![bind(3)],
+        _ => Vec::new(),
+    };
+    let full = log_of(6, ops, &[&check]);
+    let state = replay(full.entries(), &[&check]).expect("replays");
+    assert_eq!(state.bindings.len(), 1);
+    assert_eq!(state.bindings["test"].subject, [3]);
+    // The replaced binding is still checked.
+    assert_eq!(
+        replay(full.entries(), &[&Picky]).err(),
+        Some(LogError::Binding(1))
+    );
+    answers_like_replay(&full);
+}
+
+#[test]
+fn a_changed_entry_gets_replays_first_error() {
+    let check = Counting::default();
+    let full = log(5, &[&check]);
+    let entries = full.entries();
+    for known in 1..=entries.len() {
+        for bad in 0..entries.len() {
+            let mut shown = entries.to_vec();
+            shown[bad] = tampered(&shown[bad]);
+            // A second, later change: the first one is still the answer.
+            let last = shown.len() - 1;
+            if bad < last {
+                shown[last] = entries[0].clone();
+            }
+            let mut directory = Directory::default();
+            directory
+                .accept(&entries[..known], &[&check])
+                .expect("known");
+            assert_eq!(
+                directory.accept(&shown, &[&check]).err(),
+                replay(&shown, &[&check]).err(),
+                "known {known}, changed {bad}"
+            );
+        }
+    }
 }

@@ -4,8 +4,7 @@ Updated 14 Dec 2026.
 
 ## Summary
 
-Version 1 has been frozen since 15 Nov 2026. This section is the state in
-brief; the rest of the file has the detail.
+Version 1 has been frozen since 15 Nov 2026.
 
 **Done.** Key-log identities, grants, the check function with a cache of
 verified chains, the Ethereum binding, the Mac key store (tested on the Intel
@@ -259,8 +258,7 @@ machine, took 1499 µs for a first chain check, over the target; that is why
 verified chains are cached: the broker verifies a chain once per session, and
 `ChainCache` makes every later check a few microseconds.
 
-The key log, the recovery kit and signing in have criterion benchmarks
-(`cargo bench -p iam-bench`); their baseline is in `docs/benchmarks.md`.
+Benchmarks: `cargo bench -p iam-bench`; baseline in `docs/benchmarks.md`.
 
 To measure again on the Intel Mac, from a checkout:
 

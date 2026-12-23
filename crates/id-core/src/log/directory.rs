@@ -28,13 +28,16 @@ struct Known {
     state: State,
 }
 
-/// The digest of a whole envelope, so an entry already verified is known
-/// again only when every byte of it is the same.
-fn seal_of(n: usize, signed: &Signed) -> Result<Digest, LogError> {
-    let bytes = signed
-        .to_bytes()
-        .map_err(|_| LogError::Malformed(n as u64))?;
-    Ok(Digest::of("log-seal", &bytes))
+/// The digest of a whole envelope: its payload's ID, its key's fingerprint
+/// and its signature. An entry already verified is known again only when all
+/// three are the same. Nothing is encoded, so this cannot fail and the first
+/// error of a log is always the one [`replay`] finds.
+fn seal_of(signed: &Signed) -> Digest {
+    let mut data = Vec::with_capacity(64 + signed.signature().len());
+    data.extend_from_slice(signed.id(DOMAIN).as_bytes());
+    data.extend_from_slice(signed.signer().fingerprint().as_bytes());
+    data.extend_from_slice(signed.signature());
+    Digest::of("log-seal", &data)
 }
 
 /// The bindings the verified entries `log` make, with each entry's position.
@@ -84,8 +87,7 @@ impl Directory {
         if log.len() > MAX_ENTRIES {
             return Err(LogError::TooLong);
         }
-        let seals = log.iter().enumerate().map(|(n, e)| seal_of(n, e));
-        let seals = seals.collect::<Result<Vec<_>, _>>()?;
+        let seals: Vec<Digest> = log.iter().map(seal_of).collect();
         let id = PrincipalId::from_genesis(&first.id(DOMAIN));
         // A copy no longer than what is known, and identical to it.
         if let Some(k) = self.known.get(&id).filter(|k| k.seals.starts_with(&seals)) {

@@ -15,7 +15,7 @@ against it on the next run, so run the baseline first, then the change.
 
 ## Baseline
 
-Measured on 14 Dec 2026: release build, Linux on an 8-core Arm Neoverse-V1,
+Measured on 14 Dec 2026: release build, an 8-core Arm64 Linux machine,
 Rust 1.100. Every key here is Ed25519 and held in memory; the Mac's secure
 chip is slower to sign. The middle of criterion's estimate is shown; the
 spread was under 1% everywhere.
