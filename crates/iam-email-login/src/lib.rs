@@ -96,6 +96,9 @@ pub enum LoginError {
     NotManaged,
     /// A wallet owns this identity, so it does not become an email account.
     OwnerWallet,
+    /// The key log's newest entry is dated ahead of this computer's clock,
+    /// so no computer could write after it until then. Nothing was sent.
+    DatedAhead,
     /// The entry the email login signed is not exactly this computer's
     /// admission: it must add this computer's device key, commit its
     /// rotation key, hand the managed key on, and leave the rest alone.
@@ -123,6 +126,7 @@ impl fmt::Display for LoginError {
             LoginError::Log(e) => write!(f, "key log: {e}"),
             LoginError::NotManaged => write!(f, "the key log does not commit the managed key"),
             LoginError::OwnerWallet => write!(f, "a wallet owns this identity"),
+            LoginError::DatedAhead => write!(f, "the key log is dated ahead of the clock"),
             LoginError::BadAdmission => {
                 write!(f, "the entry does more or less than let this computer in")
             }

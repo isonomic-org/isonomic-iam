@@ -290,3 +290,70 @@ fn a_computer_the_kit_took_out_does_not_register_the_older_log() {
     assert_eq!(register(&stolen, &first.log, "thief@home.test"), refused);
     assert_eq!(register(&fresh, &after, "ana@home.test"), Ok(()));
 }
+
+/// The first computer's log with a new rotation key, written at `at`.
+fn renewed(first: &First, at: u64) -> Log {
+    let r = key(&first.store, &format!("renewed-{at}"));
+    renewed_with(first, at, &r)
+}
+
+fn renewed_with(first: &First, at: u64, r: &id_keys::StoredKey) -> Log {
+    let mut next = first.log.state().next.clone();
+    next.retain(|c| *c != dev(&first.rotation));
+    next.push(dev(r));
+    let mut log = first.log.clone();
+    log.append(Vec::new(), next, at, &first.rotation, &[])
+        .expect("append");
+    log
+}
+
+#[test]
+fn a_log_dated_ahead_is_neither_sent_nor_taken() {
+    let mut mock = MockService::new(T0);
+    let first = first_sign_in(&mut mock, ADDRESS);
+    let c1 = client(&first.device);
+    let log = renewed(&first, T0 + 301);
+    let sent = c1.update(&mut mock, &first.log, &log, T0);
+    assert_eq!(sent, Err(LoginError::DatedAhead));
+    // A computer that holds only that log cannot tell; the service can.
+    let sent = c1.update(&mut mock, &log, &log, T0);
+    assert_eq!(sent, Err(LoginError::Refused(Refusal::Clock)));
+    let log = renewed(&first, T0 + 300);
+    assert_eq!(c1.update(&mut mock, &first.log, &log, T0), Ok(true));
+}
+
+#[test]
+fn the_same_entry_signed_twice_is_no_fork() {
+    let mut mock = MockService::new(T0);
+    let first = first_sign_in(&mut mock, ADDRESS);
+    let c1 = client(&first.device);
+    let r = key(&first.store, "r-next");
+    let (once, twice) = (renewed_with(&first, T0, &r), renewed_with(&first, T0, &r));
+    assert_ne!(once.entries(), twice.entries());
+    assert_eq!(c1.update(&mut mock, &first.log, &once, T0), Ok(true));
+    assert_eq!(c1.update(&mut mock, &first.log, &twice, T0), Ok(true));
+    c1.fetch(&mut mock, &twice, T0).expect("no fork");
+}
+
+#[test]
+fn what_the_kit_signed_is_not_shown_as_the_code() {
+    let mut mock = MockService::new(T0);
+    let first = first_sign_in(&mut mock, ADDRESS);
+    let fresh = computer(&first.store, "fresh");
+    let mut next = first.log.state().next.clone();
+    next.retain(|c| *c != first.recovery());
+    let kit2 = key(&first.store, "kit-2");
+    next.push(id_core::log::Commitment::recovery(&kit2.public_key()));
+    next.push(dev(&fresh.rotation));
+    let mut log = first.log.clone();
+    let add = vec![Op::add(fresh.device.public_key())];
+    log.append(add, next, T0, &first.kit, &[]).expect("kit");
+    let said = iam_email_login::AdmissionRecord {
+        device: fresh.device.public_key(),
+        seq: log.state().seq,
+        at: T0,
+    };
+    let own = first.device.public_key();
+    let shown = notices(&mut Shown::new(), &log, &[said], &own);
+    assert_eq!(shown[0].way, Way::KitOrComputer);
+}

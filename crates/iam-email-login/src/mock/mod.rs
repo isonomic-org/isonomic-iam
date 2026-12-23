@@ -16,7 +16,7 @@ mod look;
 mod members;
 mod saved;
 
-use crate::client::CHECKS;
+use crate::client::{ahead, CHECKS};
 use crate::{
     AccountCopy, AdmissionRecord, Answer, Call, ChallengeId, Code, Found, Refusal, Reply, Request,
     CLOCK_SKEW_SECS, CODES_PER_DAY, CODES_PER_HOUR, CODE_SECS, CODE_TRIES, MAX_BYTES, RESEND_SECS,
@@ -370,6 +370,9 @@ impl MockService {
         let owned = owner_address(&state).is_some();
         if state.id != id || !has_managed(&state, &key) || owned {
             return refuse(Refusal::BadLog);
+        }
+        if ahead(state.at, 0, self.now) {
+            return refuse(Refusal::Clock);
         }
         // An identity that left comes back with the log it left with or a
         // longer one, so nobody it took out comes back with an older one.

@@ -195,6 +195,9 @@ impl<'a> Client<'a> {
             return Err(LoginError::NotManaged);
         }
         no_owner(log)?;
+        if ahead(log.state().at, 0, at) {
+            return Err(LoginError::DatedAhead);
+        }
         let call = Call::Register {
             challenge: challenge.id,
             log: log.entries().to_vec(),
@@ -250,7 +253,7 @@ impl<'a> Client<'a> {
         let fresh = |key: &Digest| !before.next.iter().any(|c| c.key == *key);
         if entry.signer().fingerprint() != held.managed
             // A date far ahead would hold up every entry after it.
-            || body.at > before.at.max(at.saturating_add(CLOCK_SKEW_SECS))
+            || ahead(body.at, before.at, at)
             || body.ops != [Op::add(own.clone())]
             || before.keys.contains_key(&own)
             || then == rotation
@@ -284,7 +287,7 @@ impl<'a> Client<'a> {
             _ => return Err(LoginError::BadAnswer),
         };
         let (old, new) = (have.entries(), held.log.entries());
-        if old.iter().zip(new).any(|(a, b)| a != b) {
+        if !agree(old, new) {
             return Err(LoginError::Fork);
         }
         if new.len() < old.len() {
@@ -318,8 +321,11 @@ impl<'a> Client<'a> {
     ) -> Result<bool, LoginError> {
         self.in_log(before).or_else(|_| self.in_log(log))?;
         let (old, new) = (before.entries(), log.entries());
-        if new.len() < old.len() || old.iter().zip(new).any(|(a, b)| a != b) {
+        if new.len() < old.len() || !agree(old, new) {
             return Err(LoginError::NotThisAccount);
+        }
+        if ahead(log.state().at, before.state().at, at) {
+            return Err(LoginError::DatedAhead);
         }
         let call = Call::Update { log: new.to_vec() };
         match self.ask(service, call, at)? {
@@ -374,6 +380,20 @@ impl<'a> Client<'a> {
             Err(LoginError::NotThisAccount)
         }
     }
+}
+
+/// Whether an entry's date is further ahead than two clocks may differ,
+/// and than the entry before it. Nothing can be written after it until
+/// then, by any computer.
+pub(crate) fn ahead(date: Timestamp, before: Timestamp, now: Timestamp) -> bool {
+    date > before.max(now.saturating_add(CLOCK_SKEW_SECS))
+}
+
+/// Whether two logs hold the same entries as far as both go. An entry is
+/// what was signed: the same one signed twice has two signatures.
+pub(crate) fn agree(a: &[Signed], b: &[Signed]) -> bool {
+    let id = |entry: &Signed| entry.id(id_core::log::DOMAIN);
+    a.iter().zip(b).all(|(a, b)| a == b || id(a) == id(b))
 }
 
 fn no_owner(log: &Log) -> Result<(), LoginError> {

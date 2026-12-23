@@ -4,11 +4,12 @@
 //! What a computer in an account asks for.
 
 use super::{fits, refuse, MockService, Row, RESERVE};
-use crate::client::CHECKS;
+use crate::client::{agree, ahead, CHECKS};
 use crate::{AccountCopy, Answer, Refusal, MAX_BYTES};
 use iam_account::managed::has_managed;
 use id_core::log::{replay, Role, State};
 use id_core::{PrincipalId, PublicKey, Signed, Signer};
+use id_eth::owner_address;
 
 /// The entries `log` has after its first `held`, each with the state after
 /// it and whether the recovery kit signed it. `log` verifies as a whole.
@@ -53,16 +54,21 @@ impl MockService {
         let row = self.accounts.get(&state.id).ok_or(Refusal::NoAccount)?;
         // Sent again, by a computer that did not get the answer. It may have
         // signed itself out with this very log.
-        if log == row.log {
+        let agree = agree(&row.log, &log);
+        if agree && log.len() == row.log.len() {
             return Ok(Answer::Updated { managed: true });
         }
-        if log.len() < row.log.len() || row.log.iter().zip(&log).any(|(a, b)| a != b) {
+        if log.len() < row.log.len() || !agree {
             return refuse(Refusal::NotAContinuation);
         }
         // A computer that signed out is in the old log only, one that the
         // recovery kit brought in is in the new one only.
         if !state.keys.contains_key(device) {
             self.member(&state.id, device)?;
+        }
+        let old = replay(&row.log, CHECKS).map_err(|_| Refusal::BadLog)?;
+        if ahead(state.at, old.at, self.now) {
+            return refuse(Refusal::Clock);
         }
         if has_managed(&state, &row.managed.public_key().fingerprint()) {
             let copy = AccountCopy {
@@ -71,7 +77,6 @@ impl MockService {
             };
             // The last part of the room is kept for the kit and for taking
             // a computer out.
-            let old = replay(&row.log, CHECKS).map_err(|_| Refusal::BadLog)?;
             let takes_out = old.keys.keys().any(|key| !state.keys.contains_key(key));
             let kit = added(&log, row.log.len())?.iter().any(|(_, kit)| *kit);
             let room = MAX_BYTES - if takes_out || kit { 0 } else { RESERVE };
@@ -104,9 +109,12 @@ impl MockService {
         on: bool,
         device: &PublicKey,
     ) -> Result<Answer, Refusal> {
-        self.member(id, device)?;
+        let (_, state) = self.member(id, device)?;
         let row = self.accounts.get_mut(id).ok_or(Refusal::NoAccount)?;
-        row.strict = on;
+        // While a wallet owns the account it is on, whatever is asked.
+        if owner_address(&state).is_none() {
+            row.strict = on;
+        }
         Ok(Answer::Strict(self.copy(id)?.strict))
     }
 }

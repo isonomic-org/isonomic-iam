@@ -5,7 +5,7 @@
 
 use crate::AdmissionRecord;
 use iam_account::notice::{Join, Shown};
-use iam_account::NEW_COMPUTER_NOTICE;
+use iam_account::{JoinWay, NEW_COMPUTER_NOTICE};
 use id_core::log::Log;
 use id_core::PublicKey;
 
@@ -55,9 +55,11 @@ pub fn notices(
     own: &PublicKey,
 ) -> Vec<NewComputer> {
     let told = |join: Join| {
-        let by_code = admissions
-            .iter()
-            .any(|a| a.device == join.computer && a.seq == join.seq);
+        // The log has the last word where it can tell.
+        let by_code = join.fits(JoinWay::EmailCode)
+            && admissions
+                .iter()
+                .any(|a| a.device == join.computer && a.seq == join.seq);
         NewComputer {
             way: if by_code {
                 Way::EmailCode
