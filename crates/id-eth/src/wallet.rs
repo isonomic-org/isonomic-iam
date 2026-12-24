@@ -327,8 +327,7 @@ pub fn key_change_topic() -> [u8; 32] {
 /// Anyone can send it.
 #[must_use]
 pub fn admit_call(admission: &Admission, signature: &[u8]) -> Vec<u8> {
-    let key = &admission.device_key;
-    let key = padded(&[&[scheme(key.alg)], &key.bytes[..]].concat());
+    let key = padded(&admission.device_key_bytes());
     let encryption_key = padded(&admission.encryption_key);
     let fields = [
         right(&admission.account),

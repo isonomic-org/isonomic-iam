@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in to Isonomic</title>
+    <link rel="stylesheet" href="page.css" />
+    <script type="module" src="page.js"></script>
+  </head>
+  <body>
+    <main>
+      <p class="test">Test accounts only, on a test chain on this computer.</p>
+      <h1>Sign in to Isonomic</h1>
+      <p>Computer: <strong id="computer"></strong></p>
+      <p id="wallet" hidden>Wallet: <code></code></p>
+      <p id="said" role="status" aria-live="polite">Loading…</p>
+      <div id="wallets"></div>
+      <button type="button" id="cancel" class="quiet" hidden>Cancel</button>
+      <noscript>This page needs JavaScript.</noscript>
+    </main>
+  </body>
+</html>

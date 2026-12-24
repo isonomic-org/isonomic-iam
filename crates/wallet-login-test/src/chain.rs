@@ -105,6 +105,12 @@ impl LocalChain {
         &self.contract
     }
 
+    /// The node's address on this computer.
+    #[must_use]
+    pub fn node(&self) -> String {
+        self.rpc.address()
+    }
+
     /// The account of `wallet`, each of its computers checked against the
     /// wallet's signature.
     ///

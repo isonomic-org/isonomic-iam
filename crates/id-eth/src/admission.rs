@@ -151,12 +151,18 @@ impl Admission {
             &right(&self.account),
             &right(&self.wallet),
             &self.genesis,
-            &keccak256(&[&[scheme(self.device_key.alg)], &self.device_key.bytes]),
+            &keccak256(&[&self.device_key_bytes()]),
             &keccak256(&[&self.encryption_key]),
             &number(self.sequence),
             &number(self.deadline),
         ]);
         contract.typed_data(DOMAIN_NAME, DOMAIN_VERSION, &body)
+    }
+
+    /// The device key as the contract takes it: a scheme byte, then the key.
+    #[must_use]
+    pub fn device_key_bytes(&self) -> Vec<u8> {
+        [&[scheme(self.device_key.alg)], &self.device_key.bytes[..]].concat()
     }
 
     /// Whether the contract can take the two addresses, the keys and the
