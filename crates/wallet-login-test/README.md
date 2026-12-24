@@ -37,8 +37,9 @@ use wallet_login_test::{LocalChain, NewComputer, Outcome, SignIn};
 let sign_in = SignIn::start(LocalChain::open(file)?, computer)?;
 open_in_browser(&sign_in.page());
 match sign_in.wait(limit) {
-    Some(Outcome::SignedIn { wallet, account }) => { /* in the account */ }
-    Some(Outcome::Cancelled) | None => { /* not signed in */ }
+    Outcome::SignedIn { wallet, account } => { /* in the account */ }
+    Outcome::Cancelled => { /* not signed in, and no signature was sent */ }
+    Outcome::Unknown { wallet } => { /* keep the keys, look later */ }
 }
 ```
 
@@ -51,7 +52,9 @@ match sign_in.wait(limit) {
 - The page's address holds a secret, so keep it out of logs. Other sites in the
   browser cannot use the page.
 - If the chain took the signature and its answer was lost, connecting again
-  ends the sign-in without a second signature.
+  ends the sign-in without a second signature. If the person stops there, the
+  outcome is `Unknown`: the computer may be in the account, so its keys have to
+  stay until `LocalChain::account` says.
 
 To try it with your own wallet, with an account that holds nothing:
 

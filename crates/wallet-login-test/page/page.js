@@ -22,6 +22,7 @@ const TEXT = {
   chain: "The test chain on this computer does not answer. Check that it runs, then try again.",
   again: "That did not work. You can try again.",
   over: "This sign-in is over. Start again in the app.",
+  unknown: "Your wallet signed, and the chain has not answered. The computer may be in your account already. Look in the app before you try again.",
   gone: "The app does not answer. If it does not show you as signed in, start again there.",
 };
 
@@ -30,6 +31,7 @@ const wallets = at("wallets");
 const cancel = at("cancel");
 
 function say(word) {
+  if (over) return;
   const said = at("said");
   said.textContent = TEXT[word] ?? TEXT.again;
   said.dataset.said = word;
@@ -83,8 +85,13 @@ async function changeChain(provider, chain) {
   if (!(await on())) throw new Problem("wrong_chain");
 }
 
+/** Once true, a wallet that answers late changes nothing here. */
+let over = false;
+
 function end(word) {
+  if (over) return;
   say(word);
+  over = true;
   wallets.replaceChildren();
   cancel.hidden = true;
 }
@@ -100,6 +107,8 @@ async function signIn(provider) {
   say(next.first ? "first" : "next");
   await changeChain(provider, next.chain);
   const signature = await ask(provider, "eth_signTypedData_v4", [wallet, next.typed_data]);
+  // From here on it is the chain's to say.
+  cancel.disabled = true;
   say("sending");
   await app("signature", { signature });
 }
@@ -109,7 +118,8 @@ let busy = false;
 async function start(provider) {
   if (busy) return;
   busy = true;
-  const buttons = [...wallets.children, cancel];
+  // Cancel stays: a wallet can leave a question open for good.
+  const buttons = [...wallets.children];
   for (const button of buttons) button.disabled = true;
   try {
     await signIn(provider);
@@ -120,7 +130,7 @@ async function start(provider) {
     else say(word);
   } finally {
     busy = false;
-    for (const button of buttons) button.disabled = false;
+    for (const button of [...buttons, cancel]) button.disabled = false;
   }
 }
 
@@ -133,8 +143,15 @@ function offer(name, provider) {
 }
 
 cancel.addEventListener("click", async () => {
-  await app("cancel").catch(() => {});
-  end("cancelled");
+  cancel.disabled = true;
+  try {
+    end((await app("cancel")).signed_in ? "done" : "cancelled");
+  } catch (e) {
+    if (e.message !== "sending") return end(e.message);
+    // Another copy of this page sent a signature.
+    say("sending");
+    cancel.disabled = false;
+  }
 });
 
 async function main() {

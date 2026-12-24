@@ -110,8 +110,25 @@ pub enum Outcome {
         wallet: Address,
         account: WalletAccount,
     },
-    /// The person said no on the page.
+    /// Nobody signed in: the person said no on the page, or the time was up.
     Cancelled,
+    /// The wallet signed, and whether the chain took it is not known. If it
+    /// did, the computer is in the account at this wallet's address, so keep
+    /// its keys and its [`NewComputer`] and look the account up later.
+    Unknown { wallet: Address },
+}
+
+/// How far a sign-in is.
+#[derive(Default)]
+struct State {
+    /// What the wallet was last asked to sign.
+    asked: Option<Admission>,
+    /// A signature is on its way to the chain. Until that is over, nothing
+    /// ends the sign-in.
+    sending: bool,
+    /// The wallet whose signature the chain may have.
+    sent: Option<Address>,
+    outcome: Option<Outcome>,
 }
 
 struct Session {
@@ -120,10 +137,9 @@ struct Session {
     host: String,
     /// The part of the page's address nobody else knows.
     secret: String,
-    /// What the wallet was last asked to sign.
-    asked: Mutex<Option<Admission>>,
-    outcome: Mutex<Option<Outcome>>,
-    ended: Condvar,
+    state: Mutex<State>,
+    /// Told when something in `state` is over.
+    changed: Condvar,
     /// The [`SignIn`] was dropped.
     closed: AtomicBool,
 }
@@ -132,11 +148,6 @@ struct Session {
 pub struct SignIn {
     session: Arc<Session>,
     address: SocketAddr,
-}
-
-/// Nothing here leaves a lock's value half changed.
-fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
-    value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl SignIn {
@@ -155,9 +166,8 @@ impl SignIn {
             host: address.to_string(),
             // The address of a new key: 20 bytes nobody can guess.
             secret: hex(&EthKey::generate().address())[2..].to_string(),
-            asked: Mutex::new(None),
-            outcome: Mutex::new(None),
-            ended: Condvar::new(),
+            state: Mutex::default(),
+            changed: Condvar::new(),
             closed: AtomicBool::new(false),
         });
         let served = Arc::clone(&session);
@@ -181,23 +191,32 @@ impl SignIn {
         format!("http://{}/{}/", self.session.host, self.session.secret)
     }
 
-    /// Waits until the person is done, for `limit` at most.
+    /// Whether the person is done.
     #[must_use]
-    pub fn wait(&self, limit: Duration) -> Option<Outcome> {
-        let outcome = lock(&self.session.outcome);
-        let going_on = |outcome: &mut Option<Outcome>| outcome.is_none();
-        let waited = self
-            .session
-            .ended
-            .wait_timeout_while(outcome, limit, going_on);
-        let (outcome, _) = waited.unwrap_or_else(PoisonError::into_inner);
-        outcome.clone()
+    pub fn is_over(&self) -> bool {
+        self.session.state().outcome.is_some()
+    }
+
+    /// Waits until the person is done, and ends the sign-in after `limit` if
+    /// they are not. A signature that is on its way to the chain by then is
+    /// still waited for.
+    #[must_use]
+    pub fn wait(self, limit: Duration) -> Outcome {
+        let changed = &self.session.changed;
+        let going_on = |state: &mut State| state.outcome.is_none();
+        let waited = changed.wait_timeout_while(self.session.state(), limit, going_on);
+        let (state, _) = waited.unwrap_or_else(PoisonError::into_inner);
+        let state = changed.wait_while(state, |state| state.sending);
+        let mut state = state.unwrap_or_else(PoisonError::into_inner);
+        self.session.stop(&mut state)
     }
 }
 
 impl Drop for SignIn {
     fn drop(&mut self) {
-        self.session.end(Outcome::Cancelled);
+        let mut state = self.session.state();
+        state.outcome.get_or_insert(Outcome::Cancelled);
+        drop(state);
         self.session.closed.store(true, Ordering::SeqCst);
         // Wakes the listener, so that it sees this.
         let _ = TcpStream::connect(self.address);
@@ -205,9 +224,30 @@ impl Drop for SignIn {
 }
 
 impl Session {
-    fn end(&self, outcome: Outcome) {
-        lock(&self.outcome).get_or_insert(outcome);
-        self.ended.notify_all();
+    /// No step leaves this half changed.
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether this computer is in the account, with the keys it has.
+    fn is_in(&self, account: &WalletAccount) -> bool {
+        let known = account.computer(&self.computer.device_key);
+        known.is_some_and(|c| c.encryption_key == self.computer.encryption_key)
+    }
+
+    /// Ends the sign-in, if it has not ended yet, without another signature.
+    fn stop(&self, state: &mut State) -> Outcome {
+        let outcome = state.outcome.take().unwrap_or_else(|| match state.sent {
+            None => Outcome::Cancelled,
+            Some(wallet) => match self.chain.account(&wallet) {
+                Ok(account) if self.is_in(&account) => Outcome::SignedIn { wallet, account },
+                // The chain can still take it.
+                _ => Outcome::Unknown { wallet },
+            },
+        });
+        state.outcome = Some(outcome.clone());
+        self.changed.notify_all();
+        outcome
     }
 
     fn serve(&self, stream: &TcpStream) {
@@ -232,10 +272,7 @@ impl Session {
                     "about" => json!({"computer": self.computer.name}),
                     "wallet" => self.wallet(&body).unwrap_or_else(|e| problem(&e)),
                     "signature" => self.signature(&body).unwrap_or_else(|e| problem(&e)),
-                    "cancel" => {
-                        self.end(Outcome::Cancelled);
-                        json!({})
-                    }
+                    "cancel" => self.cancel().unwrap_or_else(|e| problem(&e)),
                     _ => return http::answer(stream, "404 Not Found", "text/plain", b""),
                 };
                 file("application/json", &said.to_string());
@@ -249,23 +286,44 @@ impl Session {
         request.origin.as_ref() == Some(&own)
     }
 
+    /// The step's state, while the sign-in goes on and nothing is on its way.
+    fn going_on(&self) -> Result<MutexGuard<'_, State>, Problem> {
+        let state = self.state();
+        if state.outcome.is_some() {
+            return Err(Problem::Over);
+        }
+        if state.sending {
+            return Err(Problem::Sending);
+        }
+        Ok(state)
+    }
+
+    fn cancel(&self) -> Result<Value, Problem> {
+        let mut state = self.going_on()?;
+        Ok(match self.stop(&mut state) {
+            Outcome::SignedIn { .. } => json!({"signed_in": true}),
+            Outcome::Cancelled => json!({}),
+            Outcome::Unknown { .. } => json!({"error": "unknown"}),
+        })
+    }
+
     /// What the wallet the person connected has to sign.
     fn wallet(&self, body: &Value) -> Result<Value, Problem> {
-        let mut asked = lock(&self.asked);
-        *asked = None;
-        self.is_going_on()?;
+        let mut state = self.going_on()?;
+        state.asked = None;
         let wallet: Address = fixed(&body["wallet"]).map_err(|_| Problem::Nonsense)?;
         let account = self.chain.account(&wallet)?;
+        if self.is_in(&account) {
+            // An answer from the chain was lost, and it had taken it.
+            state.outcome = Some(Outcome::SignedIn { wallet, account });
+            self.changed.notify_all();
+            return Ok(json!({"signed_in": true}));
+        }
         let NewComputer {
             device_key,
             encryption_key,
             ..
         } = &self.computer;
-        if account.computer(device_key).is_some() {
-            // An answer from the chain was lost, and it had taken it.
-            self.end(Outcome::SignedIn { wallet, account });
-            return Ok(json!({"signed_in": true}));
-        }
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let deadline = now.map_err(|_| Problem::Clock)?.as_secs() + VALID;
         let next = account.admit(device_key.clone(), encryption_key.clone(), deadline)?;
@@ -283,36 +341,50 @@ impl Session {
             "typed_data": typed_data(&admission, &contract).to_string(),
             "chain": {"id": format!("{:#x}", contract.chain_id), "node": self.chain.node()},
         });
-        *asked = Some(admission);
+        state.asked = Some(admission);
         Ok(said)
     }
 
     /// The wallet's signature: brings it to the chain, and ends the sign-in
     /// when the computer is in.
     fn signature(&self, body: &Value) -> Result<Value, Problem> {
-        let mut asked = lock(&self.asked);
-        self.is_going_on()?;
-        let admission = asked.take().ok_or(Problem::NotAsked)?;
+        let mut state = self.going_on()?;
+        let admission = state.asked.take().ok_or(Problem::NotAsked)?;
         let mut signature = unhex(&body["signature"]).map_err(|_| Problem::Nonsense)?;
         // Some wallets count the last byte from 0. The contract does not.
         if let (65, Some(last @ (0 | 1))) = (signature.len(), signature.last_mut()) {
             *last += 27;
         }
-        let account = self.chain.admit(&admission, &signature)?;
         let wallet = admission.wallet;
-        self.end(Outcome::SignedIn { wallet, account });
-        Ok(json!({"signed_in": true}))
-    }
-
-    fn is_going_on(&self) -> Result<(), Problem> {
-        let over = lock(&self.outcome).is_some();
-        (!over).then_some(()).ok_or(Problem::Over)
+        let earlier = state.sent.replace(wallet);
+        state.sending = true;
+        drop(state);
+        let answer = self.chain.admit(&admission, &signature);
+        let mut state = self.state();
+        state.sending = false;
+        self.changed.notify_all();
+        match answer {
+            Ok(account) => {
+                state.outcome = Some(Outcome::SignedIn { wallet, account });
+                Ok(json!({"signed_in": true}))
+            }
+            Err(e) => {
+                // These two are said before anything is sent.
+                let unsent = matches!(e, ChainError::Refused(_))
+                    || e == ChainError::Account(WalletError::NotSigned);
+                if unsent {
+                    state.sent = earlier;
+                }
+                Err(e.into())
+            }
+        }
     }
 }
 
 /// Why a step on the page did not work.
 enum Problem {
     Over,
+    Sending,
     NotAsked,
     /// The page sent no address or no signature.
     Nonsense,
@@ -336,6 +408,7 @@ impl From<WalletError> for Problem {
 fn problem(problem: &Problem) -> Value {
     let word = match problem {
         Problem::Over => "over",
+        Problem::Sending => "sending",
         Problem::NotAsked | Problem::Nonsense | Problem::Clock => "again",
         Problem::Chain(ChainError::Account(WalletError::KeepsOwnKeys)) => "keeps_own_keys",
         Problem::Chain(ChainError::Account(WalletError::NotSigned)) => "not_signed",

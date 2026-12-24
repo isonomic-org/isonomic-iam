@@ -27,6 +27,10 @@ struct Made {
     taken: Mutex<Vec<(Admission, Vec<u8>)>>,
     /// Takes an admission and loses the answer.
     forgets: AtomicBool,
+    /// Somebody brought a good signature.
+    asked: AtomicBool,
+    /// Loses what it is sent.
+    loses: AtomicBool,
     /// The wallet's address holds its computers itself.
     keeps_own_keys: AtomicBool,
 }
@@ -93,6 +97,10 @@ impl Chain for MadeUp {
     fn admit(&self, admission: &Admission, signature: &[u8]) -> Result<WalletAccount, ChainError> {
         if !admission.is_signed(&CONTRACT, signature) {
             return Err(WalletError::NotSigned.into());
+        }
+        self.0.asked.store(true, Ordering::SeqCst);
+        if self.0.loses.load(Ordering::SeqCst) {
+            return Err(ChainError::NotDone);
         }
         let took = (admission.clone(), signature.to_vec());
         self.0.taken.lock().expect("a lock").push(took);
@@ -205,9 +213,9 @@ impl Page {
     }
 }
 
-fn computers(outcome: Option<Outcome>) -> usize {
+fn computers(outcome: Outcome) -> usize {
     match outcome {
-        Some(Outcome::SignedIn { account, .. }) => account.computers().len(),
+        Outcome::SignedIn { account, .. } => account.computers().len(),
         other => panic!("{other:?}"),
     }
 }
@@ -229,7 +237,7 @@ fn a_wallet_signs_in_a_first_and_a_second_computer() {
         asked["chain"],
         json!({"id": "0x385", "node": "http://127.0.0.1:9545"})
     );
-    assert_eq!(sign_in.wait(NOW), None);
+    assert!(!sign_in.is_over());
 
     // Another wallet's signature does not count, and each is asked for anew.
     let stranger = page.sign(&EthKey::from_seed(&[2; 32]), &first, &asked);
@@ -241,7 +249,8 @@ fn a_wallet_signs_in_a_first_and_a_second_computer() {
     let mut good = page.sign(&page.wallet, &first, &asked);
     good[64] -= 27;
     assert_eq!(page.bring(&good), json!({"signed_in": true}));
-    let outcome = sign_in.wait(SOON).expect("an end");
+    assert_eq!(page.connect(), json!({"error": "over"}));
+    let outcome = sign_in.wait(SOON);
     let Outcome::SignedIn { wallet, account } = &outcome else {
         panic!("{outcome:?}");
     };
@@ -250,7 +259,6 @@ fn a_wallet_signs_in_a_first_and_a_second_computer() {
         account.genesis(),
         first.record(wallet).genesis(Some(wallet)).ok()
     );
-    assert_eq!(page.connect(), json!({"error": "over"}));
 
     // The second computer never saw the first record.
     let second = computer("Laptop");
@@ -273,9 +281,80 @@ fn a_lost_answer_does_not_ask_for_a_second_signature() {
     let asked = page.connect();
     let signature = page.sign(&page.wallet, &computer, &asked);
     assert_eq!(page.bring(&signature), json!({"error": "chain"}));
-    assert_eq!(sign_in.wait(NOW), None);
+    assert!(!sign_in.is_over());
     assert_eq!(page.connect(), json!({"signed_in": true}));
     assert_eq!(computers(sign_in.wait(SOON)), 1);
+}
+
+/// Once a signature is on its way, neither the page nor the app can end the
+/// sign-in as if there were none.
+#[test]
+fn a_signature_that_was_sent_is_never_called_cancelled() {
+    let sent = |chain: &MadeUp| {
+        let computer = computer("Mac");
+        let sign_in = SignIn::start(chain.clone(), computer.clone()).expect("a port");
+        let page = Page::open(&sign_in, &[1; 32]);
+        let asked = page.connect();
+        let signature = page.sign(&page.wallet, &computer, &asked);
+        (sign_in, page, signature)
+    };
+    let wallet = EthKey::from_seed(&[1; 32]).address();
+    let cancel = json!({});
+
+    // The answer is lost, but the chain has it.
+    let chain = MadeUp::default();
+    chain.0.forgets.store(true, Ordering::SeqCst);
+    let (sign_in, page, signature) = sent(&chain);
+    page.bring(&signature);
+    assert_eq!(page.post("cancel", &cancel), json!({"signed_in": true}));
+    assert_eq!(computers(sign_in.wait(NOW)), 1);
+
+    // Nobody can say, on the page or when the time is up.
+    for ends_on_page in [true, false] {
+        let chain = MadeUp::default();
+        chain.0.loses.store(true, Ordering::SeqCst);
+        let (sign_in, page, signature) = sent(&chain);
+        assert_eq!(page.bring(&signature), json!({"error": "chain"}));
+        if ends_on_page {
+            assert_eq!(page.post("cancel", &cancel), json!({"error": "unknown"}));
+        }
+        assert_eq!(sign_in.wait(NOW), Outcome::Unknown { wallet });
+    }
+
+    // The time is up while the chain is still at it.
+    let chain = MadeUp::default();
+    let (sign_in, page, signature) = sent(&chain);
+    let held = chain.0.taken.lock().expect("a lock");
+    std::thread::scope(|scope| {
+        let bring = scope.spawn(|| page.bring(&signature));
+        while !chain.0.asked.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        let sending = json!({"error": "sending"});
+        assert_eq!(page.post("cancel", &cancel), sending);
+        assert_eq!(page.connect(), sending);
+        let waiting = scope.spawn(|| sign_in.wait(NOW));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!waiting.is_finished());
+        drop(held);
+        assert_eq!(computers(waiting.join().expect("an end")), 1);
+        assert_eq!(bring.join().expect("an answer"), json!({"signed_in": true}));
+    });
+}
+
+#[test]
+fn a_computer_with_another_encryption_key_is_not_signed_in() {
+    let chain = MadeUp::default();
+    let mut computer = computer("Mac");
+    let sign_in = SignIn::start(chain.clone(), computer.clone()).expect("a port");
+    let page = Page::open(&sign_in, &[1; 32]);
+    let asked = page.connect();
+    page.bring(&page.sign(&page.wallet, &computer, &asked));
+    computer.encryption_key[5] ^= 1;
+    let sign_in = SignIn::start(chain, computer).expect("a port");
+    let page = Page::open(&sign_in, &[1; 32]);
+    assert_eq!(page.connect(), json!({"error": "refused"}));
+    assert_eq!(sign_in.wait(NOW), Outcome::Cancelled);
 }
 
 #[test]
@@ -290,11 +369,10 @@ fn a_sign_in_ends_without_one() {
     }
     assert_eq!(page.bring(&[0; 65]), json!({"error": "again"}));
     page.post("cancel", &json!({}));
-    assert_eq!(sign_in.wait(SOON), Some(Outcome::Cancelled));
     assert_eq!(page.connect(), json!({"error": "over"}));
+    assert_eq!(sign_in.wait(SOON), Outcome::Cancelled);
 
-    // Dropped, it answers nobody.
-    drop(sign_in);
+    // From then on nobody answers.
     let gone = (0..100).any(|_| {
         std::thread::sleep(Duration::from_millis(20));
         TcpStream::connect(&page.host).is_err()
@@ -352,7 +430,7 @@ fn nobody_else_can_use_the_page() {
         cancel(&format!("{own}Transfer-Encoding: chunked\r\n")),
         "400",
     );
-    assert_eq!(sign_in.wait(NOW), None);
+    assert!(!sign_in.is_over());
     is(cancel(&own), "200");
-    assert_eq!(sign_in.wait(NOW), Some(Outcome::Cancelled));
+    assert_eq!(sign_in.wait(NOW), Outcome::Cancelled);
 }

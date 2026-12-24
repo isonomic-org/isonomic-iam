@@ -34,14 +34,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let sign_in = SignIn::start(LocalChain::open(&PathBuf::from(file))?, computer)?;
     println!("Open this page in your browser:\n{}", sign_in.page());
+    let hex = |wallet: [u8; 20]| {
+        wallet
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
     match sign_in.wait(Duration::from_secs(900)) {
-        Some(Outcome::SignedIn { wallet, account }) => {
-            let wallet: String = wallet.iter().map(|b| format!("{b:02x}")).collect();
-            let computers = account.computers().len();
+        Outcome::SignedIn { wallet, account } => {
+            let (wallet, computers) = (hex(wallet), account.computers().len());
             println!("Signed in. The account at 0x{wallet} has {computers} computer(s).");
         }
-        Some(Outcome::Cancelled) => println!("Cancelled."),
-        None => println!("Nobody signed in within 15 minutes."),
+        Outcome::Cancelled => println!("Nobody signed in."),
+        Outcome::Unknown { wallet } => {
+            println!("The chain did not say whether 0x{} signed in.", hex(wallet));
+        }
     }
     // The page still shows how it ended.
     std::thread::sleep(Duration::from_secs(1));
