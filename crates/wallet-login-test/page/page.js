@@ -19,6 +19,7 @@ const TEXT = {
   not_signed: "That signature was not made by the wallet you connected. You can try again.",
   other_wallet: "You signed with another wallet before, and the chain has not answered yet. Connect that one again, or cancel.",
   refused: "The chain did not take the signature. You can try again.",
+  account: "This computer cannot join this wallet's account as the chain has it now. Try again, or start again in the app.",
   keeps_own_keys: "This wallet's account manages its computers itself, which this test build cannot do. Use another wallet.",
   not_known: "Your wallet signed, and the chain has not answered. The computer may be in your account already. Connect the same wallet again to find out.",
   chain: "The test chain on this computer does not answer. Check that it runs, then try again.",
@@ -125,7 +126,7 @@ async function signIn(provider) {
   // From here on it is the chain's to say.
   cancel.disabled = true;
   say("sending");
-  await app("signature", { signature });
+  await app("signature", { signature, request: next.request });
 }
 
 let busy = false;
@@ -189,7 +190,7 @@ async function main() {
   if (window.ethereum && !known.has(window.ethereum)) {
     offer(found.size === 0 ? "Connect wallet" : "Connect another wallet", window.ethereum);
   }
-  say(wallets.children.length > 0 ? "choose" : "none");
+  if (!busy) say(wallets.children.length > 0 ? "choose" : "none");
 }
 
 main().catch((e) => end(e instanceof Problem ? e.message : "again"));

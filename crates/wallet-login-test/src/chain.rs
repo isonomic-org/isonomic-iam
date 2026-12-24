@@ -14,9 +14,11 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-/// How often to look for a transaction, and how many times.
+/// How often to look for a transaction, and for how long.
 const LOOK: Duration = Duration::from_millis(250);
 const PATIENCE: Duration = Duration::from_secs(30);
+/// How long a node that said no may still turn out to have taken it.
+const SETTLED: Duration = Duration::from_secs(2);
 /// How many blocks to ask for logs of at once: nodes refuse too many.
 const BLOCKS: usize = 50_000;
 
@@ -180,26 +182,49 @@ impl LocalChain {
         if !admission.is_signed(&self.contract, signature) {
             return Err(WalletError::NotSigned.into());
         }
-        self.account(&admission.wallet)?;
+        // The chain may have taken an earlier one for this computer.
+        let account = self.account(&admission.wallet)?;
+        if is_in(&account, admission) {
+            return Ok(account);
+        }
         let begun = Instant::now();
         loop {
-            let (nonce, said) = self.send(&wallet::admit_call(admission, signature))?;
+            let sent = self.send(&wallet::admit_call(admission, signature));
+            let (nonce, said) = match sent {
+                Ok(sent) => sent,
+                Err(e) => {
+                    let account = self.account(&admission.wallet).ok();
+                    return account.filter(|a| is_in(a, admission)).ok_or(e);
+                }
+            };
             loop {
                 // Once the sender's number is used, by this transaction or
                 // another, this one can change nothing after the account is
-                // read.
-                let over = self.sent().is_ok_and(|sent| sent > nonce);
+                // read. Nor can one that the node said no to and does not
+                // hold.
+                let used = self.sent("latest").is_ok_and(|sent| sent > nonce);
+                let dropped = match &said {
+                    Err(e @ (ChainError::Failed(_) | ChainError::Refused(_)))
+                        if begun.elapsed() > SETTLED =>
+                    {
+                        let holds = self.sent("pending").map(|held| held > nonce);
+                        (holds == Ok(false)).then(|| e.clone())
+                    }
+                    _ => None,
+                };
                 if let Ok(account) = self.account(&admission.wallet) {
-                    let computer = account.computer(&admission.device_key);
-                    if computer.is_some_and(|c| c.encryption_key == admission.encryption_key) {
+                    if is_in(&account, admission) {
                         return Ok(account);
                     }
-                    if over && begun.elapsed() < PATIENCE {
+                    if used && begun.elapsed() < PATIENCE {
                         // Sent anew, unless the contract refuses it now.
                         break;
                     }
-                    if over {
+                    if used {
                         return Err(ChainError::Failed("another one always came first".into()));
+                    }
+                    if let Some(e) = dropped {
+                        return Err(e);
                     }
                 }
                 if begun.elapsed() > PATIENCE {
@@ -244,11 +269,18 @@ impl LocalChain {
         Ok((nonce, said))
     }
 
-    /// How many transactions of the sender are over.
-    fn sent(&self) -> Result<u64, ChainError> {
-        let ask = json!([hex(&sender_address()), "latest"]);
+    /// How many transactions of the sender are over (`latest`), or are over
+    /// or held by the node (`pending`).
+    fn sent(&self, block: &str) -> Result<u64, ChainError> {
+        let ask = json!([hex(&sender_address()), block]);
         quantity(&self.rpc.ask("eth_getTransactionCount", &ask)?)
     }
+}
+
+/// Whether the computer that `admission` is for is in the account.
+fn is_in(account: &WalletAccount, admission: &Admission) -> bool {
+    let computer = account.computer(&admission.device_key);
+    computer.is_some_and(|c| c.encryption_key == admission.encryption_key)
 }
 
 fn log(value: &Value) -> Result<Log, ChainError> {

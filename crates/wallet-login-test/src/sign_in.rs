@@ -369,6 +369,7 @@ impl Session {
         let contract = self.chain.contract();
         let said = json!({
             "first": first,
+            "request": attempt,
             "typed_data": typed_data(&admission, &contract).to_string(),
             "chain": {"id": format!("{:#x}", contract.chain_id), "node": self.chain.node()},
         });
@@ -380,6 +381,10 @@ impl Session {
     /// when the computer is in.
     fn signature(&self, body: &Value) -> Result<Value, Problem> {
         let mut state = self.going_on()?;
+        // Another tab may have asked a wallet since.
+        if body["request"].as_u64() != Some(state.attempt) {
+            return Err(Problem::NotAsked);
+        }
         let admission = state.asked.take().ok_or(Problem::NotAsked)?;
         let mut signature = unhex(&body["signature"]).map_err(|_| Problem::Nonsense)?;
         // Some wallets count the last byte from 0. The contract does not.
@@ -451,7 +456,8 @@ fn problem(problem: &Problem) -> Value {
         Problem::NotAsked | Problem::Nonsense | Problem::Clock => "again",
         Problem::Chain(ChainError::Account(WalletError::KeepsOwnKeys)) => "keeps_own_keys",
         Problem::Chain(ChainError::Account(WalletError::NotSigned)) => "not_signed",
-        Problem::Chain(ChainError::Refused(_) | ChainError::Account(_)) => "refused",
+        Problem::Chain(ChainError::Refused(_)) => "refused",
+        Problem::Chain(ChainError::Account(_)) => "account",
         Problem::Chain(ChainError::NotKnown(_)) => "not_known",
         Problem::Chain(_) => "chain",
     };

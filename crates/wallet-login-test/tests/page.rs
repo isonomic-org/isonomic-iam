@@ -12,7 +12,7 @@ use id_keys::{KeyStore, MemoryKeyStore};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use wallet_login_test::{typed_data, Chain, ChainError, NewComputer, Outcome, SignIn};
@@ -149,6 +149,8 @@ struct Page {
     host: String,
     path: String,
     wallet: EthKey,
+    /// The number of what it was last asked to sign.
+    request: AtomicU64,
 }
 
 impl Page {
@@ -159,6 +161,7 @@ impl Page {
             host: host.into(),
             path: format!("/{path}"),
             wallet: EthKey::from_seed(wallet),
+            request: AtomicU64::new(0),
         }
     }
 
@@ -181,7 +184,11 @@ impl Page {
     fn connect(&self) -> Value {
         let address = self.wallet.address();
         let hex: String = address.iter().map(|b| format!("{b:02X}")).collect();
-        self.post("wallet", &json!({"wallet": format!("0x{hex}")}))
+        let said = self.post("wallet", &json!({"wallet": format!("0x{hex}")}));
+        if let Some(request) = said["request"].as_u64() {
+            self.request.store(request, Ordering::SeqCst);
+        }
+        said
     }
 
     /// The signature of `by` over what the app asked for.
@@ -217,7 +224,9 @@ impl Page {
 
     fn bring(&self, signature: &[u8]) -> Value {
         let hex: String = signature.iter().map(|b| format!("{b:02x}")).collect();
-        self.post("signature", &json!({"signature": format!("0x{hex}")}))
+        let request = self.request.load(Ordering::SeqCst);
+        let body = json!({"signature": format!("0x{hex}"), "request": request});
+        self.post("signature", &body)
     }
 }
 
@@ -277,8 +286,13 @@ fn a_wallet_signs_in_a_first_and_a_second_computer() {
     let second = computer("Laptop");
     let sign_in = SignIn::start(chain, second.clone()).expect("a port");
     let page = Page::open(&sign_in, &[1; 32]);
+    // Opened twice, only what was asked for last counts.
+    let earlier = Page::open(&sign_in, &[1; 32]);
+    let first_asked = earlier.connect();
     let asked = page.connect();
     assert_eq!(asked["first"], false);
+    let signature = earlier.sign(&page.wallet, &second, &first_asked);
+    assert_eq!(earlier.bring(&signature), json!({"error": "again"}));
     let signature = page.sign(&page.wallet, &second, &asked);
     assert_eq!(page.bring(&signature), json!({"signed_in": true}));
     assert_eq!(computers(sign_in.wait(SOON)), 2);
@@ -405,7 +419,7 @@ fn a_computer_with_another_encryption_key_is_not_signed_in() {
     computer.encryption_key[5] ^= 1;
     let sign_in = SignIn::start(chain, computer).expect("a port");
     let page = Page::open(&sign_in, &[1; 32]);
-    assert_eq!(page.connect(), json!({"error": "refused"}));
+    assert_eq!(page.connect(), json!({"error": "account"}));
     assert_eq!(sign_in.wait(NOW), Outcome::Cancelled);
 }
 
