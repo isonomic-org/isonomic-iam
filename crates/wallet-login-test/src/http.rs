@@ -10,7 +10,7 @@ use std::time::Duration;
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest request line with its headers, and the longest body.
 const MAX_HEAD: u64 = 32 * 1024;
-const MAX_BODY: u64 = 4 * 1024;
+const MAX_BODY: u64 = 64 * 1024;
 
 pub struct Request {
     pub method: String,

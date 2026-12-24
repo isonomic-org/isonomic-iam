@@ -313,6 +313,9 @@ impl Session {
     }
 
     fn cancel(&self) -> Result<Value, Problem> {
+        if let Some(Outcome::SignedIn { .. }) = self.state().outcome {
+            return Ok(json!({"signed_in": true}));
+        }
         Ok(match self.stop(self.going_on()?) {
             Outcome::SignedIn { .. } => json!({"signed_in": true}),
             Outcome::Cancelled => json!({}),
@@ -322,6 +325,9 @@ impl Session {
 
     /// What the wallet the person connected has to sign.
     fn wallet(&self, body: &Value) -> Result<Value, Problem> {
+        if let Some(Outcome::SignedIn { .. }) = self.state().outcome {
+            return Ok(json!({"signed_in": true}));
+        }
         let mut state = self.going_on()?;
         state.asked = None;
         state.attempt += 1;

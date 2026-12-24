@@ -44,12 +44,18 @@ class Problem extends Error {}
 
 /** Asks the app. */
 async function app(step, body = {}) {
-  let answer;
+  let response;
   try {
-    const response = await fetch(step, { method: "POST", body: JSON.stringify(body) });
-    answer = await response.json();
+    response = await fetch(step, { method: "POST", body: JSON.stringify(body) });
   } catch {
     throw new Problem("gone");
+  }
+  const answer = await response.json().catch(() => ({ error: "again" }));
+  if (answer.error === "sending") {
+    // A signature is on its way, maybe from before this page was loaded.
+    say("sending");
+    await new Promise((later) => setTimeout(later, 500));
+    return app(step, body);
   }
   if (answer.error) throw new Problem(answer.error);
   return answer;
@@ -137,7 +143,7 @@ async function start(provider) {
     const word = e instanceof Problem ? e.message : "again";
     // What became of a cancelled one is told below.
     if (cancelling) return;
-    if (word === "over" || word === "gone") end(word);
+    if (word === "over") end(word);
     else say(word);
   } finally {
     busy = false;
@@ -159,11 +165,7 @@ cancel.addEventListener("click", async () => {
   try {
     end((await app("cancel")).signed_in ? "done" : "cancelled");
   } catch (e) {
-    if (e.message !== "sending") return end(e.message);
-    // Another copy of this page sent a signature.
-    cancelling = false;
-    say("sending");
-    cancel.disabled = false;
+    end(e.message);
   }
 });
 
@@ -171,9 +173,11 @@ async function main() {
   // Every wallet says its name when asked (EIP-6963). An older one only
   // leaves itself in the page.
   const found = new Set();
+  const known = new Set();
   window.addEventListener("eip6963:announceProvider", ({ detail }) => {
     if (!detail?.provider || found.has(detail.info?.uuid)) return;
     found.add(detail.info?.uuid);
+    known.add(detail.provider);
     offer(`Connect ${detail.info?.name ?? "wallet"}`, detail.provider);
     if (!busy) say("choose");
   });
@@ -182,7 +186,9 @@ async function main() {
   cancel.hidden = false;
   window.dispatchEvent(new Event("eip6963:requestProvider"));
   await new Promise((later) => setTimeout(later, 300));
-  if (found.size === 0 && window.ethereum) offer("Connect wallet", window.ethereum);
+  if (window.ethereum && !known.has(window.ethereum)) {
+    offer(found.size === 0 ? "Connect wallet" : "Connect another wallet", window.ethereum);
+  }
   say(wallets.children.length > 0 ? "choose" : "none");
 }
 

@@ -252,12 +252,17 @@ fn a_wallet_signs_in_a_first_and_a_second_computer() {
     assert_eq!(page.bring(&stranger), json!({"error": "not_signed"}));
     let good = page.sign(&page.wallet, &first, &asked);
     assert_eq!(page.bring(&good), json!({"error": "again"}));
+    // A contract's wallet can sign at length.
+    page.connect();
+    assert_eq!(page.bring(&[1; 9000]), json!({"error": "not_signed"}));
     let asked = page.connect();
     // This wallet counts the last byte from 0.
     let mut good = page.sign(&page.wallet, &first, &asked);
     good[64] -= 27;
     assert_eq!(page.bring(&good), json!({"signed_in": true}));
-    assert_eq!(page.connect(), json!({"error": "over"}));
+    // The page may have been loaded again meanwhile.
+    assert_eq!(page.connect(), json!({"signed_in": true}));
+    assert_eq!(page.post("cancel", &json!({})), json!({"signed_in": true}));
     let outcome = sign_in.wait(SOON);
     let Outcome::SignedIn { wallet, account } = &outcome else {
         panic!("{outcome:?}");
@@ -468,7 +473,7 @@ fn nobody_else_can_use_the_page() {
     is(cancel("Origin: http://example.com\r\n"), "403");
     is(format!("GET {path}\r\n\r\n"), "400");
     let own = format!("Origin: http://{host}\r\n");
-    is(cancel(&format!("{own}Content-Length: 5000\r\n")), "400");
+    is(cancel(&format!("{own}Content-Length: 70000\r\n")), "400");
     is(
         cancel(&format!("{own}Transfer-Encoding: chunked\r\n")),
         "400",
