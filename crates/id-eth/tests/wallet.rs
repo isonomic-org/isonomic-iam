@@ -242,21 +242,35 @@ fn a_node_cannot_show_a_computer_the_wallet_never_signed_for() {
     assert_eq!(read(2, &[logs[1].clone(), logs[0].clone()]), gap);
     assert_eq!(read(2, &[logs[0].clone(), logs[0].clone()]), gap);
 
-    // Another computer, key or number under the wallet's signature.
+    // Another computer, key or number under the wallet's signature is left
+    // out, and does not keep the account from being read.
     let signature = wallet().sign_admission(&second, &CONTRACT);
-    let forged = |edit: &dyn Fn(&mut Admission)| {
-        let mut other = second.clone();
-        edit(&mut other);
-        read(2, &[logs[0].clone(), log(&other, &signature)]).err()
+    let one = read(1, &logs[..1]).expect("an account");
+    let left_out = |admission: &Admission, signature: &[u8]| {
+        let logs = [logs[0].clone(), log(admission, signature)];
+        let account = read(2, &logs).expect("an account");
+        assert_eq!(account.computers(), one.computers());
+        assert_eq!((one.unverified(), account.unverified()), (0, 1));
+        let third = account.admit(key(3), vec![3], 5).expect("a computer");
+        assert_eq!(third.map(|a| a.sequence), Some(2));
+        // Alone it is no account.
+        let mut first = admission.clone();
+        first.sequence = 0;
+        let alone = read(1, &[log(&first, signature)]);
+        assert_eq!(alone, Err(WalletError::NotSigned));
     };
-    let not_signed = Some(WalletError::NotSigned);
-    assert_eq!(forged(&|_| ()), None);
-    assert_eq!(forged(&|a| a.device_key = key(3)), not_signed);
-    assert_eq!(forged(&|a| a.encryption_key = vec![3]), not_signed);
-    assert_eq!(forged(&|a| a.deadline += 1), not_signed);
+    let mut other = second.clone();
+    other.device_key = key(3);
+    left_out(&other, &signature);
+    let mut other = second.clone();
+    other.encryption_key = vec![3];
+    left_out(&other, &signature);
+    let mut other = second.clone();
+    other.deadline += 1;
+    left_out(&other, &signature);
     let stranger = EthKey::from_seed(&[8; 32]).sign_admission(&second, &CONTRACT);
-    let logs_by = [logs[0].clone(), log(&second, &stranger)];
-    assert_eq!(read(2, &logs_by).err(), not_signed);
+    left_out(&second, &stranger);
+    left_out(&second, &[&[0; 32], &signature[..]].concat());
     // The same signature in the forms a wallet's own code could take.
     let mut other_s = signature.clone();
     let s = k256::NonZeroScalar::try_from(&signature[32..64]).expect("a scalar");
@@ -273,8 +287,7 @@ fn a_node_cannot_show_a_computer_the_wallet_never_signed_for() {
         assert_eq!(read(2, &logs), Ok(account.clone()));
         let mut wrong = form.clone();
         wrong[5] ^= 1;
-        let logs = [logs[0].clone(), log(&second, &wrong)];
-        assert_eq!(read(2, &logs).err(), not_signed);
+        left_out(&second, &wrong);
     }
     // Signed for another chain.
     let elsewhere = Contract {
@@ -282,7 +295,7 @@ fn a_node_cannot_show_a_computer_the_wallet_never_signed_for() {
         ..CONTRACT
     };
     let there = WalletAccount::read(wallet().address(), &elsewhere, &answers(&word(2), &logs));
-    assert_eq!(there.err(), not_signed);
+    assert_eq!(there, Err(WalletError::NotSigned));
 }
 
 #[test]

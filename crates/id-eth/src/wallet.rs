@@ -23,9 +23,9 @@
 //!
 //! Signatures are checked against the wallet's own key, in whichever form
 //! they were sent: a wallet with code can take more forms than the contract
-//! itself, and anyone can bring a signature in another one. A signature that
-//! the key did not make, and only a wallet's code vouches for, is refused, and
-//! with it the account, since only the chain can check that.
+//! itself, and anyone can bring a signature in another one. Where only a
+//! wallet's code vouches for a signature, the chain alone can check it. Such
+//! an admission is left out and counted in [`WalletAccount::unverified`].
 
 use crate::admission::{
     number, right, scheme, Admission, Commit, Contract, GenesisRecord, Key, Word,
@@ -48,8 +48,7 @@ pub enum WalletError {
     /// The logs do not hold every admission the contract counted. A node can
     /// be a block behind itself, so ask again.
     Incomplete,
-    /// An admission the wallet's own key did not sign, though the wallet's
-    /// code may have vouched for it.
+    /// There are admissions, and the wallet's own key signed none of them.
     NotSigned,
     /// An admission for another account of the wallet than the first one.
     OtherGenesis,
@@ -72,7 +71,7 @@ impl fmt::Display for WalletError {
         f.write_str(match self {
             WalletError::BadLog => "not an admission to this account",
             WalletError::Incomplete => "an admission to the account is missing",
-            WalletError::NotSigned => "the wallet did not sign an admission",
+            WalletError::NotSigned => "the wallet did not sign the admission",
             WalletError::OtherGenesis => "an admission is for another account",
             WalletError::OtherEncryptionKey => "the computer has another encryption key",
             WalletError::BadRecord => "the wallet's account cannot start from this record",
@@ -117,6 +116,7 @@ pub struct WalletAccount {
     wallet: Address,
     genesis: Option<[u8; 32]>,
     computers: Vec<Computer>,
+    unverified: usize,
     next: u64,
 }
 
@@ -126,7 +126,7 @@ impl WalletAccount {
     /// # Errors
     ///
     /// [`WalletError`] unless the logs are exactly the admissions counted,
-    /// each signed by the wallet, and nothing else holds its computers.
+    /// the wallet signed one of them, and nothing else holds its computers.
     pub fn read(
         wallet: Address,
         admissions: &Contract,
@@ -141,6 +141,7 @@ impl WalletAccount {
             wallet,
             genesis: None,
             computers: Vec::new(),
+            unverified: 0,
             next: 0,
         };
         for log in answers.logs {
@@ -150,12 +151,17 @@ impl WalletAccount {
             }
             let digest = admission.digest(admissions);
             if !admission.is_well_formed() || signer(&digest, &signature) != Some(wallet) {
-                return Err(WalletError::NotSigned);
+                account.unverified += 1;
+            } else {
+                account.add(admission)?;
             }
-            account.add(admission)?;
+            account.next = account.next.saturating_add(1);
         }
         if account.next != next {
             return Err(WalletError::Incomplete);
+        }
+        if account.unverified > 0 && account.genesis.is_none() {
+            return Err(WalletError::NotSigned);
         }
         Ok(account)
     }
@@ -174,7 +180,6 @@ impl WalletAccount {
                 encryption_key: admission.encryption_key,
             }),
         }
-        self.next = admission.sequence.saturating_add(1);
         Ok(())
     }
 
@@ -189,6 +194,13 @@ impl WalletAccount {
     #[must_use]
     pub fn computers(&self) -> &[Computer] {
         &self.computers
+    }
+
+    /// How many admissions the wallet's own key did not sign, as far as can
+    /// be told here. Their computers are not among [`Self::computers`].
+    #[must_use]
+    pub fn unverified(&self) -> usize {
+        self.unverified
     }
 
     /// The computer with this device key, if it is in the account.
