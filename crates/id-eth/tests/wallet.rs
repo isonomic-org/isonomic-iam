@@ -277,8 +277,11 @@ fn an_account_that_holds_its_own_computers_is_not_read_from_the_list() {
     let mut own = [0; 32];
     own[12..].copy_from_slice(&CONTRACT.address);
     assert_eq!(with(&own, &word(1)), Some(WalletError::RunsAccountCode));
-    assert_eq!(with(&[], &word(1)), None);
-    assert_eq!(with(&word(1), &word(1)), None);
+    // Code that takes its admissions from another contract is no different.
+    assert_eq!(with(&word(1), &word(1)), Some(WalletError::RunsAccountCode));
+    for other in [&[][..], &word(0), &[1; 32], &[0; 31]] {
+        assert_eq!(with(other, &word(1)), None);
+    }
     // No count, or none that a contract can give.
     assert_eq!(with(&[], &[]), Some(WalletError::Incomplete));
     assert_eq!(with(&[], &[1; 32]), Some(WalletError::Incomplete));

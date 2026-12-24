@@ -119,7 +119,8 @@ impl LocalChain {
         let own_admissions = match call(wallet, &wallet::own_admissions_call()) {
             Ok(answer) => unhex(&answer)?,
             // The wallet's address has code, and not the account contract's.
-            Err(ChainError::Refused(_)) => Vec::new(),
+            // A node that has not got the block fails the next call too.
+            Err(ChainError::Refused(_) | ChainError::Failed(_)) => Vec::new(),
             Err(e) => return Err(e),
         };
         let next = wallet::next_sequence_call(wallet);

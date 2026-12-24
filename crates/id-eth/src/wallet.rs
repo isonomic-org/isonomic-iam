@@ -126,7 +126,9 @@ impl WalletAccount {
         admissions: &Contract,
         answers: &Answers<'_>,
     ) -> Result<Self, WalletError> {
-        if answers.own_admissions == right(&admissions.address) {
+        // Whichever contract it names, the list read here is not the account.
+        let names_one = |word: &Word| word[..12] == [0; 12] && word[12..] != [0; 20];
+        if answers.own_admissions.try_into().is_ok_and(names_one) {
             return Err(WalletError::RunsAccountCode);
         }
         let next = answers.next_sequence.try_into().ok();
