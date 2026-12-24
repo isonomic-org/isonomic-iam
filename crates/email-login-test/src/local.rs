@@ -4,9 +4,8 @@
 //! The app's side of the connection.
 
 use crate::frame;
-use crate::wallets::{read, Ask, Told, WalletLogError};
+use crate::wallets::{self, WalletLogError};
 use iam_email_login::{Service, Unreachable};
-use id_core::from_cbor;
 use id_core::log::Log;
 use id_eth::Address;
 use std::io;
@@ -37,17 +36,6 @@ impl LocalService {
         frame::read(&mut stream)
     }
 
-    fn wallet(self, ask: &Ask) -> Result<Told, WalletLogError> {
-        let request = ask.encode()?;
-        let answer = self
-            .ask(&request)
-            .map_err(|_| WalletLogError::Unreachable)?;
-        match from_cbor(&answer).map_err(|_| WalletLogError::Malformed)? {
-            Told::Refused(why) => Err(why),
-            told => Ok(told),
-        }
-    }
-
     /// Leaves a wallet account's key log with the test program: once its
     /// wallet is bound as the owner, and again after every new entry, the
     /// one that signs this computer out included. The same log may be sent
@@ -57,10 +45,7 @@ impl LocalService {
     ///
     /// [`WalletLogError`], with nothing kept.
     pub fn keep_wallet_log(&mut self, log: &Log) -> Result<(), WalletLogError> {
-        match self.wallet(&Ask::Keep(log.entries().to_vec()))? {
-            Told::Kept => Ok(()),
-            _ => Err(WalletLogError::Malformed),
-        }
+        wallets::keep(log, |ask| self.ask(ask).ok())
     }
 
     /// The key log of the account `wallet` owns, verified here, or `None`
@@ -73,10 +58,7 @@ impl LocalService {
     ///
     /// [`WalletLogError`].
     pub fn wallet_log(&mut self, wallet: &Address) -> Result<Option<Log>, WalletLogError> {
-        match self.wallet(&Ask::Read(*wallet))? {
-            Told::Log(entries) => entries.map(|e| read(e, wallet)).transpose(),
-            _ => Err(WalletLogError::Malformed),
-        }
+        wallets::fetch(wallet, |ask| self.ask(ask).ok())
     }
 }
 
