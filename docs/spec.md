@@ -6,8 +6,8 @@ IDs and the decision they must produce; every later version must still
 decode and verify them to the same answers (`crates/id-check/tests/vectors.rs`).
 `vectors/crosscheck.py`, sharing no code with the crates, checks every line
 under `vectors/` against this document (`crates/id-check/tests/crosscheck.rs`).
-A change to a format, the ID rule or the check function needs the label
-`needs-master`.
+A change to a format, the ID rule or the check function needs a
+maintainer's review.
 
 One rule changed after the freeze, on 6 Dec 2026, with no new version number
 because nothing had shipped on version 1: a rotation key committed under both
