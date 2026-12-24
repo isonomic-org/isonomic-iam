@@ -52,8 +52,8 @@ CI also runs `cargo deny` (`deny.toml`), a build on the workspace's
 
 - One task per branch and pull request. Merge when every check is green.
 - The ID format, the grant format and the check function are shared
-  contracts. Once frozen, a change to any of them gets the label
-  `needs-master`.
+  contracts. Once frozen, a change to any of them needs a maintainer's
+  review.
 - Every source and doc file stays under 20 KB.
 - Cryptography comes from audited libraries. No primitive is written here,
   with one exception that no crate is built from: `vectors/crosscheck.py`
