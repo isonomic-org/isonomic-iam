@@ -22,6 +22,7 @@ const TEXT = {
   account: "This computer cannot join this wallet's account as the chain has it now. Try again, or start again in the app.",
   keeps_own_keys: "This wallet's account manages its computers itself, which this test build cannot do. Use another wallet.",
   not_known: "Your wallet signed, and the chain has not answered. The computer may be in your account already. Connect the same wallet again to find out.",
+  failed: "The test chain could not do this. You can try again. It says:",
   chain: "The test chain on this computer does not answer. Check that it runs, then try again.",
   again: "That did not work. You can try again.",
   over: "This sign-in is over. Start again in the app.",
@@ -33,15 +34,17 @@ const at = (id) => document.getElementById(id);
 const wallets = at("wallets");
 const cancel = at("cancel");
 
-function say(word) {
+function say(word, why) {
   if (over) return;
   const said = at("said");
-  said.textContent = TEXT[word] ?? TEXT.again;
+  said.textContent = [TEXT[word] ?? TEXT.again, why].filter(Boolean).join(" ");
   said.dataset.said = word;
 }
 
 /** A word that TEXT has, as an error. */
-class Problem extends Error {}
+class Problem extends Error {
+  why;
+}
 
 /** Asks the app. */
 async function app(step, body = {}) {
@@ -58,7 +61,7 @@ async function app(step, body = {}) {
     await new Promise((later) => setTimeout(later, 500));
     return app(step, body);
   }
-  if (answer.error) throw new Problem(answer.error);
+  if (answer.error) throw Object.assign(new Problem(answer.error), { why: answer.why });
   return answer;
 }
 
@@ -145,7 +148,7 @@ async function start(provider) {
     // What became of a cancelled one is told below.
     if (cancelling) return;
     if (word === "over" || word === "unknown") end(word);
-    else say(word);
+    else say(word, e.why);
   } finally {
     busy = false;
     for (const button of [...buttons, cancel]) button.disabled = cancelling;

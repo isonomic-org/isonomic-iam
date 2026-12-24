@@ -309,8 +309,9 @@ impl Session {
         let state = self.state();
         match state.outcome {
             None => {}
+            Some(Outcome::SignedIn { .. }) => return Err(Problem::Done),
             Some(Outcome::Unknown { .. }) => return Err(Problem::Unknown),
-            Some(_) => return Err(Problem::Over),
+            Some(Outcome::Cancelled) => return Err(Problem::Over),
         }
         if state.sending {
             return Err(Problem::Sending);
@@ -319,9 +320,6 @@ impl Session {
     }
 
     fn cancel(&self) -> Result<Value, Problem> {
-        if let Some(Outcome::SignedIn { .. }) = self.state().outcome {
-            return Ok(json!({"signed_in": true}));
-        }
         Ok(match self.stop(self.going_on()?) {
             Outcome::SignedIn { .. } => json!({"signed_in": true}),
             Outcome::Cancelled => json!({}),
@@ -331,9 +329,6 @@ impl Session {
 
     /// What the wallet the person connected has to sign.
     fn wallet(&self, body: &Value) -> Result<Value, Problem> {
-        if let Some(Outcome::SignedIn { .. }) = self.state().outcome {
-            return Ok(json!({"signed_in": true}));
-        }
         let mut state = self.going_on()?;
         state.asked = None;
         state.attempt += 1;
@@ -427,6 +422,8 @@ fn calm<T>(ask: impl FnOnce() -> Result<T, ChainError>) -> Result<T, ChainError>
 /// Why a step on the page did not work.
 enum Problem {
     Over,
+    /// None: the computer is in already, maybe from another tab.
+    Done,
     /// Over, and the computer may be in the account.
     Unknown,
     Sending,
@@ -450,9 +447,11 @@ impl From<WalletError> for Problem {
     }
 }
 
-/// The word the page has a text for.
+/// The word the page has a text for, or what else it needs to know.
 fn problem(problem: &Problem) -> Value {
     let word = match problem {
+        Problem::Done => return json!({"signed_in": true}),
+        Problem::Chain(ChainError::Failed(why)) => return json!({"error": "failed", "why": why}),
         Problem::Over => "over",
         Problem::Unknown => "unknown",
         Problem::Sending => "sending",

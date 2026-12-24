@@ -27,8 +27,8 @@ struct Made {
     taken: Mutex<Vec<(Admission, Vec<u8>)>>,
     /// Takes an admission and loses the answer.
     forgets: AtomicBool,
-    /// Does not answer once.
-    is_gone: AtomicBool,
+    /// Says no once.
+    fails: AtomicBool,
     /// Breaks off instead of an answer.
     breaks: AtomicBool,
     /// Somebody brought a good signature.
@@ -102,8 +102,8 @@ impl Chain for MadeUp {
         if !admission.is_signed(&CONTRACT, signature) {
             return Err(WalletError::NotSigned.into());
         }
-        if self.0.is_gone.swap(false, Ordering::SeqCst) {
-            return Err(ChainError::NoNode);
+        if self.0.fails.swap(false, Ordering::SeqCst) {
+            return Err(ChainError::Failed("no money".into()));
         }
         assert!(!self.0.breaks.load(Ordering::SeqCst), "it breaks off");
         self.0.asked.store(true, Ordering::SeqCst);
@@ -272,6 +272,7 @@ fn a_wallet_signs_in_a_first_and_a_second_computer() {
     // The page may have been loaded again meanwhile.
     assert_eq!(page.connect(), json!({"signed_in": true}));
     assert_eq!(page.post("cancel", &json!({})), json!({"signed_in": true}));
+    assert_eq!(page.bring(&good), json!({"signed_in": true}));
     let outcome = sign_in.wait(SOON);
     let Outcome::SignedIn { wallet, account } = &outcome else {
         panic!("{outcome:?}");
@@ -338,9 +339,10 @@ fn a_signature_that_was_sent_is_never_called_cancelled() {
 
     // Nothing was sent, so another wallet can go on.
     let chain = MadeUp::default();
-    chain.0.is_gone.store(true, Ordering::SeqCst);
+    chain.0.fails.store(true, Ordering::SeqCst);
     let (sign_in, page, signature) = sent(&chain);
-    assert_eq!(page.bring(&signature), json!({"error": "chain"}));
+    let no = json!({"error": "failed", "why": "no money"});
+    assert_eq!(page.bring(&signature), no);
     let other = Page::open(&sign_in, &[2; 32]);
     assert_eq!(other.connect()["first"], true);
     assert_eq!(sign_in.wait(NOW), Outcome::Cancelled);
