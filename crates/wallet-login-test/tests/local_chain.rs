@@ -6,9 +6,11 @@
 
 use id_core::{KeyAlg, PublicKey};
 use id_eth::admission::{Admission, Commit, Contract, GenesisRecord, Key, Kind};
-use id_eth::wallet::WalletError;
+use id_eth::wallet::{WalletAccount, WalletError};
 use id_eth::EthKey;
 use id_keys::{KeyStore, MemoryKeyStore};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use wallet_login_test::{ChainError, LocalChain};
@@ -118,12 +120,108 @@ fn a_wallet_signs_in_two_computers() {
         (Some(&first_seal), Some(&second_seal))
     );
 
+    // Two computers signed for at the same time: one of them comes too late.
+    let place = |account: &WalletAccount| {
+        let (key, seal) = computer();
+        let place = account.admit(key, seal, soon()).expect("a computer");
+        place.expect("an account")
+    };
+    let wallet_two = EthKey::generate();
+    let (key, seal) = computer();
+    let empty = chain.account(&wallet_two.address()).expect("nothing yet");
+    let begin = empty.start(&self::record(&wallet_two, &key), seal, soon());
+    let begin = begin.expect("a start");
+    let signed = |a: &Admission| wallet_two.sign_admission(a, chain.contract());
+    let begun = chain.admit(&begin, &signed(&begin)).expect("signed in");
+    let both = [place(&begun), place(&begun)];
+    let answers: Vec<_> = std::thread::scope(|scope| {
+        let (chain, signed) = (&chain, &signed);
+        let send = |a| scope.spawn(move || chain.admit(a, &signed(a)));
+        let sending: Vec<_> = both.iter().map(send).collect();
+        let done = sending.into_iter().map(|s| s.join().expect("an answer"));
+        done.collect()
+    });
+    let taken = answers.iter().filter(|a| a.is_ok()).count();
+    let late = |a: &&Result<_, _>| matches!(a, Err(ChainError::Refused(_)));
+    assert_eq!((taken, answers.iter().filter(late).count()), (1, 1));
+
+    // Two wallets at the same time: the sender's number fits one only, and
+    // the other is sent anew.
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let (wallet, (key, seal)) = (EthKey::generate(), computer());
+                let empty = chain.account(&wallet.address()).expect("nothing yet");
+                let start = empty.start(&self::record(&wallet, &key), seal, soon());
+                let start = start.expect("a start");
+                let signature = wallet.sign_admission(&start, chain.contract());
+                let account = chain.admit(&start, &signature).expect("signed in");
+                assert_eq!(account.computers().len(), 1);
+            });
+        }
+    });
+
     // Sent again it changes nothing, and the first computer sees both.
     assert_eq!(chain.admit(&join, &sign(&join)), Ok(two.clone()));
     assert_eq!(chain.account(&me), Ok(two));
     // Nobody else's account changed.
     let stranger = chain.account(&EthKey::generate().address());
     assert_eq!(stranger.expect("nothing").computers().len(), 0);
+}
+
+/// A node that passes everything on but takes no transaction.
+fn unwilling(node: u16) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().expect("an address").port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.expect("a call");
+            let mut request = vec![0; 1 << 20];
+            let mut read = 0;
+            let text = loop {
+                read += stream.read(&mut request[read..]).expect("a request");
+                let text = String::from_utf8_lossy(&request[..read]).into_owned();
+                if text.ends_with('}') {
+                    break text;
+                }
+            };
+            let mut answer = String::from(
+                "HTTP/1.0 200 OK\r\n\r\n{\"error\":{\"code\":-32000,\"message\":\"no thanks\"}}",
+            );
+            if !text.contains("eth_sendRawTransaction") {
+                let mut to = TcpStream::connect(("127.0.0.1", node)).expect("the node");
+                to.write_all(text.as_bytes()).expect("passed on");
+                answer.clear();
+                to.read_to_string(&mut answer).expect("an answer");
+            }
+            stream.write_all(answer.as_bytes()).expect("answered");
+        }
+    });
+    port
+}
+
+#[test]
+#[ignore = "needs a chain on this computer; see README.md"]
+fn a_node_that_takes_nothing_says_so() {
+    let file = std::env::var_os("ISONOMIC_DEVNET").expect("ISONOMIC_DEVNET names devnet.json");
+    let text = std::fs::read_to_string(file).expect("the file");
+    let mut devnet: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    let node = devnet["l2"]["rpc"].as_str().expect("a node");
+    let port = node.trim_end_matches('/').rsplit(':').next();
+    let port = unwilling(port.and_then(|p| p.parse().ok()).expect("a port"));
+    devnet["l2"]["rpc"] = format!("http://127.0.0.1:{port}").into();
+    let file = std::env::temp_dir().join(format!("unwilling-{port}.json"));
+    std::fs::write(&file, devnet.to_string()).expect("a file");
+    let chain = LocalChain::open(&file).expect("the chain");
+    std::fs::remove_file(&file).expect("cleaned up");
+
+    let (wallet, (key, seal)) = (EthKey::generate(), computer());
+    let empty = chain.account(&wallet.address()).expect("nothing yet");
+    let start = empty.start(&record(&wallet, &key), seal, soon());
+    let start = start.expect("a start");
+    let signature = wallet.sign_admission(&start, chain.contract());
+    let answer = chain.admit(&start, &signature);
+    assert_eq!(answer, Err(ChainError::Failed("no thanks".into())));
 }
 
 #[test]

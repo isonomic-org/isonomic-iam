@@ -24,6 +24,10 @@ impl Rpc {
         Rpc { port }
     }
 
+    pub fn address(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
     /// The answer to a call, or what the node said against it.
     pub fn ask(&self, method: &str, params: &Value) -> Result<Value, ChainError> {
         let ask = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});

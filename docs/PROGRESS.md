@@ -1,5 +1,14 @@
 # Progress
 
+## 24 Dec 2026, a wallet signs in from the browser, on a test chain
+
+- `wallet-login-test` has `SignIn`: an app opens a page that only this
+  computer serves, the person connects the wallet they have in the browser,
+  and it signs once. The app makes what is signed, brings it to the chain and
+  checks the chain afterwards. No other service is involved.
+- Tried in a real browser with a made-up wallet, against the contracts on a
+  chain on this computer. No wallet people use has been tried with it yet.
+
 ## 24 Dec 2026, a wallet's own account on a chain on this computer
 
 - `id_eth::wallet` makes the first admission of a wallet's own account and the
