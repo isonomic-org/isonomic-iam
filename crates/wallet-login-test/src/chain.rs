@@ -17,6 +17,8 @@ use std::time::Duration;
 /// How often to look for a transaction, and how many times.
 const LOOK: Duration = Duration::from_millis(250);
 const LOOKS: usize = 120;
+/// How many blocks to ask for logs of at once: nodes refuse too many.
+const BLOCKS: usize = 50_000;
 
 /// Why the chain on this computer did not do what was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,33 +118,37 @@ impl LocalChain {
             let ask = json!({"to": hex(to), "data": hex(data)});
             self.rpc.ask("eth_call", &json!([ask, block]))
         };
+        let code = self.rpc.ask("eth_getCode", &json!([hex(wallet), block]))?;
         let own_admissions = match call(wallet, &wallet::own_admissions_call()) {
+            _ if unhex(&code)?.is_empty() => Vec::new(),
             Ok(answer) => unhex(&answer)?,
-            // The wallet's address has code, and not the account contract's.
-            // A node that has not got the block fails the next call too.
-            Err(ChainError::Refused(_) | ChainError::Failed(_)) => Vec::new(),
+            // Code, and not the account contract's. Any other failure says
+            // nothing about the code, so it is one here too.
+            Err(ChainError::Refused(_)) => Vec::new(),
             Err(e) => return Err(e),
         };
         let next = wallet::next_sequence_call(wallet);
         let next = unhex(&call(&self.contract.address, &next)?)?;
         let topics = wallet::log_topics(wallet).map(|topic| hex(&topic));
-        let filter = json!({
-            "address": hex(&self.contract.address),
-            "topics": topics,
-            "fromBlock": "0x0",
-            "toBlock": block,
-        });
-        let logs = self.rpc.ask("eth_getLogs", &json!([filter]))?;
-        let logs: Result<Vec<Log>, ChainError> = logs
-            .as_array()
-            .ok_or(ChainError::BadAnswer)?
-            .iter()
-            .map(log)
-            .collect();
+        let last = quantity(&block)?;
+        let mut logs = Vec::new();
+        for from in (0..=last).step_by(BLOCKS) {
+            let to = last.min(from + BLOCKS as u64 - 1);
+            let filter = json!({
+                "address": hex(&self.contract.address),
+                "topics": topics,
+                "fromBlock": format!("{from:#x}"),
+                "toBlock": format!("{to:#x}"),
+            });
+            let some = self.rpc.ask("eth_getLogs", &json!([filter]))?;
+            for value in some.as_array().ok_or(ChainError::BadAnswer)? {
+                logs.push(log(value)?);
+            }
+        }
         let answers = Answers {
             own_admissions: &own_admissions,
             next_sequence: &next,
-            logs: &logs?,
+            logs: &logs,
         };
         Ok(WalletAccount::read(*wallet, &self.contract, &answers)?)
     }
@@ -170,10 +176,12 @@ impl LocalChain {
             .rpc
             .ask("eth_getTransactionCount", &json!([from, "pending"]))?;
         let price = quantity(&self.rpc.ask("eth_gasPrice", &json!([]))?)?;
+        let tip = quantity(&self.rpc.ask("eth_maxPriorityFeePerGas", &json!([]))?)?;
         let terms = Terms {
             chain_id: self.contract.chain_id,
             nonce: quantity(&nonce)?,
-            fee: price.saturating_mul(2),
+            tip,
+            fee: price.saturating_mul(2).saturating_add(tip),
             gas: gas.saturating_add(gas / 4),
         };
         let raw = signed(&terms, &self.contract.address, &data);

@@ -214,9 +214,16 @@ fn an_account_starts_once_and_from_a_good_record() {
     empty.next.push(Commit::Recovery([0; 32]));
     assert_eq!(none.start(&empty, vec![1], 5), bad);
 
+    // Keys the contract would refuse are not put before the wallet.
+    let keys = Err(WalletError::BadKeys);
+    assert_eq!(none.start(&record(), vec![], 5), keys);
+    assert_eq!(none.start(&record(), vec![1; 2049], 5), keys);
+
     let (first, _) = two();
     let one = read(1, &[signed(&first)]).expect("an account");
     assert_eq!(one.genesis(), record().genesis(Some(&first.wallet)).ok());
+    let off = PublicKey::new(KeyAlg::P256, vec![4; 65]).expect("the length");
+    assert_eq!(one.admit(off, vec![1], 5), Err(WalletError::BadKeys));
     let again = one.start(&record(), vec![1], 5);
     assert_eq!(again, Err(WalletError::HasAccount));
 }
@@ -251,6 +258,25 @@ fn a_node_cannot_show_a_computer_the_wallet_never_signed_for() {
     let stranger = EthKey::from_seed(&[8; 32]).sign_admission(&second, &CONTRACT);
     let logs_by = [logs[0].clone(), log(&second, &stranger)];
     assert_eq!(read(2, &logs_by).err(), not_signed);
+    // The same signature in the forms a wallet's own code could take.
+    let mut other_s = signature.clone();
+    let s = k256::NonZeroScalar::try_from(&signature[32..64]).expect("a scalar");
+    other_s[32..64].copy_from_slice(&(-*s).to_bytes());
+    other_s[64] = 27 + 28 - signature[64];
+    let mut short = signature[..64].to_vec();
+    short[32] |= (signature[64] - 27) << 7;
+    let mut from_zero = signature.clone();
+    from_zero[64] -= 27;
+    let mut from_zero_other_s = other_s.clone();
+    from_zero_other_s[64] -= 27;
+    for form in [&other_s, &short, &from_zero, &from_zero_other_s] {
+        let logs = [logs[0].clone(), log(&second, form)];
+        assert_eq!(read(2, &logs), Ok(account.clone()));
+        let mut wrong = form.clone();
+        wrong[5] ^= 1;
+        let logs = [logs[0].clone(), log(&second, &wrong)];
+        assert_eq!(read(2, &logs).err(), not_signed);
+    }
     // Signed for another chain.
     let elsewhere = Contract {
         chain_id: 1,

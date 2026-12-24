@@ -20,15 +20,18 @@
 //! wallet never signed for. It can hide one, or show one whose admission the
 //! wallet signed and the chain never took: ask a node that you trust.
 //!
-//! Signatures are checked against the wallet's own key. One that only a
-//! wallet's code vouches for is refused, and with it the account, since only
-//! the chain can check that.
+//! Signatures are checked against the wallet's own key, in whichever form
+//! they were sent: a wallet with code can take more forms than the contract
+//! itself, and anyone can bring a signature in another one. A signature that
+//! the key did not make, and only a wallet's code vouches for, is refused, and
+//! with it the account, since only the chain can check that.
 
 use crate::admission::{
     number, right, scheme, Admission, Commit, Contract, GenesisRecord, Key, Word,
 };
-use crate::{keccak256, Address};
+use crate::{keccak256, recover_hash, Address};
 use id_core::{KeyAlg, PublicKey, Timestamp};
+use k256::ecdsa::Signature;
 use std::fmt;
 
 const ADMITTED: &str = "Admitted(address,address,bytes32,uint64,bytes32,bytes,bytes,uint64,bytes)";
@@ -54,6 +57,8 @@ pub enum WalletError {
     /// The first record is none an account at the wallet's address can start
     /// from, or does not name the wallet as its login.
     BadRecord,
+    /// A device key or an encryption key the contract does not take.
+    BadKeys,
     /// The wallet has an account, so it cannot start one.
     HasAccount,
     /// The address runs the account contract's code, which holds the
@@ -70,6 +75,7 @@ impl fmt::Display for WalletError {
             WalletError::OtherGenesis => "an admission is for another account",
             WalletError::OtherEncryptionKey => "the computer has another encryption key",
             WalletError::BadRecord => "the wallet's account cannot start from this record",
+            WalletError::BadKeys => "the contract does not take the computer's keys",
             WalletError::HasAccount => "the wallet has an account already",
             WalletError::RunsAccountCode => "the account's own code holds its computers",
         })
@@ -144,7 +150,8 @@ impl WalletAccount {
             if admission.sequence != account.next {
                 return Err(WalletError::Incomplete);
             }
-            if !admission.is_signed(admissions, &signature) {
+            let digest = admission.digest(admissions);
+            if !admission.is_well_formed() || signer(&digest, &signature) != Some(wallet) {
                 return Err(WalletError::NotSigned);
             }
             account.add(admission)?;
@@ -203,7 +210,8 @@ impl WalletAccount {
     ///
     /// [`WalletError::HasAccount`], or [`WalletError::BadRecord`] for a
     /// record the account contract would refuse, or in which the wallet is
-    /// not the login or the signer is no computer.
+    /// not the login or the signer is no computer. [`WalletError::BadKeys`]
+    /// for an encryption key the contract does not take.
     pub fn start(
         &self,
         record: &GenesisRecord,
@@ -217,7 +225,7 @@ impl WalletAccount {
         let genesis = record.genesis(Some(&self.wallet));
         match (genesis, &record.signer) {
             (Ok(genesis), Key::Public(key)) if record.next.contains(&login) => {
-                Ok(self.admission(genesis, key.clone(), encryption_key, deadline))
+                self.admission(genesis, key.clone(), encryption_key, deadline)
             }
             _ => Err(WalletError::BadRecord),
         }
@@ -229,7 +237,8 @@ impl WalletAccount {
     /// # Errors
     ///
     /// [`WalletError::OtherEncryptionKey`] for a computer that is there with
-    /// another one, which the contract refuses.
+    /// another one, and [`WalletError::BadKeys`] for keys of a wrong shape,
+    /// which the contract refuses.
     pub fn admit(
         &self,
         device_key: PublicKey,
@@ -241,7 +250,7 @@ impl WalletAccount {
             return Err(WalletError::OtherEncryptionKey);
         }
         let admission = |genesis| self.admission(genesis, device_key, encryption_key, deadline);
-        Ok(self.genesis.map(admission))
+        self.genesis.map(admission).transpose()
     }
 
     fn admission(
@@ -250,8 +259,8 @@ impl WalletAccount {
         device_key: PublicKey,
         encryption_key: Vec<u8>,
         deadline: Timestamp,
-    ) -> Admission {
-        Admission {
+    ) -> Result<Admission, WalletError> {
+        let admission = Admission {
             account: self.wallet,
             wallet: self.wallet,
             genesis,
@@ -259,7 +268,9 @@ impl WalletAccount {
             encryption_key,
             sequence: self.next,
             deadline,
-        }
+        };
+        let taken = admission.is_well_formed();
+        taken.then_some(admission).ok_or(WalletError::BadKeys)
     }
 }
 
@@ -309,6 +320,23 @@ pub fn admit_call(admission: &Admission, signature: &[u8]) -> Vec<u8> {
         &padded(signature),
     ]
     .concat()
+}
+
+/// The address whose key signed `digest`, from a signature of 65 bytes with
+/// either `s`, or of 64 bytes (EIP-2098).
+fn signer(digest: &[u8; 32], signature: &[u8]) -> Option<Address> {
+    let mut whole = signature.to_vec();
+    if whole.len() == 64 {
+        whole.push(27 + (whole[32] >> 7));
+        whole[32] &= 0x7f;
+    }
+    let parsed = Signature::from_slice(whole.get(..64)?).ok()?;
+    if let Some(low) = parsed.normalize_s() {
+        whole[..64].copy_from_slice(&low.to_bytes());
+        // The other `s` goes with the other of the two keys.
+        *whole.get_mut(64)? ^= if whole[64] >= 27 { 7 } else { 1 };
+    }
+    recover_hash(digest, &whole)
 }
 
 fn selector(function: &str) -> [u8; 4] {

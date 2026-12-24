@@ -161,7 +161,7 @@ impl Admission {
 
     /// Whether the contract can take the two addresses, the keys and the
     /// genesis. It opens an account only at its wallet's own address.
-    fn is_well_formed(&self) -> bool {
+    pub(crate) fn is_well_formed(&self) -> bool {
         let key = match self.device_key.alg {
             KeyAlg::Ed25519 => self.device_key.has_valid_len(),
             KeyAlg::P256 => is_p256(&self.device_key),

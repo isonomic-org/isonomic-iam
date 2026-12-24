@@ -29,6 +29,8 @@ pub fn sender_address() -> Address {
 pub struct Terms {
     pub chain_id: u64,
     pub nonce: u64,
+    /// What the block's maker gets of it.
+    pub tip: u64,
     /// The most to pay for one unit of gas.
     pub fee: u64,
     pub gas: u64,
@@ -39,7 +41,7 @@ pub fn signed(terms: &Terms, to: &Address, data: &[u8]) -> Vec<u8> {
     let fields = [
         integer(&terms.chain_id.to_be_bytes()),
         integer(&terms.nonce.to_be_bytes()),
-        integer(&[]),
+        integer(&terms.tip.to_be_bytes()),
         integer(&terms.fee.to_be_bytes()),
         integer(&terms.gas.to_be_bytes()),
         string(to),
