@@ -130,7 +130,8 @@ describe("admission", () => {
     const s = secp256k1.Point.CURVE().n - BigInt(`0x${sig.slice(66, 130)}`);
     const high = `${sig.slice(0, 66)}${s.toString(16).padStart(64, "0")}${(55 - last).toString(16)}`;
     assert.equal(recoverSigner(a, high), w.address);
-    assert.throws(() => contractForm(high));
+    assert.equal(contractForm(high), sig);
+    assert.equal(contractForm(sig), sig);
     assert.throws(() => contractForm("0x1234"));
   });
 
@@ -369,7 +370,9 @@ describe("the relay over HTTP", () => {
     const body = {
       accounts: [
         { account, wallet, genesis: `0x${"0a".repeat(32)}`, next_sequence: "4", label: "Home" },
-        { account: wallet, wallet, genesis: `0x${"0b".repeat(32)}`, next_sequence: "0" },
+        { account: wallet, wallet, genesis: `0x${"0b".repeat(32)}`, next_sequence: "1" },
+        // Not opened yet.
+        { account, wallet, genesis: null, next_sequence: "0" },
       ],
     };
     const seen: { url: string }[] = [];
@@ -377,7 +380,7 @@ describe("the relay over HTTP", () => {
     assert.equal(seen[0]!.url, `https://relay.test/v1/accounts?wallet=${wallet}`);
     assert.deepEqual(list, [
       { account, wallet, genesis: new Uint8Array(32).fill(10), nextSequence: 4n, label: "Home" },
-      { account: wallet, wallet, genesis: new Uint8Array(32).fill(11), nextSequence: 0n },
+      { account: wallet, wallet, genesis: new Uint8Array(32).fill(11), nextSequence: 1n },
     ]);
   });
 

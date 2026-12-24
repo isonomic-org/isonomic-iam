@@ -166,7 +166,8 @@ an account whose next number is 0 is not offered.
 
 The EIP-712 domain is `name: "IsonomicAccountAdmissions"`, `version: "2"`,
 the chain ID and the contract (`verifyingContract`). The signature is handed
-over in the form the contract takes: 27 or 28 at the end and a low `s`.
+over in the form the contract takes: 27 or 28 at the end and a low `s`,
+whichever the wallet gave.
 
 A wallet that has no account yet is told so. Making one starts in the app,
 and how its first admission reaches the page is not built.
@@ -178,6 +179,7 @@ and changes with the relay, which is separate work:
 
 - `GET <relayUrl>/v1/accounts?wallet=0x…` returns
   `{"accounts": [{"account", "wallet", "genesis", "next_sequence", "label"?}]}`.
+  The page passes over an account whose `next_sequence` is `"0"`.
 - `POST <relayUrl>/v1/admissions` with `{"typed_data", "signature"}`. The
   same admission sent twice must succeed twice and count once, and a `4xx`
   other than `408` and `429` must mean it was not taken.

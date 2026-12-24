@@ -109,16 +109,19 @@ export function recoverSigner(a: Admission, signature: string): Address | null {
   }
 }
 
-/** The signature in the one form the contract takes: 27 or 28 at the end,
- * where some wallets put 0 or 1. Throws for one with a high `s`, which the
- * contract refuses. */
+/** The signature in the one form the contract takes, by the same signer: a
+ * low `s`, and 27 or 28 at the end. Some wallets give the other `s`, or 0
+ * or 1. */
 export function contractForm(signature: string): string {
   const sig = hexToBytes(strip0x(signature));
   if (sig.length !== 65) throw new Error("signature length");
-  if (secp256k1.Signature.fromBytes(sig.subarray(0, 64)).hasHighS())
-    throw new Error("signature with a high s");
-  if (sig[64]! < 27) sig[64] = sig[64]! + 27;
-  return `0x${bytesToHex(sig)}`;
+  let odd = sig[64]! >= 27 ? sig[64]! - 27 : sig[64]!;
+  const { r, s } = secp256k1.Signature.fromBytes(sig.subarray(0, 64));
+  const n = secp256k1.Point.CURVE().n;
+  const high = s > n / 2n;
+  if (high) odd ^= 1;
+  const low = new secp256k1.Signature(r, high ? n - s : s).toBytes("compact");
+  return `0x${bytesToHex(low)}${(27 + odd).toString(16)}`;
 }
 
 /** Recovers the address behind a 65-byte `r || s || v` signature over a hash. */

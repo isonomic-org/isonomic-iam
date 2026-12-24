@@ -34,7 +34,7 @@ export class RelayError extends Error {
 }
 
 export interface Relay {
-  /** The accounts `wallet` can sign admissions for. */
+  /** The accounts `wallet` can sign admissions for: those opened already. */
   accounts(wallet: Address): Promise<AccountChoice[]>;
   /** Hands over a signed admission. Resolves once the relay has taken it.
    * Handing over the same one again must resolve too: when an answer is
@@ -55,7 +55,10 @@ export class HttpRelay implements Relay {
     const res = await this.send(`/v1/accounts?wallet=${wallet}`, { method: "GET" });
     const body = (await res.json().catch(() => null)) as { accounts?: unknown } | null;
     if (!Array.isArray(body?.accounts)) throw new RelayError("unavailable");
-    return body.accounts.map((a: Record<string, unknown>) => {
+    // One that is not opened yet has no genesis to read, and the page takes
+    // none of those.
+    const opened = body.accounts.filter((a: Record<string, unknown> | null) => a?.next_sequence !== "0");
+    return opened.map((a: Record<string, unknown>) => {
       const { genesis, next_sequence: next } = a;
       if (!isAddress(a.account) || !isAddress(a.wallet)) throw new RelayError("unavailable");
       if (typeof genesis !== "string" || !/^0x[0-9a-f]{64}$/.test(genesis))
