@@ -315,11 +315,30 @@ fn a_signature_that_was_sent_is_never_called_cancelled() {
         chain.0.loses.store(true, Ordering::SeqCst);
         let (sign_in, page, signature) = sent(&chain);
         assert_eq!(page.bring(&signature), json!({"error": "chain"}));
+        // Two wallets can never both have let the computer in unseen.
+        let other = Page::open(&sign_in, &[2; 32]);
+        assert_eq!(other.connect(), json!({"error": "other_wallet"}));
         if ends_on_page {
             assert_eq!(page.post("cancel", &cancel), json!({"error": "unknown"}));
         }
         assert_eq!(sign_in.wait(NOW), Outcome::Unknown { wallet });
     }
+
+    // A chain that takes long to read holds nobody up.
+    let chain = MadeUp::default();
+    let sign_in = SignIn::start(chain.clone(), computer("Mac")).expect("a port");
+    let page = Page::open(&sign_in, &[1; 32]);
+    let held = chain.0.taken.lock().expect("a lock");
+    std::thread::scope(|scope| {
+        let connecting = scope.spawn(|| page.connect());
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!sign_in.is_over());
+        assert_eq!(page.post("cancel", &cancel), json!({}));
+        assert_eq!(sign_in.wait(SOON), Outcome::Cancelled);
+        drop(held);
+        let answer = connecting.join().expect("an answer");
+        assert_eq!(answer, json!({"error": "over"}));
+    });
 
     // The time is up while the chain is still at it.
     let chain = MadeUp::default();

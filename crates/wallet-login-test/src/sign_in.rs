@@ -121,12 +121,15 @@ pub enum Outcome {
 /// How far a sign-in is.
 #[derive(Default)]
 struct State {
+    /// Counts the wallets connected, so that only the last one is asked.
+    attempt: u64,
     /// What the wallet was last asked to sign.
     asked: Option<Admission>,
-    /// A signature is on its way to the chain. Until that is over, nothing
-    /// ends the sign-in.
+    /// A signature is on its way to the chain, or is being looked for there.
+    /// Until that is over, nothing ends the sign-in. The lock is free
+    /// meanwhile, as the chain can take long.
     sending: bool,
-    /// The wallet whose signature the chain may have.
+    /// The wallet whose signature the chain may have. No other is asked then.
     sent: Option<Address>,
     outcome: Option<Outcome>,
 }
@@ -207,8 +210,8 @@ impl SignIn {
         let waited = changed.wait_timeout_while(self.session.state(), limit, going_on);
         let (state, _) = waited.unwrap_or_else(PoisonError::into_inner);
         let state = changed.wait_while(state, |state| state.sending);
-        let mut state = state.unwrap_or_else(PoisonError::into_inner);
-        self.session.stop(&mut state)
+        self.session
+            .stop(state.unwrap_or_else(PoisonError::into_inner))
     }
 }
 
@@ -236,16 +239,23 @@ impl Session {
     }
 
     /// Ends the sign-in, if it has not ended yet, without another signature.
-    fn stop(&self, state: &mut State) -> Outcome {
-        let outcome = state.outcome.take().unwrap_or_else(|| match state.sent {
+    fn stop<'a>(&'a self, mut state: MutexGuard<'a, State>) -> Outcome {
+        let found = match state.sent.filter(|_| state.outcome.is_none()) {
             None => Outcome::Cancelled,
-            Some(wallet) => match self.chain.account(&wallet) {
-                Ok(account) if self.is_in(&account) => Outcome::SignedIn { wallet, account },
-                // The chain can still take it.
-                _ => Outcome::Unknown { wallet },
-            },
-        });
-        state.outcome = Some(outcome.clone());
+            Some(wallet) => {
+                state.sending = true;
+                drop(state);
+                let account = self.chain.account(&wallet);
+                state = self.state();
+                state.sending = false;
+                match account {
+                    Ok(account) if self.is_in(&account) => Outcome::SignedIn { wallet, account },
+                    // The chain can still take it.
+                    _ => Outcome::Unknown { wallet },
+                }
+            }
+        };
+        let outcome = state.outcome.get_or_insert(found).clone();
         self.changed.notify_all();
         outcome
     }
@@ -299,8 +309,7 @@ impl Session {
     }
 
     fn cancel(&self) -> Result<Value, Problem> {
-        let mut state = self.going_on()?;
-        Ok(match self.stop(&mut state) {
+        Ok(match self.stop(self.going_on()?) {
             Outcome::SignedIn { .. } => json!({"signed_in": true}),
             Outcome::Cancelled => json!({}),
             Outcome::Unknown { .. } => json!({"error": "unknown"}),
@@ -311,8 +320,18 @@ impl Session {
     fn wallet(&self, body: &Value) -> Result<Value, Problem> {
         let mut state = self.going_on()?;
         state.asked = None;
+        state.attempt += 1;
+        let attempt = state.attempt;
         let wallet: Address = fixed(&body["wallet"]).map_err(|_| Problem::Nonsense)?;
+        if state.sent.is_some_and(|sent| sent != wallet) {
+            return Err(Problem::OtherWallet);
+        }
+        drop(state);
         let account = self.chain.account(&wallet)?;
+        let mut state = self.going_on()?;
+        if state.attempt != attempt {
+            return Err(Problem::NotAsked);
+        }
         if self.is_in(&account) {
             // An answer from the chain was lost, and it had taken it.
             state.outcome = Some(Outcome::SignedIn { wallet, account });
@@ -385,6 +404,7 @@ impl Session {
 enum Problem {
     Over,
     Sending,
+    OtherWallet,
     NotAsked,
     /// The page sent no address or no signature.
     Nonsense,
@@ -409,6 +429,7 @@ fn problem(problem: &Problem) -> Value {
     let word = match problem {
         Problem::Over => "over",
         Problem::Sending => "sending",
+        Problem::OtherWallet => "other_wallet",
         Problem::NotAsked | Problem::Nonsense | Problem::Clock => "again",
         Problem::Chain(ChainError::Account(WalletError::KeepsOwnKeys)) => "keeps_own_keys",
         Problem::Chain(ChainError::Account(WalletError::NotSigned)) => "not_signed",

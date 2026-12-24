@@ -17,6 +17,7 @@ const TEXT = {
   declined: "Your wallet did not go on. Nothing was changed. You can try again.",
   wrong_chain: "Your wallet did not change to the test chain. Nothing was changed. You can try again.",
   not_signed: "That signature was not made by the wallet you connected. You can try again.",
+  other_wallet: "You signed with another wallet before, and the chain has not answered yet. Connect that one again, or cancel.",
   refused: "The chain did not take the signature. You can try again.",
   keeps_own_keys: "This wallet's account manages its computers itself, which this test build cannot do. Use another wallet.",
   chain: "The test chain on this computer does not answer. Check that it runs, then try again.",
