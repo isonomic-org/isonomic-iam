@@ -36,8 +36,9 @@ pub enum ChainError {
     Failed(String),
     /// No contract is where the file says.
     NoContract,
-    /// The transaction was sent but did not go through, or not in time.
-    NotDone,
+    /// The transaction was sent, and whether the chain took it is not known.
+    /// With every other error nothing was sent.
+    NotKnown,
     /// The account on the chain is not one the wallet signed for.
     Account(WalletError),
 }
@@ -51,7 +52,7 @@ impl fmt::Display for ChainError {
             ChainError::Refused(why) => write!(f, "the contract refused: {why}"),
             ChainError::Failed(why) => write!(f, "the chain failed: {why}"),
             ChainError::NoContract => f.write_str("the contract is not on the chain"),
-            ChainError::NotDone => f.write_str("the chain did not take the transaction"),
+            ChainError::NotKnown => f.write_str("the chain did not say whether it took this"),
             ChainError::Account(e) => e.fmt(f),
         }
     }
@@ -165,8 +166,7 @@ impl LocalChain {
     ///
     /// # Errors
     ///
-    /// [`ChainError`], [`ChainError::NotDone`] if the computer is not in the
-    /// account then.
+    /// [`ChainError`], [`ChainError::NotKnown`] once it was sent.
     pub fn admit(
         &self,
         admission: &Admission,
@@ -198,16 +198,19 @@ impl LocalChain {
             gas: gas.saturating_add(gas / 4),
         };
         let raw = signed(&terms, &self.contract.address, &data);
-        let sent = self
-            .rpc
-            .ask("eth_sendRawTransaction", &json!([hex(&raw)]))?;
-        self.wait(&sent)?;
-        let account = self.account(&admission.wallet)?;
+        let sent = self.rpc.ask("eth_sendRawTransaction", &json!([hex(&raw)]));
+        let sent = match sent {
+            // The node did not want it.
+            Err(e @ (ChainError::Failed(_) | ChainError::Refused(_))) => return Err(e),
+            sent => sent.map_err(|_| ChainError::NotKnown)?,
+        };
+        let account = self
+            .wait(&sent)
+            .and_then(|()| self.account(&admission.wallet));
+        let account = account.map_err(|_| ChainError::NotKnown)?;
         let computer = account.computer(&admission.device_key);
-        if computer.is_none_or(|c| c.encryption_key != admission.encryption_key) {
-            return Err(ChainError::NotDone);
-        }
-        Ok(account)
+        let is_in = computer.is_some_and(|c| c.encryption_key == admission.encryption_key);
+        is_in.then_some(account).ok_or(ChainError::NotKnown)
     }
 
     /// Waits until a transaction went through.
@@ -216,11 +219,11 @@ impl LocalChain {
             let receipt = self.rpc.ask("eth_getTransactionReceipt", &json!([sent]))?;
             if !receipt.is_null() {
                 let went = quantity(&receipt["status"])? == 1;
-                return went.then_some(()).ok_or(ChainError::NotDone);
+                return went.then_some(()).ok_or(ChainError::NotKnown);
             }
             sleep(LOOK);
         }
-        Err(ChainError::NotDone)
+        Err(ChainError::NotKnown)
     }
 }
 

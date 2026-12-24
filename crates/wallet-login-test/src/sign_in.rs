@@ -41,7 +41,8 @@ pub trait Chain: Send + Sync + 'static {
     ///
     /// [`ChainError`].
     fn account(&self, wallet: &Address) -> Result<WalletAccount, ChainError>;
-    /// As [`LocalChain::admit`].
+    /// As [`LocalChain::admit`]. Only [`ChainError::NotKnown`] says that the
+    /// chain may have the signature.
     ///
     /// # Errors
     ///
@@ -388,10 +389,7 @@ impl Session {
                 Ok(json!({"signed_in": true}))
             }
             Err(e) => {
-                // These two are said before anything is sent.
-                let unsent = matches!(e, ChainError::Refused(_))
-                    || e == ChainError::Account(WalletError::NotSigned);
-                if unsent {
+                if e != ChainError::NotKnown {
                     state.sent = earlier;
                 }
                 Err(e.into())

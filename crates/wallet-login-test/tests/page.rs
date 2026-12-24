@@ -27,6 +27,8 @@ struct Made {
     taken: Mutex<Vec<(Admission, Vec<u8>)>>,
     /// Takes an admission and loses the answer.
     forgets: AtomicBool,
+    /// Does not answer once.
+    is_gone: AtomicBool,
     /// Somebody brought a good signature.
     asked: AtomicBool,
     /// Loses what it is sent.
@@ -98,14 +100,17 @@ impl Chain for MadeUp {
         if !admission.is_signed(&CONTRACT, signature) {
             return Err(WalletError::NotSigned.into());
         }
+        if self.0.is_gone.swap(false, Ordering::SeqCst) {
+            return Err(ChainError::NoNode);
+        }
         self.0.asked.store(true, Ordering::SeqCst);
         if self.0.loses.load(Ordering::SeqCst) {
-            return Err(ChainError::NotDone);
+            return Err(ChainError::NotKnown);
         }
         let took = (admission.clone(), signature.to_vec());
         self.0.taken.lock().expect("a lock").push(took);
         if self.0.forgets.swap(false, Ordering::SeqCst) {
-            return Err(ChainError::NoNode);
+            return Err(ChainError::NotKnown);
         }
         self.account(&admission.wallet)
     }
@@ -308,6 +313,15 @@ fn a_signature_that_was_sent_is_never_called_cancelled() {
     page.bring(&signature);
     assert_eq!(page.post("cancel", &cancel), json!({"signed_in": true}));
     assert_eq!(computers(sign_in.wait(NOW)), 1);
+
+    // Nothing was sent, so another wallet can go on.
+    let chain = MadeUp::default();
+    chain.0.is_gone.store(true, Ordering::SeqCst);
+    let (sign_in, page, signature) = sent(&chain);
+    assert_eq!(page.bring(&signature), json!({"error": "chain"}));
+    let other = Page::open(&sign_in, &[2; 32]);
+    assert_eq!(other.connect()["first"], true);
+    assert_eq!(sign_in.wait(NOW), Outcome::Cancelled);
 
     // Nobody can say, on the page or when the time is up.
     for ends_on_page in [true, false] {
