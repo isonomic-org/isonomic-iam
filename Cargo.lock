@@ -469,6 +469,7 @@ dependencies = [
  "id-core",
  "id-keys",
  "k256",
+ "p256",
  "ring",
  "sha3",
 ]

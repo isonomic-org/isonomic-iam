@@ -14,6 +14,7 @@
 //! chain, so no account address is bound yet.
 
 pub mod admission;
+pub mod change;
 mod join;
 
 pub use join::{WalletJoin, WALLET_JOIN_HEADER};
