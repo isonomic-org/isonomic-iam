@@ -113,10 +113,14 @@ pub enum Outcome {
         account: WalletAccount,
     },
     /// Nobody signed in: the person said no on the page, or the time was up.
+    /// This says nothing of an earlier sign-in with the same keys. If one
+    /// ended as [`Outcome::Unknown`], look that account up before you drop
+    /// them.
     Cancelled,
     /// The wallet signed, and whether the chain took it is not known. If it
     /// did, the computer is in the account at this wallet's address, so keep
-    /// its keys and its [`NewComputer`] and look the account up later.
+    /// its keys and its [`NewComputer`] and look the account up later, with
+    /// [`LocalChain::account`], also before another sign-in.
     Unknown { wallet: Address },
 }
 

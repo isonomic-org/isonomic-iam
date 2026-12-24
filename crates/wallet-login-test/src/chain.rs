@@ -189,14 +189,15 @@ impl LocalChain {
         }
         let begun = Instant::now();
         loop {
-            let sent = self.send(&wallet::admit_call(admission, signature));
-            let (nonce, said) = match sent {
+            let answer = self.send(&wallet::admit_call(admission, signature));
+            let (nonce, said) = match answer {
                 Ok(sent) => sent,
                 Err(e) => {
                     let account = self.account(&admission.wallet).ok();
                     return account.filter(|a| is_in(a, admission)).ok_or(e);
                 }
             };
+            let sent = Instant::now();
             loop {
                 // Once the sender's number is used, by this transaction or
                 // another, this one can change nothing after the account is
@@ -205,7 +206,7 @@ impl LocalChain {
                 let used = self.sent("latest").is_ok_and(|sent| sent > nonce);
                 let dropped = match &said {
                     Err(e @ (ChainError::Failed(_) | ChainError::Refused(_)))
-                        if begun.elapsed() > SETTLED =>
+                        if sent.elapsed() > SETTLED =>
                     {
                         let holds = self.sent("pending").map(|held| held > nonce);
                         (holds == Ok(false)).then(|| e.clone())

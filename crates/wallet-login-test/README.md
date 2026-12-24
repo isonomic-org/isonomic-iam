@@ -54,7 +54,8 @@ match sign_in.wait(limit) {
 - If the chain took the signature and its answer was lost, connecting again
   ends the sign-in without a second signature. If the person stops there, the
   outcome is `Unknown`: the computer may be in the account, so its keys have to
-  stay until `LocalChain::account` says.
+  stay until `LocalChain::account` says. A later sign-in that ends as
+  `Cancelled` does not change that: it speaks for itself only.
 
 To try it with your own wallet, with an account that holds nothing:
 
