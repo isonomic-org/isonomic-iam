@@ -16,6 +16,7 @@
 pub mod admission;
 pub mod change;
 mod join;
+pub mod keys;
 
 pub use join::{WalletJoin, WALLET_JOIN_HEADER};
 

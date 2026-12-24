@@ -2,6 +2,37 @@
 
 The older entries of `PROGRESS.md`, newest first.
 
+## 14 Dec 2026, the signed notice of a new computer
+
+- `iam_account::notice`: a computer can be sent a signed notice that a new
+  computer joined its account, before it next reads the log. The notice
+  names the account, the entry that added the computer (position and
+  digest), the computer's device key and what it brought (email code,
+  recovery kit or an approval). It travels in the signed envelope under
+  the domain `sign-in-notice`.
+- `verify_notice` checks it against the verified log the computer holds:
+  signature, account, that the log holds that very entry, that the entry
+  brings that key in, that it can have been signed that way (a recovery
+  key for the kit, a device-role key otherwise), and that the notice's
+  signer was a device key of the account once the entry was written. A
+  notice about an entry not read yet says so (`AheadOfLog`), to be checked
+  again after the log is read.
+- `joins` reads the same joins from the log alone. `Shown` remembers each
+  join by its entry and key, so one is shown once whether it came as a
+  notice, as several, or from the log, and a computer is never shown its
+  own arrival.
+- A notice's signer is judged at the entry: a computer removed since can
+  still tell of a join made while it was in the account, and of none
+  after. The format and the order of the checks are in `docs/spec.md`.
+- `new_computers`, which compared lists of keys, is retired: it missed a
+  key that left and came back between two reads. `Shown` decides when the
+  notice is shown.
+- Every notice refusal has a fixed code (`code()`). The fuzz target signs
+  fuzzed fields with the account's own keys, so every refusal after the
+  signature is reached.
+- No frozen format changes: the notice is a new format of its own, at
+  version 1.
+
 ## 14 Dec 2026, stricter CI
 
 - `cargo deny` checks advisories, licences, sources and bans. The bans
