@@ -432,6 +432,7 @@ fn problem(problem: &Problem) -> Value {
         Problem::Chain(ChainError::Account(WalletError::KeepsOwnKeys)) => "keeps_own_keys",
         Problem::Chain(ChainError::Account(WalletError::NotSigned)) => "not_signed",
         Problem::Chain(ChainError::Refused(_) | ChainError::Account(_)) => "refused",
+        Problem::Chain(ChainError::NotKnown) => "not_known",
         Problem::Chain(_) => "chain",
     };
     json!({"error": word})

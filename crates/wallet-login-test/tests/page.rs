@@ -285,7 +285,7 @@ fn a_lost_answer_does_not_ask_for_a_second_signature() {
     let page = Page::open(&sign_in, &[1; 32]);
     let asked = page.connect();
     let signature = page.sign(&page.wallet, &computer, &asked);
-    assert_eq!(page.bring(&signature), json!({"error": "chain"}));
+    assert_eq!(page.bring(&signature), json!({"error": "not_known"}));
     assert!(!sign_in.is_over());
     assert_eq!(page.connect(), json!({"signed_in": true}));
     assert_eq!(computers(sign_in.wait(SOON)), 1);
@@ -328,7 +328,7 @@ fn a_signature_that_was_sent_is_never_called_cancelled() {
         let chain = MadeUp::default();
         chain.0.loses.store(true, Ordering::SeqCst);
         let (sign_in, page, signature) = sent(&chain);
-        assert_eq!(page.bring(&signature), json!({"error": "chain"}));
+        assert_eq!(page.bring(&signature), json!({"error": "not_known"}));
         // Two wallets can never both have let the computer in unseen.
         let other = Page::open(&sign_in, &[2; 32]);
         assert_eq!(other.connect(), json!({"error": "other_wallet"}));

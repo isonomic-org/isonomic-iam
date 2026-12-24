@@ -37,7 +37,7 @@ pub enum ChainError {
     /// No contract is where the file says.
     NoContract,
     /// The transaction was sent, and whether the chain took it is not known.
-    /// With every other error nothing was sent.
+    /// With every other error the chain does not have it and never will.
     NotKnown,
     /// The account on the chain is not one the wallet signed for.
     Account(WalletError),
@@ -198,28 +198,18 @@ impl LocalChain {
             gas: gas.saturating_add(gas / 4),
         };
         let raw = signed(&terms, &self.contract.address, &data);
-        let sent = self.rpc.ask("eth_sendRawTransaction", &json!([hex(&raw)]));
-        let sent = match sent {
-            // The node did not want it.
-            Err(e @ (ChainError::Failed(_) | ChainError::Refused(_))) => return Err(e),
-            sent => sent.map_err(|_| ChainError::NotKnown)?,
-        };
-        let account = self
-            .wait(&sent)
-            .and_then(|()| self.account(&admission.wallet));
-        let account = account.map_err(|_| ChainError::NotKnown)?;
-        let computer = account.computer(&admission.device_key);
-        let is_in = computer.is_some_and(|c| c.encryption_key == admission.encryption_key);
-        is_in.then_some(account).ok_or(ChainError::NotKnown)
-    }
-
-    /// Waits until a transaction went through.
-    fn wait(&self, sent: &Value) -> Result<(), ChainError> {
+        // A node can say no and have taken it all the same. So whatever it
+        // says, only the account tells how this went.
+        let _ = self.rpc.ask("eth_sendRawTransaction", &json!([hex(&raw)]));
         for _ in 0..LOOKS {
-            let receipt = self.rpc.ask("eth_getTransactionReceipt", &json!([sent]))?;
-            if !receipt.is_null() {
-                let went = quantity(&receipt["status"])? == 1;
-                return went.then_some(()).ok_or(ChainError::NotKnown);
+            if let Ok(account) = self.account(&admission.wallet) {
+                let computer = account.computer(&admission.device_key);
+                if computer.is_some_and(|c| c.encryption_key == admission.encryption_key) {
+                    return Ok(account);
+                }
+                if account.next_sequence() > admission.sequence {
+                    return Err(ChainError::Refused("another one came first".into()));
+                }
             }
             sleep(LOOK);
         }

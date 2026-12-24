@@ -200,6 +200,13 @@ impl WalletAccount {
         self.genesis
     }
 
+    /// The number the wallet's next admission has. The contract takes none
+    /// with a lower one any more.
+    #[must_use]
+    pub fn next_sequence(&self) -> u64 {
+        self.next
+    }
+
     /// The account's computers, the first one first.
     #[must_use]
     pub fn computers(&self) -> &[Computer] {

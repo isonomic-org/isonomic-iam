@@ -6,7 +6,7 @@
 
 use id_core::{KeyAlg, PublicKey};
 use id_eth::admission::{Admission, Commit, Contract, GenesisRecord, Key, Kind};
-use id_eth::wallet::WalletError;
+use id_eth::wallet::{WalletAccount, WalletError};
 use id_eth::EthKey;
 use id_keys::{KeyStore, MemoryKeyStore};
 use std::path::PathBuf;
@@ -117,6 +117,31 @@ fn a_wallet_signs_in_two_computers() {
         (seal(&first), seal(&second)),
         (Some(&first_seal), Some(&second_seal))
     );
+
+    // Two computers signed for at the same time: one of them comes too late.
+    let place = |account: &WalletAccount| {
+        let (key, seal) = computer();
+        let place = account.admit(key, seal, soon()).expect("a computer");
+        place.expect("an account")
+    };
+    let wallet_two = EthKey::generate();
+    let (key, seal) = computer();
+    let empty = chain.account(&wallet_two.address()).expect("nothing yet");
+    let begin = empty.start(&self::record(&wallet_two, &key), seal, soon());
+    let begin = begin.expect("a start");
+    let signed = |a: &Admission| wallet_two.sign_admission(a, chain.contract());
+    let begun = chain.admit(&begin, &signed(&begin)).expect("signed in");
+    let both = [place(&begun), place(&begun)];
+    let answers: Vec<_> = std::thread::scope(|scope| {
+        let (chain, signed) = (&chain, &signed);
+        let send = |a| scope.spawn(move || chain.admit(a, &signed(a)));
+        let sending: Vec<_> = both.iter().map(send).collect();
+        let done = sending.into_iter().map(|s| s.join().expect("an answer"));
+        done.collect()
+    });
+    let taken = answers.iter().filter(|a| a.is_ok()).count();
+    let late = |a: &&Result<_, _>| matches!(a, Err(ChainError::Refused(_)));
+    assert_eq!((taken, answers.iter().filter(late).count()), (1, 1));
 
     // Sent again it changes nothing, and the first computer sees both.
     assert_eq!(chain.admit(&join, &sign(&join)), Ok(two.clone()));
