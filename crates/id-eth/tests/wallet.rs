@@ -250,14 +250,30 @@ fn a_node_cannot_show_a_computer_the_wallet_never_signed_for() {
         let logs = [logs[0].clone(), log(admission, signature)];
         let account = read(2, &logs).expect("an account");
         assert_eq!(account.computers(), one.computers());
-        assert_eq!((one.unverified(), account.unverified()), (0, 1));
-        let third = account.admit(key(3), vec![3], 5).expect("a computer");
+        let there = &account.unverified()[0];
+        assert_eq!(there.device_key, admission.device_key);
+        // The contract has its encryption key all the same.
+        let other = account.admit(there.device_key.clone(), vec![8], 5);
+        assert_eq!(other, Err(WalletError::OtherEncryptionKey));
+        let third = account.admit(key(4), vec![4], 5).expect("a computer");
         assert_eq!(third.map(|a| a.sequence), Some(2));
-        // Alone it is no account.
+        // Once the wallet's key signs for it, it is in.
+        let mut again = admission.clone();
+        again.sequence = 2;
+        let logs = [&logs[..], &[signed(&again)]].concat();
+        let account = read(3, &logs).expect("an account");
+        assert_eq!(
+            (account.computers().len(), account.unverified()),
+            (2, &[][..])
+        );
+        // Alone it lets nobody in, and the wallet can still go on.
         let mut first = admission.clone();
         first.sequence = 0;
-        let alone = read(1, &[log(&first, signature)]);
-        assert_eq!(alone, Err(WalletError::NotSigned));
+        let alone = read(1, &[log(&first, signature)]).expect("an account");
+        assert_eq!((alone.computers(), alone.unverified().len()), (&[][..], 1));
+        let next = alone.admit(key(4), vec![4], 5).expect("a computer");
+        let next = next.map(|a| (a.genesis, a.sequence));
+        assert_eq!(next, Some((first.genesis, 1)));
     };
     let mut other = second.clone();
     other.device_key = key(3);
@@ -294,8 +310,9 @@ fn a_node_cannot_show_a_computer_the_wallet_never_signed_for() {
         chain_id: 1,
         ..CONTRACT
     };
-    let there = WalletAccount::read(wallet().address(), &elsewhere, &answers(&word(2), &logs));
-    assert_eq!(there, Err(WalletError::NotSigned));
+    let next = word(2);
+    let there = WalletAccount::read(wallet().address(), &elsewhere, &answers(&next, &logs));
+    assert_eq!(there.map(|a| a.computers().len()), Ok(0));
 }
 
 #[test]
@@ -355,8 +372,13 @@ fn a_log_that_is_not_an_admission_to_the_account_is_refused() {
         edit(&mut log);
         read(1, &[log]).err()
     };
+    let lets_in = |edit: &dyn Fn(&mut Log)| {
+        let mut log = good.clone();
+        edit(&mut log);
+        read(1, &[log]).is_ok_and(|a| !a.computers().is_empty())
+    };
     let bad = Some(WalletError::BadLog);
-    assert_eq!(refused(&|_| ()), None);
+    assert!(lets_in(&|_| ()));
     for topic in 0..4 {
         assert_eq!(refused(&|l| l.topics[topic][31] ^= 1), bad, "{topic}");
     }
@@ -366,10 +388,10 @@ fn a_log_that_is_not_an_admission_to_the_account_is_refused() {
     for word in [0, 2, 3, 4, 5, 6] {
         assert_eq!(refused(&|l| l.data[word * 32..][..32].fill(0xff)), bad);
         let high = |l: &mut Log| l.data[word * 32 + 24..][..8].fill(0xff);
-        assert!(refused(&high).is_some(), "{word}");
+        assert!(!lets_in(&high), "{word}");
     }
     // Cut short anywhere, it reads as nothing or the signature is not whole.
     for len in 0..good.data.len() - 31 {
-        assert!(refused(&|l| l.data.truncate(len)).is_some(), "{len}");
+        assert!(!lets_in(&|l| l.data.truncate(len)), "{len}");
     }
 }

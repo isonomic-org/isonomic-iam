@@ -25,7 +25,7 @@
 //! they were sent: a wallet with code can take more forms than the contract
 //! itself, and anyone can bring a signature in another one. Where only a
 //! wallet's code vouches for a signature, the chain alone can check it. Such
-//! an admission is left out and counted in [`WalletAccount::unverified`].
+//! an admission's computer is in [`WalletAccount::unverified`] only.
 
 use crate::admission::{
     number, right, scheme, Admission, Commit, Contract, GenesisRecord, Key, Word,
@@ -48,7 +48,7 @@ pub enum WalletError {
     /// The logs do not hold every admission the contract counted. A node can
     /// be a block behind itself, so ask again.
     Incomplete,
-    /// There are admissions, and the wallet's own key signed none of them.
+    /// The wallet's own key did not sign the admission.
     NotSigned,
     /// An admission for another account of the wallet than the first one.
     OtherGenesis,
@@ -116,7 +116,7 @@ pub struct WalletAccount {
     wallet: Address,
     genesis: Option<[u8; 32]>,
     computers: Vec<Computer>,
-    unverified: usize,
+    unverified: Vec<Computer>,
     next: u64,
 }
 
@@ -126,7 +126,7 @@ impl WalletAccount {
     /// # Errors
     ///
     /// [`WalletError`] unless the logs are exactly the admissions counted,
-    /// the wallet signed one of them, and nothing else holds its computers.
+    /// and nothing else holds its computers.
     pub fn read(
         wallet: Address,
         admissions: &Contract,
@@ -141,7 +141,7 @@ impl WalletAccount {
             wallet,
             genesis: None,
             computers: Vec::new(),
-            unverified: 0,
+            unverified: Vec::new(),
             next: 0,
         };
         for log in answers.logs {
@@ -149,42 +149,52 @@ impl WalletAccount {
             if admission.sequence != account.next {
                 return Err(WalletError::Incomplete);
             }
-            let digest = admission.digest(admissions);
-            if !admission.is_well_formed() || signer(&digest, &signature) != Some(wallet) {
-                account.unverified += 1;
-            } else {
-                account.add(admission)?;
+            if !admission.is_well_formed() {
+                return Err(WalletError::BadLog);
             }
-            account.next = account.next.saturating_add(1);
+            let digest = admission.digest(admissions);
+            let signed = signer(&digest, &signature) == Some(wallet);
+            account.add(admission, signed)?;
         }
         if account.next != next {
             return Err(WalletError::Incomplete);
         }
-        if account.unverified > 0 && account.genesis.is_none() {
-            return Err(WalletError::NotSigned);
-        }
         Ok(account)
     }
 
-    fn add(&mut self, admission: Admission) -> Result<(), WalletError> {
+    fn add(&mut self, admission: Admission, verified: bool) -> Result<(), WalletError> {
         if *self.genesis.get_or_insert(admission.genesis) != admission.genesis {
             return Err(WalletError::OtherGenesis);
         }
-        match self.computer(&admission.device_key) {
-            Some(known) if known.encryption_key != admission.encryption_key => {
-                return Err(WalletError::OtherEncryptionKey);
-            }
-            Some(_) => {}
-            None => self.computers.push(Computer {
-                device_key: admission.device_key,
-                encryption_key: admission.encryption_key,
-            }),
+        let computer = Computer {
+            device_key: admission.device_key,
+            encryption_key: admission.encryption_key,
+        };
+        if self.has_other_encryption_key(&computer) {
+            return Err(WalletError::OtherEncryptionKey);
         }
+        let known = self.computers.contains(&computer);
+        if verified && !known {
+            self.unverified.retain(|c| *c != computer);
+            self.computers.push(computer);
+        } else if !known && !self.unverified.contains(&computer) {
+            self.unverified.push(computer);
+        }
+        self.next = admission.sequence.saturating_add(1);
         Ok(())
     }
 
+    /// Whether the contract has the computer with another encryption key.
+    fn has_other_encryption_key(&self, computer: &Computer) -> bool {
+        let mut all = self.computers.iter().chain(&self.unverified);
+        all.any(|c| c.device_key == computer.device_key && c != computer)
+    }
+
     /// The hash of the account's first record, or `None` when the wallet has
-    /// no account yet.
+    /// no account yet. The wallet signed for it if [`Self::computers`] has
+    /// one; else it is the node's word. That is enough for the next
+    /// admission: its number is then above 0, and with one of those no
+    /// account can start from a wrong record.
     #[must_use]
     pub fn genesis(&self) -> Option<[u8; 32]> {
         self.genesis
@@ -196,11 +206,11 @@ impl WalletAccount {
         &self.computers
     }
 
-    /// How many admissions the wallet's own key did not sign, as far as can
-    /// be told here. Their computers are not among [`Self::computers`].
+    /// Computers the wallet's own key did not sign for, as far as can be told
+    /// here. A node could have made them up: seal nothing to them.
     #[must_use]
-    pub fn unverified(&self) -> usize {
-        self.unverified
+    pub fn unverified(&self) -> &[Computer] {
+        &self.unverified
     }
 
     /// The computer with this device key, if it is in the account.
@@ -255,10 +265,17 @@ impl WalletAccount {
         encryption_key: Vec<u8>,
         deadline: Timestamp,
     ) -> Result<Option<Admission>, WalletError> {
-        let known = self.computer(&device_key);
-        if known.is_some_and(|c| c.encryption_key != encryption_key) {
+        let computer = Computer {
+            device_key,
+            encryption_key,
+        };
+        if self.has_other_encryption_key(&computer) {
             return Err(WalletError::OtherEncryptionKey);
         }
+        let Computer {
+            device_key,
+            encryption_key,
+        } = computer;
         let admission = |genesis| self.admission(genesis, device_key, encryption_key, deadline);
         self.genesis.map(admission).transpose()
     }
