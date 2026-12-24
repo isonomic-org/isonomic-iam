@@ -5,9 +5,10 @@
 //! which of them.
 //!
 //! **A draft, and not in use yet**, like [`crate::admission`]. The rules are
-//! the account contract's, so that a change it refuses is refused here
-//! before anybody waits for it, and nobody is shown a computer the account
-//! does not have.
+//! the account contract's, so they hold for an address that runs its code. A
+//! wallet's own account does not ([`crate::wallet`]). A change the contract
+//! refuses is refused here before anybody waits for it, and nobody is shown a
+//! computer the account does not have.
 //!
 //! What only the chain can answer is left to it: the time a computer joined
 //! and the 48 hours a change can have to wait ([`Timing`]), whether a request

@@ -1,7 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/*", "spikes/*"]
-# All but email-login-test, which turns on what only test builds may have.
+# All but email-login-test, which turns on what only test builds may have, and
+# wallet-login-test, which only tests use.
 default-members = [
     "crates/iam-account",
     "crates/iam-bench",

@@ -5,6 +5,9 @@
 # with the standard library. Nothing else depends on it. Its way to a hosted
 # test login has a section of its own below.
 email-login-test
+# Wallet sign-in against a chain on this computer, for tests only: it reaches
+# this computer alone, with the standard library. Nothing else depends on it.
+wallet-login-test
 iam-account
 iam-email-login
 id-eth
