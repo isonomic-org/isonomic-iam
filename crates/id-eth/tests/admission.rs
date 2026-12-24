@@ -123,6 +123,7 @@ fn an_admission_the_contract_cannot_take_does_not_count() {
     let example = &admissions()[2];
     let wallet = EthKey::from_seed(&[7; 32]);
     let good = Admission {
+        account: wallet.address(),
         wallet: wallet.address(),
         ..example.admission.clone()
     };
@@ -136,6 +137,8 @@ fn an_admission_the_contract_cannot_take_does_not_count() {
     assert!(counts(&|a| a.encryption_key = vec![1; 2048]));
     assert!(!counts(&|a| a.encryption_key = vec![1; 2049]));
     assert!(!counts(&|a| a.encryption_key.clear()));
+    // Somebody else's account.
+    assert!(!counts(&|a| a.account = [5; 20]));
     assert!(!counts(&|a| a.genesis = [0; 32]));
     assert!(!counts(&|a| a.device_key.bytes[64] ^= 1));
     assert!(!counts(&|a| a.device_key.bytes.truncate(64)));

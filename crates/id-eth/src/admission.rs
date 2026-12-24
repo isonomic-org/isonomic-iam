@@ -155,19 +155,22 @@ impl Admission {
         keccak256(&[b"\x19\x01", &contract.separator(), &body])
     }
 
-    /// Whether the contract can take both keys and the genesis.
+    /// Whether the contract can take the two addresses, the keys and the
+    /// genesis. It opens an account only at its wallet's own address.
     fn is_well_formed(&self) -> bool {
         let key = match self.device_key.alg {
             KeyAlg::Ed25519 => self.device_key.has_valid_len(),
             KeyAlg::P256 => is_p256(&self.device_key),
         };
-        key && self.genesis != [0; 32]
+        key && self.account == self.wallet
+            && self.genesis != [0; 32]
             && (1..=MAX_ENCRYPTION_KEY).contains(&self.encryption_key.len())
     }
 
     /// Whether the contract can take the admission with `signature`, one by
     /// the wallet's own key: 65 bytes, a low `s`, and 27 or 28 at the end.
-    /// The number and the deadline are not looked at. A wallet that is
+    /// The number and the deadline are not looked at, nor whether the
+    /// account was opened with another genesis. A wallet that is
     /// itself a contract is asked on the chain, not here, so its signature
     /// is refused.
     #[must_use]
