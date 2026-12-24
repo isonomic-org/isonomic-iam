@@ -1,0 +1,356 @@
+// Copyright 2026 Anud Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! A wallet's own account: at the wallet's address, with its computers in
+//! the contract `AccountAdmissions`.
+//!
+//! **A draft, for test accounts only**, like [`crate::admission`].
+//!
+//! The wallet signs one [`Admission`] for each computer, and anyone can send
+//! it to the contract. Once the chain has it the computer is in: there is no
+//! wait, and no other computer is asked. Nothing here takes a computer out
+//! again. The rules of [`crate::keys`] start only when an address runs the
+//! account contract's code, which a wallet's address does not by itself.
+//!
+//! Nothing in this crate talks to a chain. The caller asks a node for the
+//! [`next_sequence_call`] and the logs of [`log_topics`], and hands both to
+//! [`WalletAccount::read`]. That checks the wallet's signature under every
+//! computer, so a node can hide a computer but cannot make one up. An
+//! account whose wallet is itself a contract is refused, since only the
+//! chain can check such a signature.
+
+use crate::admission::{
+    number, right, scheme, Admission, Commit, Contract, GenesisRecord, Key, Word,
+};
+use crate::{keccak256, Address};
+use id_core::{KeyAlg, PublicKey, Timestamp};
+use std::fmt;
+
+const ADMITTED: &str = "Admitted(address,address,bytes32,uint64,bytes32,bytes,bytes,uint64,bytes)";
+const ADMIT: &str = "admit((address,address,bytes32,bytes,bytes,uint64,uint64),bytes)";
+const NEXT_SEQUENCE: &str = "nextSequence(address)";
+
+/// Why a wallet's account could not be read, or a computer not be added.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WalletError {
+    /// Not a log of the contract, or one of another account.
+    BadLog,
+    /// The logs do not hold every admission the contract counted. A node can
+    /// be a block behind itself, so ask again.
+    Incomplete,
+    /// An admission the wallet's own key did not sign.
+    NotSigned,
+    /// An admission for another account of the wallet than the first one.
+    OtherGenesis,
+    /// The computer is there with another encryption key.
+    OtherEncryptionKey,
+    /// The first record is none an account at the wallet's address can start
+    /// from, or does not name the wallet as its login.
+    BadRecord,
+    /// The wallet has an account, so it cannot start one.
+    HasAccount,
+}
+
+impl fmt::Display for WalletError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            WalletError::BadLog => "not an admission to this account",
+            WalletError::Incomplete => "an admission to the account is missing",
+            WalletError::NotSigned => "the wallet did not sign an admission",
+            WalletError::OtherGenesis => "an admission is for another account",
+            WalletError::OtherEncryptionKey => "the computer has another encryption key",
+            WalletError::BadRecord => "the wallet's account cannot start from this record",
+            WalletError::HasAccount => "the wallet has an account already",
+        })
+    }
+}
+
+impl std::error::Error for WalletError {}
+
+/// A log as a node gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Log {
+    pub topics: Vec<[u8; 32]>,
+    pub data: Vec<u8>,
+}
+
+/// A computer of a wallet's account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Computer {
+    pub device_key: PublicKey,
+    /// What others seal to for this computer: a scheme byte, then the key.
+    pub encryption_key: Vec<u8>,
+}
+
+/// A wallet's own account, as the chain has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WalletAccount {
+    wallet: Address,
+    genesis: Option<[u8; 32]>,
+    computers: Vec<Computer>,
+    next: u64,
+}
+
+impl WalletAccount {
+    /// Reads the account of `wallet` from the contract `admissions`: `next`
+    /// is its answer to [`next_sequence_call`], and `logs` are all it gave
+    /// for [`log_topics`], in the chain's order.
+    ///
+    /// # Errors
+    ///
+    /// [`WalletError`] unless `logs` are exactly the admissions counted, each
+    /// signed by the wallet.
+    pub fn read(
+        wallet: Address,
+        admissions: &Contract,
+        next: u64,
+        logs: &[Log],
+    ) -> Result<Self, WalletError> {
+        let mut account = WalletAccount {
+            wallet,
+            genesis: None,
+            computers: Vec::new(),
+            next: 0,
+        };
+        for log in logs {
+            let (admission, signature) = parse(log, &wallet).ok_or(WalletError::BadLog)?;
+            if admission.sequence != account.next {
+                return Err(WalletError::Incomplete);
+            }
+            if !admission.is_signed(admissions, &signature) {
+                return Err(WalletError::NotSigned);
+            }
+            account.add(admission)?;
+        }
+        if account.next != next {
+            return Err(WalletError::Incomplete);
+        }
+        Ok(account)
+    }
+
+    fn add(&mut self, admission: Admission) -> Result<(), WalletError> {
+        if *self.genesis.get_or_insert(admission.genesis) != admission.genesis {
+            return Err(WalletError::OtherGenesis);
+        }
+        match self.computer(&admission.device_key) {
+            Some(known) if known.encryption_key != admission.encryption_key => {
+                return Err(WalletError::OtherEncryptionKey);
+            }
+            Some(_) => {}
+            None => self.computers.push(Computer {
+                device_key: admission.device_key,
+                encryption_key: admission.encryption_key,
+            }),
+        }
+        self.next = admission.sequence.saturating_add(1);
+        Ok(())
+    }
+
+    /// The hash of the account's first record, or `None` when the wallet has
+    /// no account yet.
+    #[must_use]
+    pub fn genesis(&self) -> Option<[u8; 32]> {
+        self.genesis
+    }
+
+    /// The account's computers, the first one first.
+    #[must_use]
+    pub fn computers(&self) -> &[Computer] {
+        &self.computers
+    }
+
+    /// The computer with this device key, if it is in the account.
+    #[must_use]
+    pub fn computer(&self, device_key: &PublicKey) -> Option<&Computer> {
+        self.computers.iter().find(|c| c.device_key == *device_key)
+    }
+
+    /// What the wallet signs to start its account with the computer that
+    /// made `record`.
+    ///
+    /// The wallet can never sign for another record: keep it, because the
+    /// address takes the account contract's code later only with this one.
+    /// So it has to come from the person's own computer, not from a service.
+    ///
+    /// # Errors
+    ///
+    /// [`WalletError::HasAccount`], or [`WalletError::BadRecord`] for a
+    /// record the account contract would refuse, or in which the wallet is
+    /// not the login or the signer is no computer.
+    pub fn start(
+        &self,
+        record: &GenesisRecord,
+        encryption_key: Vec<u8>,
+        deadline: Timestamp,
+    ) -> Result<Admission, WalletError> {
+        if self.genesis.is_some() {
+            return Err(WalletError::HasAccount);
+        }
+        let login = Commit::Login(Key::Wallet(self.wallet).id());
+        let genesis = record.genesis(Some(&self.wallet));
+        match (genesis, &record.signer) {
+            (Ok(genesis), Key::Public(key)) if record.next.contains(&login) => {
+                Ok(self.admission(genesis, key.clone(), encryption_key, deadline))
+            }
+            _ => Err(WalletError::BadRecord),
+        }
+    }
+
+    /// What the wallet signs to let one more computer in, or `None` when it
+    /// has no account yet.
+    ///
+    /// # Errors
+    ///
+    /// [`WalletError::OtherEncryptionKey`] for a computer that is there with
+    /// another one, which the contract refuses.
+    pub fn admit(
+        &self,
+        device_key: PublicKey,
+        encryption_key: Vec<u8>,
+        deadline: Timestamp,
+    ) -> Result<Option<Admission>, WalletError> {
+        let known = self.computer(&device_key);
+        if known.is_some_and(|c| c.encryption_key != encryption_key) {
+            return Err(WalletError::OtherEncryptionKey);
+        }
+        let admission = |genesis| self.admission(genesis, device_key, encryption_key, deadline);
+        Ok(self.genesis.map(admission))
+    }
+
+    fn admission(
+        &self,
+        genesis: [u8; 32],
+        device_key: PublicKey,
+        encryption_key: Vec<u8>,
+        deadline: Timestamp,
+    ) -> Admission {
+        Admission {
+            account: self.wallet,
+            wallet: self.wallet,
+            genesis,
+            device_key,
+            encryption_key,
+            sequence: self.next,
+            deadline,
+        }
+    }
+}
+
+/// The first two topics of the logs to ask the contract for, from its first
+/// block on.
+#[must_use]
+pub fn log_topics(wallet: &Address) -> [[u8; 32]; 2] {
+    [keccak256(&[ADMITTED.as_bytes()]), right(wallet)]
+}
+
+/// The data of the call that asks the contract how many admissions it
+/// counted for the wallet's account. The answer is one word.
+#[must_use]
+pub fn next_sequence_call(wallet: &Address) -> Vec<u8> {
+    [&selector(NEXT_SEQUENCE)[..], &right(wallet)].concat()
+}
+
+/// The number in the answer to [`next_sequence_call`].
+#[must_use]
+pub fn next_sequence(answer: &[u8]) -> Option<u64> {
+    let word: &Word = answer.try_into().ok()?;
+    small(word)
+}
+
+/// The data of the transaction that brings an admission to the contract.
+/// Anyone can send it.
+#[must_use]
+pub fn admit_call(admission: &Admission, signature: &[u8]) -> Vec<u8> {
+    let key = &admission.device_key;
+    let key = padded(&[&[scheme(key.alg)], &key.bytes[..]].concat());
+    let encryption_key = padded(&admission.encryption_key);
+    let fields = [
+        right(&admission.account),
+        right(&admission.wallet),
+        admission.genesis,
+        offset(7 * 32),
+        offset(7 * 32 + key.len()),
+        number(admission.sequence),
+        number(admission.deadline),
+    ];
+    let body = [&fields.concat()[..], &key, &encryption_key].concat();
+    [
+        &selector(ADMIT)[..],
+        &offset(64),
+        &offset(64 + body.len()),
+        &body,
+        &padded(signature),
+    ]
+    .concat()
+}
+
+fn selector(function: &str) -> [u8; 4] {
+    let [a, b, c, d, ..] = keccak256(&[function.as_bytes()]);
+    [a, b, c, d]
+}
+
+fn offset(n: usize) -> Word {
+    number(n as u64)
+}
+
+/// Bytes the way a call or a log holds them: their length, then whole words.
+fn padded(bytes: &[u8]) -> Vec<u8> {
+    let mut out = [&offset(bytes.len())[..], bytes].concat();
+    out.resize(out.len().next_multiple_of(32), 0);
+    out
+}
+
+/// The number in a word, if it fits 64 bits.
+fn small(word: &Word) -> Option<u64> {
+    let (high, low) = word.split_at(24);
+    let low = low.try_into().ok()?;
+    high.iter()
+        .all(|b| *b == 0)
+        .then(|| u64::from_be_bytes(low))
+}
+
+fn word(data: &[u8], at: usize) -> Option<&Word> {
+    data.get(at..at.checked_add(32)?)?.try_into().ok()
+}
+
+fn size(data: &[u8], at: usize) -> Option<usize> {
+    usize::try_from(small(word(data, at)?)?).ok()
+}
+
+/// The bytes whose offset is in the word at `at`.
+fn bytes(data: &[u8], at: usize) -> Option<&[u8]> {
+    let start = size(data, at)?;
+    let len = size(data, start)?;
+    let start = start.checked_add(32)?;
+    data.get(start..start.checked_add(len)?)
+}
+
+/// The admission in a log, and the wallet's signature.
+fn parse(log: &Log, account: &Address) -> Option<(Admission, Vec<u8>)> {
+    let [event, of] = log_topics(account);
+    let [log_event, log_account, log_wallet, id] = log.topics.as_slice() else {
+        return None;
+    };
+    if *log_event != event || *log_account != of || *log_wallet != of {
+        return None;
+    }
+    let data = &log.data;
+    let (first, key) = bytes(data, 2 * 32)?.split_first()?;
+    let alg = [KeyAlg::Ed25519, KeyAlg::P256]
+        .into_iter()
+        .find(|alg| scheme(*alg) == *first)?;
+    let device_key = PublicKey::new(alg, key.to_vec()).ok()?;
+    if Key::Public(device_key.clone()).id() != *id {
+        return None;
+    }
+    let admission = Admission {
+        account: *account,
+        wallet: *account,
+        genesis: *word(data, 32)?,
+        device_key,
+        encryption_key: bytes(data, 3 * 32)?.to_vec(),
+        sequence: small(word(data, 0)?)?,
+        deadline: small(word(data, 4 * 32)?)?,
+    };
+    Some((admission, bytes(data, 5 * 32)?.to_vec()))
+}

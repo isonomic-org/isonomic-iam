@@ -195,7 +195,12 @@ fn only_the_test_login_and_the_benchmarks_use_their_own_packages() {
         }
         reached
     };
-    let reached = reach(&["iam-bench", "email-login-test"]);
+    // Wallet sign-in in tests reads JSON too, and takes nothing else that is
+    // not in the library.
+    let local = &packages["wallet-login-test"].1;
+    let taken = ["id-core", "id-eth", "id-keys", "k256", "serde_json"];
+    assert_eq!(*local, taken.map(String::from).into());
+    let reached = reach(&["iam-bench", "email-login-test", "wallet-login-test"]);
     let outside: Vec<&String> = reached.difference(&library).collect();
     assert!(
         outside.is_empty(),

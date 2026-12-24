@@ -1,5 +1,17 @@
 # Progress
 
+## 24 Dec 2026, a wallet's own account on a chain on this computer
+
+- `id_eth::wallet` makes the first admission of a wallet's own account and the
+  next ones, and reads the account back from what a node gives. It checks the
+  wallet's signature under every computer, so a node can hide a computer but
+  not make one up.
+- `wallet-login-test`, for tests only, does it against the contracts on a chain
+  on this computer: a first and a second computer sign in, and what the
+  contract has to refuse is refused.
+- In such an account a computer is in as soon as the chain has the wallet's
+  signature. There is no wait, and nothing here takes a computer out again.
+
 ## 24 Dec 2026, who may change which keys in version 2, ready to be used
 
 - `id_eth::keys` holds an account's keys and gives those after a change, if the

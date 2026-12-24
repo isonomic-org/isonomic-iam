@@ -1,0 +1,15 @@
+// Copyright 2026 Anud Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Wallet sign-in against a chain that runs on this computer.
+//!
+//! **Test accounts only.** [`LocalChain`] talks to a node on this computer
+//! and to no other, and pays with a key everybody knows, which holds test
+//! funds on such a chain and nothing anywhere else. `README.md` says how to
+//! run it.
+
+mod chain;
+mod rpc;
+mod send;
+
+pub use chain::{ChainError, LocalChain};

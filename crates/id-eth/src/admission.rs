@@ -47,7 +47,7 @@ pub(crate) fn number(n: u64) -> Word {
 }
 
 /// The byte before a public key's own bytes.
-const fn scheme(alg: KeyAlg) -> u8 {
+pub(crate) const fn scheme(alg: KeyAlg) -> u8 {
     match alg {
         KeyAlg::Ed25519 => 1,
         KeyAlg::P256 => 2,
