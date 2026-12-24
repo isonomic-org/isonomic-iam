@@ -11,8 +11,14 @@
 //!
 //! What only the chain can answer is left to it: the time a computer joined
 //! and the 48 hours a change can have to wait ([`Timing`]), whether a request
-//! is open, its number and its deadline. [`KeySets`] holds what an account
-//! has if the chain took every change, so it is not proof that it did.
+//! is open, its number and its deadline. A change gives the keys an account
+//! has once the chain carried it out, and leaves the ones it has now as they
+//! are, so that nothing is lost when a computer objects. The caller moves on
+//! to the new ones when the chain says so.
+//!
+//! A wallet that is a contract checks its own signatures, on the chain. This
+//! code knows a wallet by its key only, so it takes such a wallet's signature
+//! for none ([`ChangeError::NotSigned`], [`ChangeError::NotAdmitted`]).
 
 mod sets;
 
@@ -215,14 +221,20 @@ impl KeySets {
         &self.next
     }
 
-    /// Applies a change that a computer's rotation key or a recovery key
-    /// signed. The key is used up by it.
+    /// Tells the number of the next admission the chain takes. A removal or
+    /// a recovery ends the admissions before it, which only the chain can
+    /// count, so call this before [`KeySets::join`].
+    pub fn admissions_from(&mut self, next: u64) {
+        self.next_admission = self.next_admission.max(next);
+    }
+
+    /// The keys after a change that a computer's rotation key or a recovery
+    /// key signed. The key is used up by it.
     ///
     /// # Errors
     ///
-    /// [`ChangeError`] when the account contract would refuse it. Nothing
-    /// changes then.
-    pub fn rotate(&mut self, change: &KeyChange, by: KeySignature<'_>) -> Result<(), ChangeError> {
+    /// [`ChangeError`] when the account contract would refuse it.
+    pub fn rotate(&self, change: &KeyChange, by: KeySignature<'_>) -> Result<Self, ChangeError> {
         let signer = by.id();
         if self.used.contains(&signer) {
             return Err(ChangeError::SignerUsed);
@@ -243,26 +255,27 @@ impl KeySets {
         if change.new_implementation.is_some() && self.at_wallet {
             return Err(ChangeError::NotUpgradeable);
         }
-        self.used.insert(signer);
-        self.apply(change, after);
-        Ok(())
+        let mut keys = self.with(change, after);
+        keys.used.insert(signer);
+        Ok(keys)
     }
 
-    /// Applies the change by which a computer that the account's wallet
-    /// admitted adds itself. `admissions` is the contract the admission was
-    /// signed for, and `wallet_signature` the wallet's.
+    /// The keys after the change by which a computer that the account's wallet
+    /// admitted adds itself, and when it applies. `admissions` is the contract the admission was
+    /// signed for, and `wallet_signature` the wallet's. The admission is used up
+    /// even if a computer objects ([`KeySets::admissions_from`]).
     ///
     /// # Errors
     ///
     /// As for [`KeySets::rotate`].
     pub fn join(
-        &mut self,
+        &self,
         change: &KeyChange,
         by: KeySignature<'_>,
         (admission, wallet_signature): (&Admission, &[u8]),
         admissions: &Contract,
         approval: Option<KeySignature<'_>>,
-    ) -> Result<Timing, ChangeError> {
+    ) -> Result<(Timing, Self), ChangeError> {
         if self.login() != Some(Key::Wallet(admission.wallet).id()) {
             return Err(ChangeError::NotLogin);
         }
@@ -288,12 +301,13 @@ impl KeySets {
             return Err(ChangeError::LoginLimit);
         }
         let timing = self.timing(&digest, approval)?;
-        self.next_admission = admission.sequence.saturating_add(1);
-        self.apply(change, after);
-        Ok(timing)
+        let mut keys = self.with(change, after);
+        keys.next_admission = admission.sequence.saturating_add(1);
+        Ok((timing, keys))
     }
 
-    /// Applies what the account's login asks for: `login` is the email
+    /// The keys after what the account's login asks for, and when it applies.
+    /// `login` is the email
     /// login's key or the wallet, and `signature` is by it. `approval` is a
     /// computer's signature over the same request. A request for
     /// [`LoginChange::at_once`] needs one, and any other has none, unless no
@@ -303,11 +317,11 @@ impl KeySets {
     ///
     /// As for [`KeySets::rotate`].
     pub fn request(
-        &mut self,
+        &self,
         request: &LoginChange,
         (login, signature): (&Key, &[u8]),
         approval: Option<KeySignature<'_>>,
-    ) -> Result<Timing, ChangeError> {
+    ) -> Result<(Timing, Self), ChangeError> {
         let digest = request.digest(&self.account);
         let signed = match login {
             Key::Public(key) => is_signed_by_key(&digest, key, signature),
@@ -333,11 +347,11 @@ impl KeySets {
             return Err(ChangeError::NotApproved);
         }
         let timing = self.timing(&digest, approval)?;
+        let mut keys = self.with(&request.change, after);
         if is_email {
-            self.used.insert(id);
+            keys.used.insert(id);
         }
-        self.apply(&request.change, after);
-        Ok(timing)
+        Ok((timing, keys))
     }
 
     /// Whether what the login asks for waits. A computer's approval counts

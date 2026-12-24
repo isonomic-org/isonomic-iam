@@ -2,8 +2,8 @@
 
 ## 24 Dec 2026, who may change which keys in version 2, ready to be used
 
-- `id_eth::keys` holds an account's keys and applies a change only if the
-  account contract would: one a computer or a recovery key signs, one a
+- `id_eth::keys` holds an account's keys and gives those after a change, if the
+  account contract takes it: one a computer or a recovery key signs, one a
   computer the wallet admitted signs, and one the login asks for.
 - It says which changes wait for 48 hours. What only the chain knows, such as
   when a computer joined, stays the chain's to answer.

@@ -252,12 +252,14 @@ impl KeySets {
     }
 
     /// Puts the checked sets of `change` in place of the present ones.
-    pub(super) fn apply(&mut self, change: &KeyChange, after: After) {
+    pub(super) fn with(&self, change: &KeyChange, after: After) -> Self {
+        let mut keys = self.clone();
         let ids = self.signers.iter().map(Key::id);
-        self.left.extend(ids.filter(|id| !after.has(id)));
-        self.signers.clone_from(&change.signers_after);
-        self.next = after.next;
-        self.position = change.position;
-        self.head = change.head;
+        keys.left.extend(ids.filter(|id| !after.has(id)));
+        keys.signers.clone_from(&change.signers_after);
+        keys.next = after.next;
+        keys.position = change.position;
+        keys.head = change.head;
+        keys
     }
 }

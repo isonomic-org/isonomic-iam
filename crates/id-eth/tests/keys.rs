@@ -66,6 +66,17 @@ fn signature(example: &Example, n: usize) -> KeySignature<'_> {
     }
 }
 
+/// Moves `keys` on, as when the chain carried the change out.
+fn carry_out(
+    keys: &mut KeySets,
+    result: Result<(Timing, KeySets), ChangeError>,
+) -> Result<Timing, ChangeError> {
+    result.map(|(timing, after)| {
+        *keys = after;
+        timing
+    })
+}
+
 fn assert_holds(keys: &KeySets, change: &KeyChange) {
     assert_eq!(keys.head(), (change.position, change.head));
     assert_eq!(keys.signers(), change.signers_after);
@@ -92,7 +103,6 @@ fn a_rotation_key_changes_what_the_contract_lets_it() {
     let mut keys = account(0, all[0].account.chain_id);
     for (example, outcome) in all.iter().zip(outcomes).take(9) {
         assert_eq!(example.signed.digest(&example.account), example.digest);
-        let before = keys.clone();
         let result = keys.rotate(change(example), signature(example, 0));
         let expected = match outcome {
             "applied" => Ok(()),
@@ -103,11 +113,14 @@ fn a_rotation_key_changes_what_the_contract_lets_it() {
             "KeyUsed" => Err(ChangeError::KeyUsed),
             other => panic!("{other}"),
         };
-        assert_eq!(result, expected, "{outcome}");
-        if result.is_ok() {
-            assert_holds(&keys, change(example));
-        } else {
-            assert_eq!(keys, before);
+        assert_eq!(
+            result.as_ref().map(|_| ()).map_err(|e| *e),
+            expected,
+            "{outcome}"
+        );
+        if let Ok(after) = result {
+            assert_holds(&after, change(example));
+            keys = after;
         }
     }
 }
@@ -130,29 +143,29 @@ fn a_login_changes_what_the_contract_lets_it() {
     let (waits, request) = requests[0];
     let (key, sig) = login(waits);
     let mut keys = account(2, chain);
-    assert_eq!(
-        keys.request(request, (&key, &sig), None),
-        Ok(Timing::AfterWait)
-    );
-    assert_holds(&keys, &request.change);
+    let (timing, after) = keys.request(request, (&key, &sig), None).expect("asked");
+    assert_eq!(timing, Timing::AfterWait);
+    assert_holds(&after, &request.change);
 
-    let mut keys = account(2, chain);
+    // A computer objected, so the next request is about the same keys.
     for (example, request) in &requests[1..3] {
         let (key, sig) = login(example);
         let by = (&key, sig.as_slice());
         let refused = Err(ChangeError::NotApproved);
-        assert_eq!(keys.request(request, by, None), refused);
+        assert_eq!(keys.request(request, by, None).map(|_| ()), refused);
         // The login's own signature is no computer's.
         assert_eq!(
-            keys.request(request, by, Some(signature(example, 0))),
+            keys.request(request, by, Some(signature(example, 0)))
+                .map(|_| ()),
             refused
         );
         let approval = Some(signature(example, 1));
-        assert_eq!(keys.request(request, by, approval), Ok(Timing::AtOnce));
+        let result = keys.request(request, by, approval);
+        assert_eq!(carry_out(&mut keys, result), Ok(Timing::AtOnce));
         assert_holds(&keys, &request.change);
         // The email login's key is used once.
         assert_eq!(
-            keys.request(request, by, approval),
+            keys.request(request, by, approval).map(|_| ()),
             Err(ChangeError::NotSigned)
         );
     }
@@ -160,10 +173,8 @@ fn a_login_changes_what_the_contract_lets_it() {
     let (wallets, request) = requests[3];
     let (key, sig) = login(wallets);
     let mut keys = account(3, chain);
-    assert_eq!(
-        keys.request(request, (&key, &sig), None),
-        Ok(Timing::AfterWait)
-    );
+    let result = keys.request(request, (&key, &sig), None);
+    assert_eq!(carry_out(&mut keys, result), Ok(Timing::AfterWait));
     assert_holds(&keys, &request.change);
     assert!(keys.next().contains(&Commit::Login(key.id())));
 }
@@ -276,7 +287,8 @@ fn join(
         .as_ref()
         .map(|(key, signature)| KeySignature { key, signature });
     let word = wallet.sign_admission(admission, contract);
-    keys.join(change, by, (admission, &word), contract, approval)
+    let result = keys.join(change, by, (admission, &word), contract, approval);
+    carry_out(keys, result)
 }
 
 #[test]
@@ -303,6 +315,13 @@ fn a_computer_the_wallet_admits_adds_itself_and_nothing_else() {
         let word = (&next, &wallet, &ADMISSIONS);
         assert_eq!(join(&mut keys, &third, 3, word, Some(1)), expected);
     }
+
+    // One the chain says a removal ended.
+    let mut ended = start.clone();
+    ended.admissions_from(5);
+    ended.admissions_from(2);
+    let spent = Err(ChangeError::AdmissionSpent);
+    assert_eq!(join(&mut ended, &change, 2, word, None), spent);
 
     let refused = |change: &KeyChange, by, approver| {
         join(&mut start.clone(), change, by, word, approver).expect_err("refused")
@@ -371,7 +390,7 @@ fn out_of_the_only_computer_and_back_by_the_wallet() {
         key: &key,
         signature: &signature,
     };
-    assert_eq!(keys.rotate(&out, by), Ok(()));
+    keys = keys.rotate(&out, by).expect("signed out");
     assert!(keys.signers().is_empty());
 
     let mut again = next_change(&keys, &[], Some(1));
@@ -407,7 +426,8 @@ fn the_wallet_an_account_is_at_only_removes_by_request() {
             change: next_change(&keys, removed, joins),
         };
         let signature = wallet.sign_login_change(&request, keys.account());
-        let timing = keys.request(&request, (&me, &signature), None);
+        let result = keys.request(&request, (&me, &signature), None);
+        let timing = carry_out(&mut keys, result);
         (timing, keys)
     };
     let limit = Err(ChangeError::LoginLimit);
