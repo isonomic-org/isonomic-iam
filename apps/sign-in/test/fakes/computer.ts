@@ -19,6 +19,7 @@ export class FakeComputer {
   deviceCode = "";
   verificationUriComplete = "";
   publicKey = new Uint8Array();
+  encryptionKey = new Uint8Array();
   private keys: CryptoKeyPair | null = null;
 
   readonly privyBase: string;
@@ -42,11 +43,16 @@ export class FakeComputer {
     return { status: res.status, json: (await res.json()) as Record<string, unknown> };
   }
 
-  /** Makes the device key, as the computer does on first run. */
+  /** Makes the device key and the encryption key, as the computer does on
+   * first run. */
   async makeKey(): Promise<void> {
     const params = this.alg === "p256" ? { name: "ECDSA", namedCurve: "P-256" } : { name: "Ed25519" };
     this.keys = (await crypto.subtle.generateKey(params, false, ["sign", "verify"])) as CryptoKeyPair;
     this.publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", this.keys.publicKey));
+    const ecdh = { name: "ECDH", namedCurve: "P-256" };
+    const sealed = (await crypto.subtle.generateKey(ecdh, false, ["deriveBits"])) as CryptoKeyPair;
+    const point = new Uint8Array(await crypto.subtle.exportKey("raw", sealed.publicKey));
+    this.encryptionKey = new Uint8Array([2, ...point]);
   }
 
   /** Asks Privy for a device code. */
@@ -64,17 +70,19 @@ export class FakeComputer {
       userCode,
       computer: this.name,
       key: { alg: this.alg, bytes: this.publicKey },
+      encryptionKey: this.encryptionKey,
       expires,
     };
     const params = this.alg === "p256" ? { name: "ECDSA", hash: "SHA-256" } : { name: "Ed25519" };
     const data = frame(REQUEST_DOMAIN, requestMessage(req)) as BufferSource;
     const proof = new Uint8Array(await crypto.subtle.sign(params, this.keys!.privateKey, data));
     return {
-      v: 1,
+      v: 2,
       user_code: userCode,
       computer: this.name,
       alg: this.alg,
       key: toBase64Url(this.publicKey),
+      enc: toBase64Url(this.encryptionKey),
       expires,
       proof: toBase64Url(proof),
     };

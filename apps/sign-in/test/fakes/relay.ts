@@ -4,6 +4,7 @@
 import type { Address } from "../../src/address.ts";
 import { recoverSigner, type SignedAdmission } from "../../src/admission.ts";
 import { type AccountChoice, type Relay, RelayError } from "../../src/relay.ts";
+import { toHex } from "../../src/request.ts";
 
 /** Keeps what it is handed and refuses an admission its wallet did not sign. */
 export class FakeRelay implements Relay {
@@ -26,10 +27,11 @@ export class FakeRelay implements Relay {
     if (recoverSigner(signed.admission, signed.signature) !== signed.admission.wallet) {
       throw new RelayError("refused");
     }
-    // As the chain does: the account's next number or nothing.
+    // As the chain does: the account's identity and next number or nothing.
     const a = signed.admission;
     const held = this.byWallet.get(a.wallet)?.find((c) => c.account === a.account);
     const known = this.submitted.some((s) => s.signature === signed.signature);
+    if (!known && held && toHex(held.genesis) !== toHex(a.genesis)) throw new RelayError("refused");
     if (!known && held?.nextSequence !== a.sequence) throw new RelayError("refused");
     if (!this.submitted.some((s) => s.signature === signed.signature)) this.submitted.push(signed);
     if (this.loseNextAnswer) {

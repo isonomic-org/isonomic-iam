@@ -40,12 +40,12 @@ The computer's public device key reaches the page in the link's fragment:
 ```
 
 ```json
-{ "v": 1, "user_code": "ABCD-1234", "computer": "Studio Mac",
-  "alg": "p256", "key": "<base64url>", "expires": 1800000600,
-  "proof": "<base64url>" }
+{ "v": 2, "user_code": "ABCD-1234", "computer": "Studio Mac",
+  "alg": "p256", "key": "<base64url>", "enc": "<base64url>",
+  "expires": 1800000600, "proof": "<base64url>" }
 ```
 
-- **Nothing secret is in the link.** The request holds a public key, a
+- **Nothing secret is in the link.** The request holds two public keys, a
   name, an expiry and a signature. The fragment is not sent to any server
   and is not in the `Referer` header; the page also sets
   `referrer: no-referrer`.
@@ -56,11 +56,12 @@ The computer's public device key reaches the page in the link's fragment:
   one field a line with no line break at the end:
 
   ```
-  v=1
+  v=2
   user_code=ABCD-1234
   computer=Studio Mac
   alg=p256
   key=<key in lower-case hex>
+  enc=<encryption key in lower-case hex>
   expires=1800000600
   ```
 
@@ -70,6 +71,10 @@ The computer's public device key reaches the page in the link's fragment:
   So another computer's key cannot be swapped into this request, and this
   request cannot be moved to another computer's code, without the private
   key.
+- **It brings an encryption key,** the one others seal keys to for this
+  computer: the byte 2, then an uncompressed P-256 point (66 bytes in all),
+  made for this alone. The page refuses a request without one, with one of
+  another shape or not on the curve, or with the device key again.
 - **The person compares.** The page shows the computer's name, the user
   code and the key's fingerprint: the first 20 hex digits of
   `PublicKey::fingerprint` (SHA-256 over the framed `key` domain, the
@@ -133,22 +138,39 @@ can try again without signing in a second time.
 
 ### The admission (not frozen)
 
-`apps/sign-in/src/admission.ts` holds the whole layout and is marked not
-frozen (`ADMISSION_FROZEN = false`, domain version `0-draft`): the contract
-that will check it is still being chosen, and the domain, the type and the
-fields may change with it. Today:
+The wallet signs one typed-data `Admission`, made so that the account
+contract and the account's key log can both check it and the person signs
+once.
+`apps/sign-in/src/admission.ts` holds the whole layout. It is marked not
+frozen (`ADMISSION_FROZEN = false`): it is version 2 of the account format,
+the contract's to change until it is deployed. The page's tests check it
+against the contract's own examples, the ones `id_eth::admission` is checked
+against. The page fills it so:
 
-| Field | Type | Meaning |
+| Field | Type | From |
 | --- | --- | --- |
-| `account` | `address` | The account the key joins. |
+| `account` | `address` | The account the person picked. |
 | `wallet` | `address` | The wallet that signs. A separate field from `account`. |
+| `genesis` | `bytes32` | The hash of the account's first record, from the relay: which identity the wallet means. |
 | `key` | `bytes` | The device key: a scheme byte (1 Ed25519, 2 P-256), then the key. |
+| `encryptionKey` | `bytes` | The encryption key, as in the request. |
 | `sequence` | `uint64` | The account's next admission number, from the relay. |
 | `deadline` | `uint64` | Unix seconds; the earlier of now plus `admissionSeconds` and the request's expiry. |
-| `chainId` | `uint256` | The chain the account lives on. |
 
-The EIP-712 domain is `name: "Isonomic"`, `version: "0-draft"` and the
-chain id; it has no `verifyingContract` until there is a contract.
+A wrong `genesis` from the relay lets nobody in: the contract refuses one
+that is not the account's, and the new computer reads the account's key log
+itself. An account's first admission is another matter. It fixes the identity
+for good, and the contract may have nothing to compare it with, so a wrong one
+would shut the wallet out. The page therefore signs none on the relay's word:
+an account whose next number is 0 is not offered.
+
+The EIP-712 domain is `name: "IsonomicAccountAdmissions"`, `version: "2"`,
+the chain ID and the contract (`verifyingContract`). The signature is handed
+over in the form the contract takes: 27 or 28 at the end and a low `s`,
+whichever the wallet gave.
+
+A wallet that has no account yet is told so. Making one starts in the app,
+and how its first admission reaches the page is not built.
 
 ### The relay
 
@@ -156,7 +178,8 @@ The page uses two calls (`src/relay.ts`), whose HTTP form is provisional
 and changes with the relay, which is separate work:
 
 - `GET <relayUrl>/v1/accounts?wallet=0x…` returns
-  `{"accounts": [{"account", "wallet", "next_sequence", "label"?}]}`.
+  `{"accounts": [{"account", "wallet", "genesis", "next_sequence", "label"?}]}`.
+  The page passes over an account whose `next_sequence` is `"0"`.
 - `POST <relayUrl>/v1/admissions` with `{"typed_data", "signature"}`. The
   same admission sent twice must succeed twice and count once, and a `4xx`
   other than `408` and `429` must mean it was not taken.
@@ -223,6 +246,7 @@ environment:
 | `domain` | The host the page is served from, as the wallet shows it in the sign-in message. |
 | `relayUrl` | Where admissions are handed to. |
 | `chainId` | The accounts' chain. |
+| `admissionContract` | The contract on that chain that takes admissions. The checked-in value is a placeholder: no contract is deployed yet. |
 | `returnUrl` | The link that brings the app forward, such as `isonomic://sign-in/done`. No token, no code. |
 | `admissionSeconds` | How long a signed admission is valid. |
 | `passkeyDomain` | Optional: the root domain passkeys are bound to, the page's host or a parent of it. |
@@ -290,7 +314,7 @@ Ed25519 key. Both sign-ins run end to end, from the computer's device
 code to its token. The passkey is made and used with real P-256
 keys behind a fake of the browser's interface. Also covered: deny, an expired request, a code that
 expires at Privy, a wrong code, a link whose code does not match its
-request, a cancelled signature, a signature from another wallet, a
+request, a swapped encryption key, a cancelled signature, a signature from another wallet, a
 swapped device key, a lost answer from the relay or from
 `device_verify`, a wallet on another chain, the "go back to the app" state, and the EIP-712
 hash against the example in the EIP. `test/vectors.txt` holds the

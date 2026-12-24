@@ -1,10 +1,11 @@
 // Copyright 2026 Anud Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// NOT FROZEN. The admission a wallet signs to let a new computer's key into
-// an account. The contract that will check it is still being chosen, so
-// the domain, the type name and the fields may all change. Everything that
-// knows the layout lives in this module; nothing else builds or reads it.
+// NOT FROZEN. The admission a wallet signs to let a new computer's keys into
+// an account. The account contract and the account's key log check the same
+// signature. The type and the domain are the contract's, version 2 of the
+// account format, and may change until it is deployed. Everything that knows the layout lives in this
+// module; nothing else builds or reads it.
 
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
@@ -14,9 +15,9 @@ import { type DeviceKey, keyBytesTagged } from "./request.ts";
 
 /** Marks the layout as a draft wherever it is shown or sent. */
 export const ADMISSION_FROZEN = false;
-export const ADMISSION_DOMAIN_NAME = "Isonomic";
-export const ADMISSION_DOMAIN_VERSION = "0-draft";
-export const ADMISSION_PRIMARY_TYPE = "AdmitDevice";
+export const ADMISSION_DOMAIN_NAME = "IsonomicAccountAdmissions";
+export const ADMISSION_DOMAIN_VERSION = "2";
+export const ADMISSION_PRIMARY_TYPE = "Admission";
 
 /** What one admission says, before it is signed. */
 export interface Admission {
@@ -24,20 +25,28 @@ export interface Admission {
   account: Address;
   /** The wallet that signs. */
   wallet: Address;
+  /** The hash of the account's first record: which identity the wallet
+   * means. 32 bytes. */
+  genesis: Uint8Array;
   /** The new computer's public device key. */
   key: DeviceKey;
+  /** The key others seal keys to for this computer: a scheme byte, then the
+   * key. */
+  encryptionKey: Uint8Array;
   /** The account's next admission number, so a signature is used once. */
   sequence: bigint;
   /** Unix seconds after which the signature admits nothing. */
   deadline: bigint;
   /** The chain the account lives on. */
   chainId: bigint;
+  /** The contract on that chain that takes the admission. */
+  contract: Address;
 }
 
 /** An admission and the wallet's signature over it. */
 export interface SignedAdmission {
   admission: Admission;
-  /** 65 bytes, `r || s || v`, as the wallet returned it, in 0x hex. */
+  /** 65 bytes, `r || s || v`, in the form of `contractForm`, in 0x hex. */
   signature: string;
 }
 
@@ -49,14 +58,16 @@ const TYPES: Types = {
     { name: "name", type: "string" },
     { name: "version", type: "string" },
     { name: "chainId", type: "uint256" },
+    { name: "verifyingContract", type: "address" },
   ],
   [ADMISSION_PRIMARY_TYPE]: [
     { name: "account", type: "address" },
     { name: "wallet", type: "address" },
+    { name: "genesis", type: "bytes32" },
     { name: "key", type: "bytes" },
+    { name: "encryptionKey", type: "bytes" },
     { name: "sequence", type: "uint64" },
     { name: "deadline", type: "uint64" },
-    { name: "chainId", type: "uint256" },
   ],
 };
 
@@ -69,14 +80,16 @@ export function typedData(a: Admission) {
       name: ADMISSION_DOMAIN_NAME,
       version: ADMISSION_DOMAIN_VERSION,
       chainId: a.chainId.toString(),
+      verifyingContract: a.contract,
     },
     message: {
       account: a.account,
       wallet: a.wallet,
+      genesis: `0x${bytesToHex(a.genesis)}`,
       key: `0x${bytesToHex(keyBytesTagged(a.key))}`,
+      encryptionKey: `0x${bytesToHex(a.encryptionKey)}`,
       sequence: a.sequence.toString(),
       deadline: a.deadline.toString(),
-      chainId: a.chainId.toString(),
     },
   };
 }
@@ -94,6 +107,21 @@ export function recoverSigner(a: Admission, signature: string): Address | null {
   } catch {
     return null;
   }
+}
+
+/** The signature in the one form the contract takes, by the same signer: a
+ * low `s`, and 27 or 28 at the end. Some wallets give the other `s`, or 0
+ * or 1. */
+export function contractForm(signature: string): string {
+  const sig = hexToBytes(strip0x(signature));
+  if (sig.length !== 65) throw new Error("signature length");
+  let odd = sig[64]! >= 27 ? sig[64]! - 27 : sig[64]!;
+  const { r, s } = secp256k1.Signature.fromBytes(sig.subarray(0, 64));
+  const n = secp256k1.Point.CURVE().n;
+  const high = s > n / 2n;
+  if (high) odd ^= 1;
+  const low = new secp256k1.Signature(r, high ? n - s : s).toBytes("compact");
+  return `0x${bytesToHex(low)}${(27 + odd).toString(16)}`;
 }
 
 /** Recovers the address behind a 65-byte `r || s || v` signature over a hash. */

@@ -20,6 +20,7 @@ import { FakeWallet } from "./fakes/wallet.ts";
 import { waitFor } from "./support.ts";
 
 export const PAGE = "https://sign-in.test/";
+export const CONTRACT = normalizeAddress(`0x${"ad".repeat(20)}`);
 export const RETURN = "isonomic://sign-in/done";
 
 export interface World {
@@ -73,6 +74,7 @@ export async function open(url?: URL): Promise<void> {
     domain: "sign-in.test",
     relayUrl: "http://relay.invalid",
     chainId: 31337,
+    admissionContract: CONTRACT,
     returnUrl: RETURN,
     admissionSeconds: 600,
     ...(w.passkeyDomain ? { passkeyDomain: w.passkeyDomain } : {}),
@@ -126,7 +128,10 @@ export async function signInByWallet(): Promise<void> {
   await until("confirm");
 }
 
-export function walletAccount(account: string = w.wallet.address, nextSequence = 0n, label?: string) {
-  const c = { account: normalizeAddress(account), wallet: w.wallet.address, nextSequence };
+/** The first entry's digest of every account here. */
+export const GENESIS = new Uint8Array(32).fill(0x9e);
+
+export function walletAccount(account: string = w.wallet.address, nextSequence = 1n, label?: string) {
+  const c = { account: normalizeAddress(account), wallet: w.wallet.address, genesis: GENESIS, nextSequence };
   return label ? { ...c, label } : c;
 }

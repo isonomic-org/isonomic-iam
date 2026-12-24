@@ -5,6 +5,7 @@
 // separate work; this page needs only the two calls below. The HTTP paths
 // are provisional and change with the relay.
 
+import { hexToBytes } from "@noble/hashes/utils.js";
 import { type Address, isAddress, normalizeAddress } from "./address.ts";
 import { type SignedAdmission, typedData } from "./admission.ts";
 
@@ -14,6 +15,8 @@ import { type SignedAdmission, typedData } from "./admission.ts";
 export interface AccountChoice {
   account: Address;
   wallet: Address;
+  /** The hash of its first record, 32 bytes. */
+  genesis: Uint8Array;
   /** The account's next admission number. */
   nextSequence: bigint;
   /** A name to show, if the relay has one. */
@@ -31,7 +34,7 @@ export class RelayError extends Error {
 }
 
 export interface Relay {
-  /** The accounts `wallet` can sign admissions for. */
+  /** The accounts `wallet` can sign admissions for: those opened already. */
   accounts(wallet: Address): Promise<AccountChoice[]>;
   /** Hands over a signed admission. Resolves once the relay has taken it.
    * Handing over the same one again must resolve too: when an answer is
@@ -52,14 +55,20 @@ export class HttpRelay implements Relay {
     const res = await this.send(`/v1/accounts?wallet=${wallet}`, { method: "GET" });
     const body = (await res.json().catch(() => null)) as { accounts?: unknown } | null;
     if (!Array.isArray(body?.accounts)) throw new RelayError("unavailable");
-    return body.accounts.map((a: Record<string, unknown>) => {
-      if (!isAddress(a.account) || !isAddress(a.wallet) || typeof a.next_sequence !== "string") {
+    // One that is not opened yet has no genesis to read, and the page takes
+    // none of those.
+    const opened = body.accounts.filter((a: Record<string, unknown> | null) => a?.next_sequence !== "0");
+    return opened.map((a: Record<string, unknown>) => {
+      const { genesis, next_sequence: next } = a;
+      if (!isAddress(a.account) || !isAddress(a.wallet)) throw new RelayError("unavailable");
+      if (typeof genesis !== "string" || !/^0x[0-9a-f]{64}$/.test(genesis))
         throw new RelayError("unavailable");
-      }
+      if (typeof next !== "string" || !/^\d{1,20}$/.test(next)) throw new RelayError("unavailable");
       const choice: AccountChoice = {
         account: normalizeAddress(a.account),
         wallet: normalizeAddress(a.wallet),
-        nextSequence: BigInt(a.next_sequence),
+        genesis: hexToBytes(genesis.slice(2)),
+        nextSequence: BigInt(next),
       };
       if (typeof a.label === "string") choice.label = a.label;
       return choice;

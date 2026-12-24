@@ -4,19 +4,21 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it, mock } from "node:test";
+import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { normalizeAddress } from "../src/address.ts";
 import {
   ADMISSION_FROZEN,
   type Admission,
   admissionHash,
+  contractForm,
   eip712Hash,
   recoverSigner,
   typedData,
 } from "../src/admission.ts";
 import { ConfigError, isTestConfig, parseConfig } from "../src/config.ts";
 import { HttpPrivy, type PrivyError } from "../src/privy.ts";
-import { HttpRelay, type RelayError } from "../src/relay.ts";
+import { HttpRelay, RelayError } from "../src/relay.ts";
 import {
   fingerprint,
   frame,
@@ -67,29 +69,92 @@ describe("EIP-712", () => {
   });
 });
 
+const enc = (n: number) => new Uint8Array([2, 4, ...new Uint8Array(64).fill(n)]);
+
 describe("admission", () => {
   const account = normalizeAddress("0x1111111111111111111111111111111111111111");
+  const contract = normalizeAddress(`0x${"ad".repeat(20)}`);
   const base = (wallet: FakeWallet): Admission => ({
     account,
     wallet: wallet.address,
+    genesis: new Uint8Array(32).fill(6),
     key: { alg: "ed25519", bytes: new Uint8Array(32).fill(7) },
+    encryptionKey: enc(7),
     sequence: 3n,
     deadline: 1_900_000_000n,
     chainId: 31337n,
+    contract,
   });
 
   it("is marked not frozen", () => {
     assert.equal(ADMISSION_FROZEN, false);
-    assert.equal(typedData(base(new FakeWallet())).domain.version, "0-draft");
   });
 
-  it("carries account, wallet, key, sequence, deadline and chain id as separate fields", () => {
+  it("is what the contract checks, by its own examples", () => {
+    const file = "../../crates/id-eth/tests/vectors/admissions.txt";
+    const lines = readFileSync(file, "utf8").split("\n");
+    const all = lines.filter((l) => l.startsWith("admission ")).map((l) => l.split(" "));
+    assert.equal(all.length, 4);
+    for (const l of all) {
+      const [, chain, at, account, wallet, genesis, key, enc, sequence, deadline, , digest, sig] =
+        l as string[];
+      const address = (hex?: string) => normalizeAddress(`0x${hex}`);
+      const tagged = hexToBytes(key!);
+      const a: Admission = {
+        account: address(account),
+        wallet: address(wallet),
+        genesis: hexToBytes(genesis!),
+        key: { alg: tagged[0] === 1 ? "ed25519" : "p256", bytes: tagged.slice(1) },
+        encryptionKey: hexToBytes(enc!),
+        sequence: BigInt(sequence!),
+        deadline: BigInt(deadline!),
+        chainId: BigInt(chain!),
+        contract: address(at),
+      };
+      assert.equal(bytesToHex(admissionHash(a)), digest);
+      assert.equal(recoverSigner(a, `0x${sig}`), a.wallet);
+      assert.equal(contractForm(`0x${sig}`), `0x${sig}`);
+    }
+  });
+
+  it("hands a signature over in the form the contract takes", async () => {
+    const w = new FakeWallet();
+    const a = base(w);
+    const params = [w.address, JSON.stringify(typedData(a))];
+    const sig = (await w.request({ method: "eth_signTypedData_v4", params })) as string;
+    const last = Number.parseInt(sig.slice(-2), 16);
+    const early = `${sig.slice(0, -2)}0${last - 27}`;
+    assert.equal(recoverSigner(a, early), w.address);
+    assert.equal(contractForm(early), sig);
+    // The second form of the same signature, which anyone can make.
+    const s = secp256k1.Point.CURVE().n - BigInt(`0x${sig.slice(66, 130)}`);
+    const high = `${sig.slice(0, 66)}${s.toString(16).padStart(64, "0")}${(55 - last).toString(16)}`;
+    assert.equal(recoverSigner(a, high), w.address);
+    assert.equal(contractForm(high), sig);
+    assert.equal(contractForm(sig), sig);
+    assert.throws(() => contractForm("0x1234"));
+  });
+
+  it("names the chain and the contract in the domain and the rest in the message", () => {
     const w = new FakeWallet();
     const m = typedData(base(w)).message;
-    assert.deepEqual(Object.keys(m), ["account", "wallet", "key", "sequence", "deadline", "chainId"]);
+    assert.deepEqual(Object.keys(m), [
+      "account",
+      "wallet",
+      "genesis",
+      "key",
+      "encryptionKey",
+      "sequence",
+      "deadline",
+    ]);
     assert.equal(m.account, account);
     assert.equal(m.wallet, w.address);
+    assert.equal(m.genesis, `0x${"06".repeat(32)}`);
     assert.equal(m.key, `0x01${"07".repeat(32)}`);
+    assert.equal(m.encryptionKey, `0x0204${"07".repeat(64)}`);
+    const d = typedData(base(w)).domain;
+    assert.equal(d.chainId, "31337");
+    assert.equal(d.verifyingContract, contract);
   });
 
   it("commits to every field", () => {
@@ -100,9 +165,12 @@ describe("admission", () => {
       { ...a, account: w.address },
       { ...a, wallet: account },
       { ...a, key: { alg: "ed25519", bytes: new Uint8Array(32).fill(8) } },
+      { ...a, genesis: new Uint8Array(32).fill(5) },
       { ...a, sequence: 4n },
       { ...a, deadline: a.deadline + 1n },
       { ...a, chainId: 1n },
+      { ...a, contract: account },
+      { ...a, encryptionKey: enc(8) },
     ];
     for (const c of changed) assert.notEqual(bytesToHex(admissionHash(c)), h);
   });
@@ -142,18 +210,26 @@ describe("what the page and id-core agree on", () => {
     const userCode = get("request_user_code");
     const computer = get("request_computer");
     const expires = Number(get("request_expires"));
-    const framed = frame(REQUEST_DOMAIN, requestMessage({ userCode, computer, key, expires }));
+    const encryptionKey = hexToBytes(get("request_enc"));
+    const framed = frame(REQUEST_DOMAIN, requestMessage({ userCode, computer, key, encryptionKey, expires }));
     assert.equal(bytesToHex(framed), get("request_framed"));
     const link = FakeComputer.link(`https://sign-in.test/?user_code=${userCode}`, {
-      v: 1,
+      v: 2,
       user_code: userCode,
       computer,
       alg: key.alg,
       key: toBase64Url(key.bytes),
+      enc: toBase64Url(encryptionKey),
       expires,
       proof: toBase64Url(hexToBytes(get("request_proof"))),
     });
-    assert.deepEqual(await readRequest(link, expires - 1), { userCode, computer, key, expires });
+    assert.deepEqual(await readRequest(link, expires - 1), {
+      userCode,
+      computer,
+      key,
+      encryptionKey,
+      expires,
+    });
   });
 });
 
@@ -179,6 +255,7 @@ describe("the computer's request", () => {
       assert.equal(r.userCode, "QWER-7788");
       assert.equal(r.computer, "Work laptop");
       assert.deepEqual(r.key.bytes, c.publicKey);
+      assert.deepEqual(r.encryptionKey, c.encryptionKey);
     });
   }
 
@@ -188,6 +265,29 @@ describe("the computer's request", () => {
     const req = await c.request(2000);
     req.key = (await other.request(2000)).key;
     assert.equal(await problem(FakeComputer.link(`${page}?user_code=QWER-7788`, req)), "bad_proof");
+  });
+
+  it("refuses another encryption key put in the request, or none of a known kind", async () => {
+    const c = await make("p256");
+    const link = (req: Record<string, unknown>) => FakeComputer.link(`${page}?user_code=QWER-7788`, req);
+    const req = await c.request(2000);
+    const other = await (await make("p256")).request(2000);
+    assert.equal(await problem(link({ ...req, enc: other.enc })), "bad_proof");
+    const { enc: _, ...without } = req;
+    assert.equal(await problem(link(without)), "malformed");
+    assert.equal(await problem(link({ ...req, v: 1 })), "malformed");
+    for (const bad of [
+      enc(7),
+      enc(7).subarray(1),
+      enc(7).subarray(0, 65),
+      new Uint8Array([1, ...enc(7).subarray(1)]),
+    ]) {
+      c.encryptionKey = new Uint8Array(bad);
+      assert.equal(await problem(link(await c.request(2000))), "malformed");
+    }
+    // The device key again.
+    c.encryptionKey = new Uint8Array([2, ...c.publicKey]);
+    assert.equal(await problem(link(await c.request(2000))), "malformed");
   });
 
   it("tells a browser that lacks the check from a changed link", async () => {
@@ -244,6 +344,7 @@ describe("config", () => {
       { ...good, privyAppId: "" },
       { ...good, relayUrl: "ftp://x" },
       { ...good, chainId: 0 },
+      { ...good, admissionContract: "0x12" },
       { ...good, returnUrl: "javascript:alert(1)" },
       { ...good, passkeyDomain: "elsewhere.test" },
       { ...good, domain: "notlocalhost" },
@@ -268,17 +369,35 @@ describe("the relay over HTTP", () => {
   it("reads every account of a wallet, account and wallet apart", async () => {
     const body = {
       accounts: [
-        { account, wallet, next_sequence: "4", label: "Home" },
-        { account: wallet, wallet, next_sequence: "0" },
+        { account, wallet, genesis: `0x${"0a".repeat(32)}`, next_sequence: "4", label: "Home" },
+        { account: wallet, wallet, genesis: `0x${"0b".repeat(32)}`, next_sequence: "1" },
+        // Not opened yet.
+        { account, wallet, genesis: null, next_sequence: "0" },
       ],
     };
     const seen: { url: string }[] = [];
     const list = await new HttpRelay("https://relay.test", reply(200, body, seen)).accounts(wallet);
     assert.equal(seen[0]!.url, `https://relay.test/v1/accounts?wallet=${wallet}`);
     assert.deepEqual(list, [
-      { account, wallet, nextSequence: 4n, label: "Home" },
-      { account: wallet, wallet, nextSequence: 0n },
+      { account, wallet, genesis: new Uint8Array(32).fill(10), nextSequence: 4n, label: "Home" },
+      { account: wallet, wallet, genesis: new Uint8Array(32).fill(11), nextSequence: 1n },
     ]);
+  });
+
+  it("takes no account whose identity or number it cannot read", async () => {
+    const good = { account, wallet, genesis: `0x${"0a".repeat(32)}`, next_sequence: "4" };
+    const list = (a: unknown) =>
+      new HttpRelay("https://relay.test", reply(200, { accounts: [a] })).accounts(wallet);
+    assert.equal((await list(good)).length, 1);
+    for (const bad of [
+      { ...good, genesis: undefined },
+      { ...good, genesis: "0x0a" },
+      { ...good, genesis: "0a".repeat(33) },
+      { ...good, next_sequence: "-1" },
+      { ...good, next_sequence: "x" },
+    ]) {
+      await assert.rejects(list(bad), (e) => e instanceof RelayError && e.problem === "unavailable");
+    }
   });
 
   it("hands over the typed data and the signature", async () => {
@@ -286,10 +405,13 @@ describe("the relay over HTTP", () => {
     const admission: Admission = {
       account,
       wallet,
+      genesis: new Uint8Array(32),
       key: { alg: "ed25519", bytes: new Uint8Array(32) },
+      encryptionKey: enc(1),
       sequence: 1n,
       deadline: 2n,
       chainId: 3n,
+      contract: account,
     };
     await new HttpRelay("https://relay.test", reply(202, {}, seen)).submit({ admission, signature: "0xab" });
     const sent = JSON.parse(String(seen[0]!.init!.body));

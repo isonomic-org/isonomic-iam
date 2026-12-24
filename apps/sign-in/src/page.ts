@@ -6,7 +6,7 @@
 
 import { AddPasskey } from "./add-passkey.ts";
 import { type Address, checksumAddress } from "./address.ts";
-import { type Admission, recoverSigner, type SignedAdmission } from "./admission.ts";
+import { type Admission, contractForm, recoverSigner, type SignedAdmission } from "./admission.ts";
 import { type Config, isTestConfig } from "./config.ts";
 import { h } from "./dom.ts";
 import { TEXT } from "./messages.ts";
@@ -408,7 +408,10 @@ export class SignInPage {
         this.once(() => this.chooseAccount(session, wallet, refused)),
       );
     }
-    const choices = all.filter((c) => c.wallet === wallet);
+    // An account's first admission fixes its identity for good, and the
+    // relay's word is not enough for that: only accounts already opened are
+    // offered. For those the contract refuses any other identity.
+    const choices = all.filter((c) => c.wallet === wallet && c.nextSequence > 0n);
     if (choices.length === 0) return this.walletProblem(TEXT.noAccount);
     const chosen = choices.find((c) => c.account === refused) ?? choices[0]!;
     this.confirm({ method: "wallet", session, wallet, choices, chosen }, refused && TEXT.relayRefused);
@@ -484,14 +487,21 @@ export class SignInPage {
     const admission: Admission = {
       account: who.chosen.account,
       wallet: who.wallet,
+      genesis: who.chosen.genesis,
       key: r.key,
+      encryptionKey: r.encryptionKey,
       sequence: who.chosen.nextSequence,
       deadline: BigInt(deadline),
       chainId: BigInt(this.d.config.chainId),
+      contract: this.d.config.admissionContract,
     };
     const signature = await this.d.wallet.signAdmission(admission);
     if (recoverSigner(admission, signature) !== who.wallet) throw new WalletError("failed");
-    return { admission, signature };
+    try {
+      return { admission, signature: contractForm(signature) };
+    } catch {
+      throw new WalletError("failed");
+    }
   }
 
   private verify(who: SignedIn, action: VerifyAction): Promise<void> {

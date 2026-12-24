@@ -5,6 +5,8 @@
 // from `config.json` next to `index.html`, so one build serves every
 // environment.
 
+import { type Address, isAddress, normalizeAddress } from "./address.ts";
+
 export interface Config {
   /** The Privy app id. */
   privyAppId: string;
@@ -18,6 +20,8 @@ export interface Config {
   relayUrl: string;
   /** The chain the accounts live on. */
   chainId: number;
+  /** The contract on that chain that takes admissions. */
+  admissionContract: Address;
   /** The link that brings the desktop app forward. It carries no token. */
   returnUrl: string;
   /** Seconds a signed admission stays valid. */
@@ -59,6 +63,11 @@ export function parseConfig(raw: unknown): Config {
       throw new ConfigError(`config.${k} is not a positive integer`);
     return v as number;
   };
+  const address = (k: string): Address => {
+    const v = str(k);
+    if (!isAddress(v)) throw new ConfigError(`config.${k} is not an address`);
+    return normalizeAddress(v);
+  };
   const web = ["https:", "http:"];
   const returnUrl = str("returnUrl");
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(returnUrl)?.[1]?.toLowerCase();
@@ -71,6 +80,7 @@ export function parseConfig(raw: unknown): Config {
     domain: str("domain"),
     relayUrl: url("relayUrl", web),
     chainId: int("chainId"),
+    admissionContract: address("admissionContract"),
     returnUrl,
     admissionSeconds: int("admissionSeconds"),
   };

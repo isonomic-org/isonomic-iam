@@ -1,5 +1,15 @@
 # Progress
 
+## 24 Dec 2026, the page asks for what the account contract checks
+
+- The wallet signs the contract's `Admission`, version 2 of the format, with
+  the chain and the contract in the domain. The page's tests check it against
+  the contract's own examples. `config.json` holds a placeholder contract.
+- It names the account's identity (`genesis`), which the relay gives with
+  each account, and hands the signature over in the form the contract takes.
+- The computer's request is version 2: it brings an encryption key, covered by
+  the device key's proof. A version 1 request is refused; no app makes one.
+
 ## 24 Dec 2026, what a wallet signs in version 2, ready to be used
 
 - `id_eth::admission` computes the typed data a wallet signs to let a
@@ -334,15 +344,5 @@
 - serde, serde_core and serde_derive move from the yanked 1.0.229 to
   1.0.230. CI stops if `[bans]` is not the last table of `deny.toml`, and
   trims spaces around each name of the allow-list, as the test does.
-
-## 14 Dec 2026, the managed key proposed for version 2
-
-- The branch `iam12-managed-key-spec` adds the managed key of an email
-  account to the version 2 proposal: its name in the log, the entry at
-  email sign-in, the entry and statement that add a computer, and its
-  removal by a recovery key, with draft vectors. Nothing on `main` changes
-  format or code.
-- `isonomic-contracts` is still private, so the account's address and
-  operations still wait, and `CONTRACTS_REF` stays at `9fe3a41`.
 
 Older entries are in `PROGRESS-older.md`.
