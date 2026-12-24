@@ -10,6 +10,8 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// What a node's error says when a contract refused the call.
+const REVERTED: i64 = 3;
 /// The longest answer read.
 const MAX_ANSWER: u64 = 16 * 1024 * 1024;
 
@@ -31,8 +33,11 @@ impl Rpc {
         let mut answer: Value =
             serde_json::from_slice(&answer).map_err(|_| ChainError::BadAnswer)?;
         if let Some(error) = answer.get("error") {
-            let message = error["message"].as_str().unwrap_or_default();
-            return Err(ChainError::Refused(message.to_string()));
+            let message = error["message"].as_str().unwrap_or_default().to_string();
+            return Err(match error["code"].as_i64() {
+                Some(REVERTED) => ChainError::Refused(message),
+                _ => ChainError::Failed(message),
+            });
         }
         answer
             .get_mut("result")

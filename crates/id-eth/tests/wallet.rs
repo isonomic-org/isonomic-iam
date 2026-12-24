@@ -7,7 +7,8 @@
 use id_core::{KeyAlg, PublicKey};
 use id_eth::admission::{Admission, Commit, Contract, GenesisRecord, Key, Kind};
 use id_eth::wallet::{
-    admit_call, log_topics, next_sequence, next_sequence_call, Log, WalletAccount, WalletError,
+    admit_call, log_topics, next_sequence_call, own_admissions_call, Answers, Log, WalletAccount,
+    WalletError,
 };
 use id_eth::{keccak256, EthKey};
 use p256::ecdsa::SigningKey;
@@ -52,6 +53,15 @@ fn wallet() -> EthKey {
     EthKey::from_seed(&[7; 32])
 }
 
+/// What a node gives for a wallet without code.
+fn answers<'a>(next_sequence: &'a [u8], logs: &'a [Log]) -> Answers<'a> {
+    Answers {
+        own_admissions: &[],
+        next_sequence,
+        logs,
+    }
+}
+
 fn word(n: usize) -> [u8; 32] {
     let mut out = [0; 32];
     out[24..].copy_from_slice(&(n as u64).to_be_bytes());
@@ -94,8 +104,10 @@ fn signed(admission: &Admission) -> Log {
     log(admission, &wallet().sign_admission(admission, &CONTRACT))
 }
 
-fn read(next: u64, logs: &[Log]) -> Result<WalletAccount, WalletError> {
-    WalletAccount::read(wallet().address(), &CONTRACT, next, logs)
+fn read(next: usize, logs: &[Log]) -> Result<WalletAccount, WalletError> {
+    let next = word(next);
+    let answers = answers(&next, logs);
+    WalletAccount::read(wallet().address(), &CONTRACT, &answers)
 }
 
 fn record() -> GenesisRecord {
@@ -135,7 +147,8 @@ fn what_a_real_contract_gave_reads_as_the_account() {
             data: bytes(l[5]),
         })
         .collect();
-    let account = WalletAccount::read(wallet, &contract, 2, &logs).expect("an account");
+    let account =
+        WalletAccount::read(wallet, &contract, &answers(&word(2), &logs)).expect("an account");
     assert_eq!(account.computers().len(), 2);
     for (computer, log) in account.computers().iter().zip(&logs) {
         let id = Key::Public(computer.device_key.clone()).id();
@@ -176,9 +189,7 @@ fn the_calls_are_the_contracts() {
     let ask = next_sequence_call(&[5; 20]);
     assert_eq!(ask[..4], keccak256(&[b"nextSequence(address)"])[..4]);
     assert_eq!((ask.len(), &ask[16..]), (36, &[5; 20][..]));
-    assert_eq!(next_sequence(&word(3)), Some(3));
-    assert_eq!(next_sequence(&[]), None);
-    assert_eq!(next_sequence(&[1; 32]), None);
+    assert_eq!(own_admissions_call(), keccak256(&[b"admissions()"])[..4]);
 }
 
 #[test]
@@ -211,7 +222,7 @@ fn an_account_starts_once_and_from_a_good_record() {
 }
 
 #[test]
-fn a_node_can_leave_a_computer_out_but_not_make_one_up() {
+fn a_node_cannot_show_a_computer_the_wallet_never_signed_for() {
     let (first, second) = two();
     let logs = [signed(&first), signed(&second)];
     let account = read(2, &logs).expect("an account");
@@ -245,8 +256,32 @@ fn a_node_can_leave_a_computer_out_but_not_make_one_up() {
         chain_id: 1,
         ..CONTRACT
     };
-    let there = WalletAccount::read(wallet().address(), &elsewhere, 2, &logs);
+    let there = WalletAccount::read(wallet().address(), &elsewhere, &answers(&word(2), &logs));
     assert_eq!(there.err(), not_signed);
+}
+
+/// The contract's list is not who is in an account that runs the account
+/// contract's code. Code of another kind changes nothing.
+#[test]
+fn an_account_that_holds_its_own_computers_is_not_read_from_the_list() {
+    let (first, _) = two();
+    let logs = [signed(&first)];
+    let with = |own_admissions: &[u8], next_sequence: &[u8]| {
+        let answers = Answers {
+            own_admissions,
+            next_sequence,
+            logs: &logs,
+        };
+        WalletAccount::read(wallet().address(), &CONTRACT, &answers).err()
+    };
+    let mut own = [0; 32];
+    own[12..].copy_from_slice(&CONTRACT.address);
+    assert_eq!(with(&own, &word(1)), Some(WalletError::RunsAccountCode));
+    assert_eq!(with(&[], &word(1)), None);
+    assert_eq!(with(&word(1), &word(1)), None);
+    // No count, or none that a contract can give.
+    assert_eq!(with(&[], &[]), Some(WalletError::Incomplete));
+    assert_eq!(with(&[], &[1; 32]), Some(WalletError::Incomplete));
 }
 
 #[test]

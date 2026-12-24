@@ -19,7 +19,9 @@ A wallet's account is at the wallet's own address, and the contract
    account again. It succeeds only if the computer is in the account then.
 
 A computer is in as soon as the chain has the admission. There is no wait, and
-no other computer is asked. Nothing here takes a computer out again.
+no other computer is asked. Nothing here takes a computer out again. An
+address that runs the account contract's code is refused, since that code holds
+the account's computers itself.
 
 The first record of an account has to come from the person's own computer and
 has to be kept: the wallet cannot sign for another one later.

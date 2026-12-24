@@ -10,14 +10,19 @@
 //! it to the contract. Once the chain has it the computer is in: there is no
 //! wait, and no other computer is asked. Nothing here takes a computer out
 //! again. The rules of [`crate::keys`] start only when an address runs the
-//! account contract's code, which a wallet's address does not by itself.
+//! account contract's code, which a wallet's address does not by itself. The
+//! contract's list is then no longer the account's computers, so such an
+//! account is refused here.
 //!
-//! Nothing in this crate talks to a chain. The caller asks a node for the
-//! [`next_sequence_call`] and the logs of [`log_topics`], and hands both to
-//! [`WalletAccount::read`]. That checks the wallet's signature under every
-//! computer, so a node can hide a computer but cannot make one up. An
-//! account whose wallet is itself a contract is refused, since only the
-//! chain can check such a signature.
+//! Nothing in this crate talks to a chain. The caller asks a node and hands
+//! its [`Answers`] to [`WalletAccount::read`], which checks the wallet's
+//! signature under every computer. So a node cannot show a computer the
+//! wallet never signed for. It can hide one, or show one whose admission the
+//! wallet signed and the chain never took: ask a node that you trust.
+//!
+//! Signatures are checked against the wallet's own key. One that only a
+//! wallet's code vouches for is refused, and with it the account, since only
+//! the chain can check that.
 
 use crate::admission::{
     number, right, scheme, Admission, Commit, Contract, GenesisRecord, Key, Word,
@@ -28,6 +33,7 @@ use std::fmt;
 
 const ADMITTED: &str = "Admitted(address,address,bytes32,uint64,bytes32,bytes,bytes,uint64,bytes)";
 const ADMIT: &str = "admit((address,address,bytes32,bytes,bytes,uint64,uint64),bytes)";
+const OWN_ADMISSIONS: &str = "admissions()";
 const NEXT_SEQUENCE: &str = "nextSequence(address)";
 
 /// Why a wallet's account could not be read, or a computer not be added.
@@ -38,7 +44,8 @@ pub enum WalletError {
     /// The logs do not hold every admission the contract counted. A node can
     /// be a block behind itself, so ask again.
     Incomplete,
-    /// An admission the wallet's own key did not sign.
+    /// An admission the wallet's own key did not sign, though the wallet's
+    /// code may have vouched for it.
     NotSigned,
     /// An admission for another account of the wallet than the first one.
     OtherGenesis,
@@ -49,6 +56,9 @@ pub enum WalletError {
     BadRecord,
     /// The wallet has an account, so it cannot start one.
     HasAccount,
+    /// The address runs the account contract's code, which holds the
+    /// account's computers itself.
+    RunsAccountCode,
 }
 
 impl fmt::Display for WalletError {
@@ -61,6 +71,7 @@ impl fmt::Display for WalletError {
             WalletError::OtherEncryptionKey => "the computer has another encryption key",
             WalletError::BadRecord => "the wallet's account cannot start from this record",
             WalletError::HasAccount => "the wallet has an account already",
+            WalletError::RunsAccountCode => "the account's own code holds its computers",
         })
     }
 }
@@ -72,6 +83,18 @@ impl std::error::Error for WalletError {}
 pub struct Log {
     pub topics: Vec<[u8; 32]>,
     pub data: Vec<u8>,
+}
+
+/// What a node answered about a wallet's account, all at one block.
+#[derive(Clone, Copy, Debug)]
+pub struct Answers<'a> {
+    /// What the wallet's own address answered to [`own_admissions_call`]:
+    /// nothing where it has no code, or the call failed.
+    pub own_admissions: &'a [u8],
+    /// The contract's answer to [`next_sequence_call`].
+    pub next_sequence: &'a [u8],
+    /// All the contract's logs for [`log_topics`], in the chain's order.
+    pub logs: &'a [Log],
 }
 
 /// A computer of a wallet's account.
@@ -92,27 +115,29 @@ pub struct WalletAccount {
 }
 
 impl WalletAccount {
-    /// Reads the account of `wallet` from the contract `admissions`: `next`
-    /// is its answer to [`next_sequence_call`], and `logs` are all it gave
-    /// for [`log_topics`], in the chain's order.
+    /// Reads the account of `wallet` from the contract `admissions`.
     ///
     /// # Errors
     ///
-    /// [`WalletError`] unless `logs` are exactly the admissions counted, each
-    /// signed by the wallet.
+    /// [`WalletError`] unless the logs are exactly the admissions counted,
+    /// each signed by the wallet, and nothing else holds its computers.
     pub fn read(
         wallet: Address,
         admissions: &Contract,
-        next: u64,
-        logs: &[Log],
+        answers: &Answers<'_>,
     ) -> Result<Self, WalletError> {
+        if answers.own_admissions == right(&admissions.address) {
+            return Err(WalletError::RunsAccountCode);
+        }
+        let next = answers.next_sequence.try_into().ok();
+        let next = next.and_then(small).ok_or(WalletError::Incomplete)?;
         let mut account = WalletAccount {
             wallet,
             genesis: None,
             computers: Vec::new(),
             next: 0,
         };
-        for log in logs {
+        for log in answers.logs {
             let (admission, signature) = parse(log, &wallet).ok_or(WalletError::BadLog)?;
             if admission.sequence != account.next {
                 return Err(WalletError::Incomplete);
@@ -250,11 +275,11 @@ pub fn next_sequence_call(wallet: &Address) -> Vec<u8> {
     [&selector(NEXT_SEQUENCE)[..], &right(wallet)].concat()
 }
 
-/// The number in the answer to [`next_sequence_call`].
+/// The data of the call that asks the wallet's own address which contract
+/// takes its admissions. Only the account contract's code answers it.
 #[must_use]
-pub fn next_sequence(answer: &[u8]) -> Option<u64> {
-    let word: &Word = answer.try_into().ok()?;
-    small(word)
+pub fn own_admissions_call() -> Vec<u8> {
+    selector(OWN_ADMISSIONS).to_vec()
 }
 
 /// The data of the transaction that brings an admission to the contract.

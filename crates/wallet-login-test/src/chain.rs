@@ -6,7 +6,7 @@
 use crate::rpc::{fixed, hex, quantity, unhex, Rpc};
 use crate::send::{sender_address, signed, Terms};
 use id_eth::admission::{Admission, Contract};
-use id_eth::wallet::{self, Log, WalletAccount, WalletError};
+use id_eth::wallet::{self, Answers, Log, WalletAccount, WalletError};
 use id_eth::Address;
 use serde_json::{json, Value};
 use std::fmt;
@@ -28,8 +28,10 @@ pub enum ChainError {
     NoNode,
     /// The node's answer makes no sense.
     BadAnswer,
-    /// The node refused, in its own words.
+    /// The contract refused, in the node's words.
     Refused(String),
+    /// The node could not do it, in its own words.
+    Failed(String),
     /// No contract is where the file says.
     NoContract,
     /// The transaction was sent but did not go through, or not in time.
@@ -44,7 +46,8 @@ impl fmt::Display for ChainError {
             ChainError::BadFile => f.write_str("the file does not name a chain on this computer"),
             ChainError::NoNode => f.write_str("the chain on this computer does not answer"),
             ChainError::BadAnswer => f.write_str("the chain gave an answer that makes no sense"),
-            ChainError::Refused(why) => write!(f, "the chain refused: {why}"),
+            ChainError::Refused(why) => write!(f, "the contract refused: {why}"),
+            ChainError::Failed(why) => write!(f, "the chain failed: {why}"),
             ChainError::NoContract => f.write_str("the contract is not on the chain"),
             ChainError::NotDone => f.write_str("the chain did not take the transaction"),
             ChainError::Account(e) => e.fmt(f),
@@ -109,12 +112,18 @@ impl LocalChain {
     pub fn account(&self, wallet: &Address) -> Result<WalletAccount, ChainError> {
         // Both answers are about one block, so that they agree.
         let block = self.rpc.ask("eth_blockNumber", &json!([]))?;
-        let ask = json!({
-            "to": hex(&self.contract.address),
-            "data": hex(&wallet::next_sequence_call(wallet)),
-        });
-        let next = unhex(&self.rpc.ask("eth_call", &json!([ask, block]))?)?;
-        let next = wallet::next_sequence(&next).ok_or(ChainError::BadAnswer)?;
+        let call = |to: &Address, data: &[u8]| {
+            let ask = json!({"to": hex(to), "data": hex(data)});
+            self.rpc.ask("eth_call", &json!([ask, block]))
+        };
+        let own_admissions = match call(wallet, &wallet::own_admissions_call()) {
+            Ok(answer) => unhex(&answer)?,
+            // The wallet's address has code, and not the account contract's.
+            Err(ChainError::Refused(_)) => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        let next = wallet::next_sequence_call(wallet);
+        let next = unhex(&call(&self.contract.address, &next)?)?;
         let topics = wallet::log_topics(wallet).map(|topic| hex(&topic));
         let filter = json!({
             "address": hex(&self.contract.address),
@@ -129,7 +138,12 @@ impl LocalChain {
             .iter()
             .map(log)
             .collect();
-        Ok(WalletAccount::read(*wallet, &self.contract, next, &logs?)?)
+        let answers = Answers {
+            own_admissions: &own_admissions,
+            next_sequence: &next,
+            logs: &logs?,
+        };
+        Ok(WalletAccount::read(*wallet, &self.contract, &answers)?)
     }
 
     /// Brings a signed admission to the chain, paid with test funds, and
