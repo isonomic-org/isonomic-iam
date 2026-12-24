@@ -303,8 +303,10 @@ impl Session {
     /// The step's state, while the sign-in goes on and nothing is on its way.
     fn going_on(&self) -> Result<MutexGuard<'_, State>, Problem> {
         let state = self.state();
-        if state.outcome.is_some() {
-            return Err(Problem::Over);
+        match state.outcome {
+            None => {}
+            Some(Outcome::Unknown { .. }) => return Err(Problem::Unknown),
+            Some(_) => return Err(Problem::Over),
         }
         if state.sending {
             return Err(Problem::Sending);
@@ -319,7 +321,7 @@ impl Session {
         Ok(match self.stop(self.going_on()?) {
             Outcome::SignedIn { .. } => json!({"signed_in": true}),
             Outcome::Cancelled => json!({}),
-            Outcome::Unknown { .. } => json!({"error": "unknown"}),
+            Outcome::Unknown { .. } => return Err(Problem::Unknown),
         })
     }
 
@@ -416,6 +418,8 @@ fn calm<T>(ask: impl FnOnce() -> Result<T, ChainError>) -> Result<T, ChainError>
 /// Why a step on the page did not work.
 enum Problem {
     Over,
+    /// Over, and the computer may be in the account.
+    Unknown,
     Sending,
     OtherWallet,
     NotAsked,
@@ -441,6 +445,7 @@ impl From<WalletError> for Problem {
 fn problem(problem: &Problem) -> Value {
     let word = match problem {
         Problem::Over => "over",
+        Problem::Unknown => "unknown",
         Problem::Sending => "sending",
         Problem::OtherWallet => "other_wallet",
         Problem::NotAsked | Problem::Nonsense | Problem::Clock => "again",

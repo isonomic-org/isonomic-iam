@@ -131,7 +131,7 @@ async function signIn(provider) {
 let busy = false;
 
 async function start(provider) {
-  if (busy) return;
+  if (busy || cancelling) return;
   busy = true;
   // Cancel stays: a wallet can leave a question open for good.
   const buttons = [...wallets.children];
@@ -143,11 +143,11 @@ async function start(provider) {
     const word = e instanceof Problem ? e.message : "again";
     // What became of a cancelled one is told below.
     if (cancelling) return;
-    if (word === "over") end(word);
+    if (word === "over" || word === "unknown") end(word);
     else say(word);
   } finally {
     busy = false;
-    for (const button of [...buttons, cancel]) button.disabled = false;
+    for (const button of [...buttons, cancel]) button.disabled = cancelling;
   }
 }
 

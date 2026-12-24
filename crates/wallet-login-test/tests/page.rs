@@ -341,7 +341,11 @@ fn a_signature_that_was_sent_is_never_called_cancelled() {
         let other = Page::open(&sign_in, &[2; 32]);
         assert_eq!(other.connect(), json!({"error": "other_wallet"}));
         if ends_on_page {
-            assert_eq!(page.post("cancel", &cancel), json!({"error": "unknown"}));
+            let unknown = json!({"error": "unknown"});
+            assert_eq!(page.post("cancel", &cancel), unknown);
+            // Also to a page that is loaded again.
+            assert_eq!(page.post("cancel", &cancel), unknown);
+            assert_eq!(page.connect(), unknown);
         }
         assert_eq!(sign_in.wait(NOW), Outcome::Unknown { wallet });
     }
