@@ -2,6 +2,51 @@
 
 The older entries of `PROGRESS.md`, newest first.
 
+## 14 Dec 2026, tighter dependency features
+
+- Shared dependencies are built without their default features: only
+  `alloc`, `derive` and `ecdsa` are switched on where they are used.
+  `once_cell` leaves `Cargo.lock` and the allow-list.
+- The fuzz crate forbids `unsafe` as the workspace does.
+- Member crates take their licence from the workspace. No dependency was
+  unused and no behaviour changes.
+
+## 14 Dec 2026, the account crate documented
+
+- Every public item of `iam-account` has rustdoc, and the crate warns on a
+  missing one (`missing_docs`), which the clippy check turns into a
+  failure. Each function that can refuse lists its errors, and the crate
+  page has a table of where to look and an example that runs as a test.
+- `docs/accounts.md` explains accounts in product terms: local, email and
+  wallet accounts, adding a new computer, Strict sign-in, why the recovery
+  kit comes first, "Only this device", signing out and the chain line.
+
+## 14 Dec 2026, the vectors checked by a second implementation
+
+- `vectors/crosscheck.py` reads every line of `vectors/v1`, `vectors/kit`
+  and `vectors/stream` with code that shares nothing with the crates: its
+  own CBOR reader, signature checks, key-log rules, grant chain, phrase and
+  key derivation and row chain, written from `docs/spec.md` with the Python
+  standard library. A line it does not know, a missing line or a new
+  directory fails it.
+- `crates/id-check/tests/crosscheck.rs` runs it in `cargo test`, has it
+  change every line in turn to show each change is caught, and needs
+  `python3` on the path. No vector and no crate changed.
+
+## 14 Dec 2026, the managed key's entries made exact
+
+- `managed::admit_entry` takes the joining computer's device key and its
+  first rotation key (`Joining`). Its commitments must be exactly
+  `admission_next`: the current ones with the managed key handed on and the
+  new computer's rotation key added, so no other computer's commitment can
+  be dropped or added. The new computer can then sign itself out.
+- `commit_managed_entry` and `remove_managed_entry` likewise change only
+  the commitments their step is for. A computer's key passed as the managed
+  key is refused at sign-in, and at removal takes out that one commitment
+  only.
+- Signing out waits while "Only this device" is on; the entry itself still
+  needs no network. Both are documented and tested.
+
 ## 14 Dec 2026, the account crate, new computers and the managed key
 
 - `Account::admit` says whether the email code, the recovery kit or an
@@ -18,8 +63,6 @@ The older entries of `PROGRESS.md`, newest first.
   only.
 - `Reach`: "Only this device" pauses chain checks and the email login; the
   status line reads "Checking paused" once the network is live.
-
-Older entries are in `PROGRESS-older.md`.
 
 ## 14 Dec 2026, the account crate, part 1
 
@@ -48,6 +91,19 @@ Older entries are in `PROGRESS-older.md`.
 - `CONTRACTS_REF` pins `isonomic-contracts` at `9fe3a41`.
 - The version 2 format proposal is on the branch `iam2-spec-v2`, waiting
   for the owner.
+
+## 13 Dec 2026, wider tests for the two log limits
+
+- Keys of the wrong length are tried for both schemes at several lengths
+  (empty, short, one byte either side, compressed P-256), in a first entry,
+  in a later entry and through `PublicKey::new`.
+- The longest-log test also asserts that a refused append leaves the log
+  unchanged.
+
+## 9 Dec 2026, CI
+
+- `ci.yml` calls isonomic-sdk's shared Rust workflow at a pinned commit,
+  with `--all-features --locked`, and checks out no other repository.
 
 ## 9 Dec 2026, fuzzing the new formats
 
@@ -130,6 +186,12 @@ Older entries are in `PROGRESS-older.md`.
   strange kit refused; a kit replaced; a stolen kit shown as a fork.
 - A fifth fuzz target, `phrase`.
 - No frozen format changed.
+
+## 28 Nov 2026, the licence and overflow checks
+
+- The licence is GPL-3.0-or-later (`LICENSE`, `NOTICE`, every manifest and
+  source header).
+- Release builds stop on arithmetic overflow instead of wrapping.
 
 ## 15 Nov 2026, version 1 frozen
 

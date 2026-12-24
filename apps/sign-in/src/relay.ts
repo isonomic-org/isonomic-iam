@@ -15,7 +15,7 @@ import { type SignedAdmission, typedData } from "./admission.ts";
 export interface AccountChoice {
   account: Address;
   wallet: Address;
-  /** The digest of the first entry of its key log, 32 bytes. */
+  /** The hash of its first record, 32 bytes. */
   genesis: Uint8Array;
   /** The account's next admission number. */
   nextSequence: bigint;

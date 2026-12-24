@@ -56,7 +56,7 @@ The computer's public device key reaches the page in the link's fragment:
   one field a line with no line break at the end:
 
   ```
-  v=1
+  v=2
   user_code=ABCD-1234
   computer=Studio Mac
   alg=p256
@@ -142,14 +142,16 @@ The wallet signs one typed-data `Admission`, made so that the account
 contract and the account's key log can both check it and the person signs
 once.
 `apps/sign-in/src/admission.ts` holds the whole layout. It is marked not
-frozen (`ADMISSION_FROZEN = false`): the domain's name and version are the
-contract's to choose. The page fills it so:
+frozen (`ADMISSION_FROZEN = false`): it is version 2 of the account format,
+the contract's to change until it is deployed. The page's tests check it
+against the contract's own examples, the ones `id_eth::admission` is checked
+against. The page fills it so:
 
 | Field | Type | From |
 | --- | --- | --- |
 | `account` | `address` | The account the person picked. |
 | `wallet` | `address` | The wallet that signs. A separate field from `account`. |
-| `genesis` | `bytes32` | The digest of the first entry of the account's key log, from the relay: which identity the wallet means. |
+| `genesis` | `bytes32` | The hash of the account's first record, from the relay: which identity the wallet means. |
 | `key` | `bytes` | The device key: a scheme byte (1 Ed25519, 2 P-256), then the key. |
 | `encryptionKey` | `bytes` | The encryption key, as in the request. |
 | `sequence` | `uint64` | The account's next admission number, from the relay. |
@@ -158,8 +160,12 @@ contract's to choose. The page fills it so:
 The new computer reads the account's key log itself and refuses a word for
 another identity, so a wrong `genesis` from the relay lets nobody in.
 
-The EIP-712 domain is `name: "IsonomicAccountAdmissions"`, `version: "1"`,
-the chain ID and the contract (`verifyingContract`).
+The EIP-712 domain is `name: "IsonomicAccountAdmissions"`, `version: "2"`,
+the chain ID and the contract (`verifyingContract`). The signature is handed
+over in the form the contract takes: 27 or 28 at the end and a low `s`.
+
+A wallet that has no account yet is told so. Making one starts in the app,
+and how its first admission reaches the page is not built.
 
 ### The relay
 

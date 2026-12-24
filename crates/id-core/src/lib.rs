@@ -14,6 +14,11 @@ pub mod log;
 mod principal;
 pub mod transfer;
 
+/// True in a test build with the feature `wallet-join-draft`: a key log then
+/// takes the entry an owner wallet vouches for, whose format is a draft. A
+/// normal build refuses every such entry.
+pub const WALLET_JOIN_DRAFT: bool = cfg!(feature = "wallet-join-draft");
+
 pub use codec::{from_cbor, to_cbor, MAX_ENCODED_BYTES};
 pub use envelope::Signed;
 pub use key::{frame, KeyAlg, PublicKey, Signer};

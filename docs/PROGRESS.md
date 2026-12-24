@@ -1,5 +1,55 @@
 # Progress
 
+## 24 Dec 2026, the page asks for what the account contract checks
+
+- The wallet signs the contract's `Admission`, version 2 of the format, with
+  the chain and the contract in the domain. The page's tests check it against
+  the contract's own examples. `config.json` holds a placeholder contract.
+- It names the account's identity (`genesis`), which the relay gives with
+  each account, and hands the signature over in the form the contract takes.
+- The computer's request is version 2: it brings an encryption key, covered by
+  the device key's proof. A version 1 request is refused; no app makes one.
+
+## 24 Dec 2026, email sign-in with a test login on another computer
+
+- `email-login-test` has `HostedService`, behind the feature `hosted`: the
+  same requests as to the test program on this computer, over HTTPS. It
+  first asks whether the service is for test accounts and takes no other.
+- A second feature, `read-codes`, lets an automated test read the codes
+  sent to its own test address. Both are off by default.
+- This brings an HTTPS client into `Cargo.lock`, for that crate alone; a
+  test keeps every other crate from reaching it.
+
+## 23 Dec 2026, a wallet brings a lost account back, in test builds
+
+- `email-login-test` keeps the key logs of wallet accounts and gives them
+  out by the wallet's address, so a new computer can add itself on the
+  wallet's signature when no other computer is left.
+- That entry's format is still a draft. A key log takes it only in a build
+  with the feature `wallet-join-draft` of `id-core`; a normal build refuses
+  it, and CI checks that. The program keeps a wallet account's log only
+  when its wallet signed for a test chain.
+- Signing out of the only computer and coming back is tested from beginning
+  to end, by email code and by wallet, without a recovery kit.
+
+## 23 Dec 2026, the email login's computer side, and a test program
+
+- `iam-email-login`: signed requests and answers, a six-digit code (ten
+  minutes, five tries), the first sign-in, which keeps the identity and
+  commits the first managed key, signing in on another computer, the notice
+  the others show, and strict sign-in. It opens no connection: a `Service`
+  carries the bytes.
+- An entry the email login signed is accepted only if it lets this computer
+  in and changes nothing else. Requests that could do harm when sent twice
+  are refused the second time.
+- `email-login-test` runs the stand-in service as a program, for test
+  accounts on one computer. It listens there only, takes addresses under
+  `.test` and at `example.com` only, writes codes to a text file, and has
+  its accounts again after a restart. It uses the standard library for the
+  connection; no library crate depends on it.
+- Not built: changing or removing the email, closing the account, and a key
+  log sent in parts. No real email account before version 2 of the format.
+
 ## 23 Dec 2026, signing out near a log's end, and a found fork stays shown
 
 - In the entries kept for the recovery kit, `sign_out_entry` takes the kit's
@@ -94,15 +144,6 @@
 - `docs/security-model.md`: who can add a computer, what the recovery kit
   can override, and what a lost computer can and can't do, as the code has
   it today.
-
-## 23 Dec 2026, the sign-in page's admission
-
-- The page asks the wallet for the account contract's type, `Admission`, with
-  the chain and the contract in the domain. The domain's name and version are
-  not final, and `config.json` holds a placeholder contract.
-- It names the identity (`genesis`), which the relay gives with each account.
-- The computer's request is version 2: it brings an encryption key, covered by
-  the device key's proof. A version 1 request is refused; no app makes one.
 
 ## 23 Dec 2026, the end of a key log is kept for the recovery kit
 
@@ -306,47 +347,4 @@
 - `isonomic-contracts` is still private, so the account's address and
   operations still wait, and `CONTRACTS_REF` stays at `9fe3a41`.
 
-## 14 Dec 2026, tighter dependency features
-
-- Shared dependencies are built without their default features: only
-  `alloc`, `derive` and `ecdsa` are switched on where they are used.
-  `once_cell` leaves `Cargo.lock` and the allow-list.
-- The fuzz crate forbids `unsafe` as the workspace does.
-- Member crates take their licence from the workspace. No dependency was
-  unused and no behaviour changes.
-
-## 14 Dec 2026, the account crate documented
-
-- Every public item of `iam-account` has rustdoc, and the crate warns on a
-  missing one (`missing_docs`), which the clippy check turns into a
-  failure. Each function that can refuse lists its errors, and the crate
-  page has a table of where to look and an example that runs as a test.
-- `docs/accounts.md` explains accounts in product terms: local, email and
-  wallet accounts, adding a new computer, Strict sign-in, why the recovery
-  kit comes first, "Only this device", signing out and the chain line.
-
-## 14 Dec 2026, the vectors checked by a second implementation
-
-- `vectors/crosscheck.py` reads every line of `vectors/v1`, `vectors/kit`
-  and `vectors/stream` with code that shares nothing with the crates: its
-  own CBOR reader, signature checks, key-log rules, grant chain, phrase and
-  key derivation and row chain, written from `docs/spec.md` with the Python
-  standard library. A line it does not know, a missing line or a new
-  directory fails it.
-- `crates/id-check/tests/crosscheck.rs` runs it in `cargo test`, has it
-  change every line in turn to show each change is caught, and needs
-  `python3` on the path. No vector and no crate changed.
-
-## 14 Dec 2026, the managed key's entries made exact
-
-- `managed::admit_entry` takes the joining computer's device key and its
-  first rotation key (`Joining`). Its commitments must be exactly
-  `admission_next`: the current ones with the managed key handed on and the
-  new computer's rotation key added, so no other computer's commitment can
-  be dropped or added. The new computer can then sign itself out.
-- `commit_managed_entry` and `remove_managed_entry` likewise change only
-  the commitments their step is for. A computer's key passed as the managed
-  key is refused at sign-in, and at removal takes out that one commitment
-  only.
-- Signing out waits while "Only this device" is on; the entry itself still
-  needs no network. Both are documented and tested.
+Older entries are in `PROGRESS-older.md`.

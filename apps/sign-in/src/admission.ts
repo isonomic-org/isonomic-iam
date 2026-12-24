@@ -3,8 +3,8 @@
 
 // NOT FROZEN. The admission a wallet signs to let a new computer's keys into
 // an account. The account contract and the account's key log check the same
-// signature. The type is the contract's; the domain's name and version are
-// still its to choose. Everything that knows the layout lives in this
+// signature. The type and the domain are the contract's, version 2 of the
+// account format, and may change until it is deployed. Everything that knows the layout lives in this
 // module; nothing else builds or reads it.
 
 import { secp256k1 } from "@noble/curves/secp256k1.js";
@@ -16,7 +16,7 @@ import { type DeviceKey, keyBytesTagged } from "./request.ts";
 /** Marks the layout as a draft wherever it is shown or sent. */
 export const ADMISSION_FROZEN = false;
 export const ADMISSION_DOMAIN_NAME = "IsonomicAccountAdmissions";
-export const ADMISSION_DOMAIN_VERSION = "1";
+export const ADMISSION_DOMAIN_VERSION = "2";
 export const ADMISSION_PRIMARY_TYPE = "Admission";
 
 /** What one admission says, before it is signed. */
@@ -25,8 +25,8 @@ export interface Admission {
   account: Address;
   /** The wallet that signs. */
   wallet: Address;
-  /** The digest of the first entry of the account's key log: which identity
-   * the wallet means, since one wallet may own two. 32 bytes. */
+  /** The hash of the account's first record: which identity the wallet
+   * means. 32 bytes. */
   genesis: Uint8Array;
   /** The new computer's public device key. */
   key: DeviceKey;
@@ -46,7 +46,7 @@ export interface Admission {
 /** An admission and the wallet's signature over it. */
 export interface SignedAdmission {
   admission: Admission;
-  /** 65 bytes, `r || s || v`, as the wallet returned it, in 0x hex. */
+  /** 65 bytes, `r || s || v`, in the form of `contractForm`, in 0x hex. */
   signature: string;
 }
 
@@ -107,6 +107,18 @@ export function recoverSigner(a: Admission, signature: string): Address | null {
   } catch {
     return null;
   }
+}
+
+/** The signature in the one form the contract takes: 27 or 28 at the end,
+ * where some wallets put 0 or 1. Throws for one with a high `s`, which the
+ * contract refuses. */
+export function contractForm(signature: string): string {
+  const sig = hexToBytes(strip0x(signature));
+  if (sig.length !== 65) throw new Error("signature length");
+  if (secp256k1.Signature.fromBytes(sig.subarray(0, 64)).hasHighS())
+    throw new Error("signature with a high s");
+  if (sig[64]! < 27) sig[64] = sig[64]! + 27;
+  return `0x${bytesToHex(sig)}`;
 }
 
 /** Recovers the address behind a 65-byte `r || s || v` signature over a hash. */

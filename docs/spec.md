@@ -82,7 +82,7 @@ under the domain `log`. Its owner keeps it; anyone can verify it offline.
 | `ops` | Changes, below |
 | `next` | The rotation keys that may sign the next entry: `k` fingerprint, `r` role |
 | `at` | When the author says it was written. Never goes backwards. |
-| `vch` | An owner wallet's word: `docs/wallet-join.md` |
+| `vch` | Draft, test builds only: `docs/wallet-join.md` |
 
 | Change | Meaning |
 | --- | --- |
@@ -103,7 +103,7 @@ Rules a log must pass:
 
 1. The first entry is signed by a signing key it adds.
 2. Every later entry names the entry before it and is signed by a rotation
-   key that entry committed to, or carries an owner wallet's word (`vch`).
+   key that entry committed to, or, in test builds, carries `vch`.
 3. An entry may not commit again to the key that signed it.
 4. Only a recovery key may change which recovery keys are committed. A key
    committed under both roles signs as a recovery key.

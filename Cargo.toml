@@ -1,6 +1,22 @@
 [workspace]
 resolver = "2"
 members = ["crates/*", "spikes/*"]
+# All but email-login-test, which turns on what only test builds may have.
+default-members = [
+    "crates/iam-account",
+    "crates/iam-bench",
+    "crates/iam-email-login",
+    "crates/id-check",
+    "crates/id-core",
+    "crates/id-eth",
+    "crates/id-grants",
+    "crates/id-keys",
+    "crates/id-recovery",
+    "crates/id-resource",
+    "crates/id-stream",
+    "crates/id-testkit",
+    "spikes/root",
+]
 
 [workspace.package]
 version = "0.0.0"
@@ -18,6 +34,8 @@ serde_bytes = { version = "0.11", default-features = false, features = ["alloc"]
 sha3 = { version = "0.10", default-features = false }
 zeroize = { version = "1", default-features = false, features = ["alloc"] }
 
+iam-account = { path = "crates/iam-account" }
+iam-email-login = { path = "crates/iam-email-login" }
 id-check = { path = "crates/id-check" }
 id-core = { path = "crates/id-core" }
 id-eth = { path = "crates/id-eth" }

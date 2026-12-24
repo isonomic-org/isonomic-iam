@@ -6,7 +6,7 @@
 
 import { AddPasskey } from "./add-passkey.ts";
 import { type Address, checksumAddress } from "./address.ts";
-import { type Admission, recoverSigner, type SignedAdmission } from "./admission.ts";
+import { type Admission, contractForm, recoverSigner, type SignedAdmission } from "./admission.ts";
 import { type Config, isTestConfig } from "./config.ts";
 import { h } from "./dom.ts";
 import { TEXT } from "./messages.ts";
@@ -494,7 +494,11 @@ export class SignInPage {
     };
     const signature = await this.d.wallet.signAdmission(admission);
     if (recoverSigner(admission, signature) !== who.wallet) throw new WalletError("failed");
-    return { admission, signature };
+    try {
+      return { admission, signature: contractForm(signature) };
+    } catch {
+      throw new WalletError("failed");
+    }
   }
 
   private verify(who: SignedIn, action: VerifyAction): Promise<void> {

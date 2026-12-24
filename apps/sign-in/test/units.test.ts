@@ -4,12 +4,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it, mock } from "node:test";
+import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { normalizeAddress } from "../src/address.ts";
 import {
   ADMISSION_FROZEN,
   type Admission,
   admissionHash,
+  contractForm,
   eip712Hash,
   recoverSigner,
   typedData,
@@ -88,24 +90,48 @@ describe("admission", () => {
     assert.equal(ADMISSION_FROZEN, false);
   });
 
-  it("hashes as the key log does", () => {
-    // The same values and digest as in crates/id-eth/tests/vouch.rs.
-    const of = (n: string) => normalizeAddress(`0x${n.repeat(20)}`);
-    const a: Admission = {
-      account: of("11"),
-      wallet: of("22"),
-      genesis: new Uint8Array(32).fill(0x66),
-      key: { alg: "ed25519", bytes: new Uint8Array(32).fill(0x33) },
-      encryptionKey: enc(0x44),
-      sequence: 5n,
-      deadline: 1_800_000_000n,
-      chainId: 31337n,
-      contract: of("55"),
-    };
-    assert.equal(
-      bytesToHex(admissionHash(a)),
-      "68725c6090ec67005f63e483cee263a6ba0cde80e5fa2efbd3d080b951d7e6f4",
-    );
+  it("is what the contract checks, by its own examples", () => {
+    const file = "../../crates/id-eth/tests/vectors/admissions.txt";
+    const lines = readFileSync(file, "utf8").split("\n");
+    const all = lines.filter((l) => l.startsWith("admission ")).map((l) => l.split(" "));
+    assert.equal(all.length, 4);
+    for (const l of all) {
+      const [, chain, at, account, wallet, genesis, key, enc, sequence, deadline, , digest, sig] =
+        l as string[];
+      const address = (hex?: string) => normalizeAddress(`0x${hex}`);
+      const tagged = hexToBytes(key!);
+      const a: Admission = {
+        account: address(account),
+        wallet: address(wallet),
+        genesis: hexToBytes(genesis!),
+        key: { alg: tagged[0] === 1 ? "ed25519" : "p256", bytes: tagged.slice(1) },
+        encryptionKey: hexToBytes(enc!),
+        sequence: BigInt(sequence!),
+        deadline: BigInt(deadline!),
+        chainId: BigInt(chain!),
+        contract: address(at),
+      };
+      assert.equal(bytesToHex(admissionHash(a)), digest);
+      assert.equal(recoverSigner(a, `0x${sig}`), a.wallet);
+      assert.equal(contractForm(`0x${sig}`), `0x${sig}`);
+    }
+  });
+
+  it("hands a signature over in the form the contract takes", async () => {
+    const w = new FakeWallet();
+    const a = base(w);
+    const params = [w.address, JSON.stringify(typedData(a))];
+    const sig = (await w.request({ method: "eth_signTypedData_v4", params })) as string;
+    const last = Number.parseInt(sig.slice(-2), 16);
+    const early = `${sig.slice(0, -2)}0${last - 27}`;
+    assert.equal(recoverSigner(a, early), w.address);
+    assert.equal(contractForm(early), sig);
+    // The second form of the same signature, which anyone can make.
+    const s = secp256k1.Point.CURVE().n - BigInt(`0x${sig.slice(66, 130)}`);
+    const high = `${sig.slice(0, 66)}${s.toString(16).padStart(64, "0")}${(55 - last).toString(16)}`;
+    assert.equal(recoverSigner(a, high), w.address);
+    assert.throws(() => contractForm(high));
+    assert.throws(() => contractForm("0x1234"));
   });
 
   it("names the chain and the contract in the domain and the rest in the message", () => {
