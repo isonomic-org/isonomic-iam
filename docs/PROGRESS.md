@@ -1,5 +1,14 @@
 # Progress
 
+## 24 Dec 2026, how an account's keys change in version 2, ready to be used
+
+- `id_eth::change` computes what is signed when keys change: a key change,
+  what an email login or a wallet asks for, and a computer's objection. It
+  checks P-256 and wallet signatures in the one form the contract takes.
+- All of it matches the examples the contracts gave out. It is a draft: the
+  key log is still version 1.
+- `p256`, until now for the Mac key store only, checks the signatures.
+
 ## 24 Dec 2026, the page asks for what the account contract checks
 
 - The wallet signs the contract's `Admission`, version 2 of the format, with
@@ -329,20 +338,3 @@
   signature is reached.
 - No frozen format changes: the notice is a new format of its own, at
   version 1.
-
-## 14 Dec 2026, stricter CI
-
-- `cargo deny` checks advisories, licences, sources and bans. The bans
-  allow-list is `docs/deps-allow.txt`, appended to `deny.toml` in CI, so
-  there is still one list.
-- The workspace is built on its `rust-version` (1.86), and the docs are
-  built with warnings as errors. Both use the build cache.
-- No semver check: no crate is published.
-- RUSTSEC-2026-0387, timing leaks in crypto-bigint 0.5 through k256 and
-  p256 0.13, is ignored with its reason in `deny.toml`. The fix needs the
-  0.14 line of both, a change of its own.
-- serde, serde_core and serde_derive move from the yanked 1.0.229 to
-  1.0.230. CI stops if `[bans]` is not the last table of `deny.toml`, and
-  trims spaces around each name of the allow-list, as the test does.
-
-Older entries are in `PROGRESS-older.md`.

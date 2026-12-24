@@ -33,16 +33,16 @@ const MAX_ENCRYPTION_KEY: usize = 2048;
 /// What a key's bytes follow when its ID is made.
 const KEY_DOMAIN: &[u8] = b"isonomic-iam/v2/key\0";
 
-type Word = [u8; 32];
+pub(crate) type Word = [u8; 32];
 
 /// A word holding `bytes`, 32 at most, at its end.
-fn right(bytes: &[u8]) -> Word {
+pub(crate) fn right(bytes: &[u8]) -> Word {
     let mut out = [0; 32];
     out[32 - bytes.len()..].copy_from_slice(bytes);
     out
 }
 
-fn number(n: u64) -> Word {
+pub(crate) fn number(n: u64) -> Word {
     right(&n.to_be_bytes())
 }
 
@@ -75,7 +75,7 @@ pub enum Key {
 
 impl Key {
     /// The scheme byte, and the key's own bytes.
-    fn parts(&self) -> (u8, &[u8]) {
+    pub(crate) fn parts(&self) -> (u8, &[u8]) {
         match self {
             Key::Public(key) => (scheme(key.alg), &key.bytes),
             Key::Wallet(address) => (3, address),
@@ -96,7 +96,8 @@ impl Key {
     }
 }
 
-/// The contract that takes admissions, and the chain it is on.
+/// A contract, and the chain it is on: the one that takes admissions, or an
+/// account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Contract {
     pub chain_id: u64,
@@ -104,14 +105,17 @@ pub struct Contract {
 }
 
 impl Contract {
-    fn separator(&self) -> Word {
-        keccak256(&[
+    /// The digest a signature is over, by EIP-712, for typed data with the
+    /// struct hash `body` that this contract reads under a domain `name`.
+    pub(crate) fn typed_data(&self, name: &str, version: &str, body: &Word) -> [u8; 32] {
+        let separator = keccak256(&[
             &keccak256(&[DOMAIN_TYPE.as_bytes()]),
-            &keccak256(&[DOMAIN_NAME.as_bytes()]),
-            &keccak256(&[DOMAIN_VERSION.as_bytes()]),
+            &keccak256(&[name.as_bytes()]),
+            &keccak256(&[version.as_bytes()]),
             &number(self.chain_id),
             &right(&self.address),
-        ])
+        ]);
+        keccak256(&[b"\x19\x01", &separator, body])
     }
 }
 
@@ -152,7 +156,7 @@ impl Admission {
             &number(self.sequence),
             &number(self.deadline),
         ]);
-        keccak256(&[b"\x19\x01", &contract.separator(), &body])
+        contract.typed_data(DOMAIN_NAME, DOMAIN_VERSION, &body)
     }
 
     /// Whether the contract can take the two addresses, the keys and the
@@ -222,7 +226,7 @@ impl Commit {
         }
     }
 
-    fn words(&self) -> [Word; 3] {
+    pub(crate) fn words(&self) -> [Word; 3] {
         match *self {
             Commit::Device {
                 fingerprint,

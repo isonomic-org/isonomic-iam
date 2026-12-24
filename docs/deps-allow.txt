@@ -80,12 +80,14 @@ windows_x86_64_msvc
 zerocopy
 zerocopy-derive
 zeroize
-# Mac only: the secure chip and keychain, and DER signature parsing.
+# P-256 signatures over a digest as it is, which the account contract checks
+# (id-eth), and on a Mac the parsing of DER signatures (id-keys).
+p256
+primeorder
+# Mac only: the secure chip and keychain.
 bitflags
 core-foundation
 core-foundation-sys
-p256
-primeorder
 security-framework
 security-framework-sys
 # The way to a hosted test login only (email-login-test, feature `hosted`,
