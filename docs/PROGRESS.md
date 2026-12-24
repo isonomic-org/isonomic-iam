@@ -10,6 +10,14 @@
 - The computer's request is version 2: it brings an encryption key, covered by
   the device key's proof. A version 1 request is refused; no app makes one.
 
+## 24 Dec 2026, what a wallet signs in version 2, ready to be used
+
+- `id_eth::admission` computes the typed data a wallet signs to let a
+  computer in, checks the signature the way the contract does, and computes
+  the first record an account's identity on the chain is the hash of.
+- All of it matches the examples the contracts gave out. It is a draft, and
+  no key log takes it: version 1 and `WalletJoin` are unchanged.
+
 ## 24 Dec 2026, email sign-in with a test login on another computer
 
 - `email-login-test` has `HostedService`, behind the feature `hosted`: the
@@ -336,15 +344,5 @@
 - serde, serde_core and serde_derive move from the yanked 1.0.229 to
   1.0.230. CI stops if `[bans]` is not the last table of `deny.toml`, and
   trims spaces around each name of the allow-list, as the test does.
-
-## 14 Dec 2026, the managed key proposed for version 2
-
-- The branch `iam12-managed-key-spec` adds the managed key of an email
-  account to the version 2 proposal: its name in the log, the entry at
-  email sign-in, the entry and statement that add a computer, and its
-  removal by a recovery key, with draft vectors. Nothing on `main` changes
-  format or code.
-- `isonomic-contracts` is still private, so the account's address and
-  operations still wait, and `CONTRACTS_REF` stays at `9fe3a41`.
 
 Older entries are in `PROGRESS-older.md`.

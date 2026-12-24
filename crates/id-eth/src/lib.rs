@@ -13,6 +13,7 @@
 //! would have; which account factory to use is decided later, with the
 //! chain, so no account address is bound yet.
 
+pub mod admission;
 mod join;
 
 pub use join::{WalletJoin, WALLET_JOIN_HEADER};
@@ -79,11 +80,15 @@ fn signed(binding: &Binding, message: &[u8]) -> bool {
 /// The address that signed `msg` as a personal message, if `sig` is a
 /// well-formed 65-byte signature. The last byte may be 0, 1, 27 or 28.
 pub fn recover(msg: &[u8], sig: &[u8]) -> Option<Address> {
+    recover_hash(&message_hash(msg), sig)
+}
+
+fn recover_hash(hash: &[u8; 32], sig: &[u8]) -> Option<Address> {
     let (rs, v) = sig.split_at_checked(64)?;
     let [v] = v else { return None };
     let recovery = RecoveryId::from_byte(if *v >= 27 { v - 27 } else { *v })?;
     let sig = Signature::from_slice(rs).ok()?;
-    let key = VerifyingKey::recover_from_prehash(&message_hash(msg), &sig, recovery).ok()?;
+    let key = VerifyingKey::recover_from_prehash(hash, &sig, recovery).ok()?;
     Some(address_of(&key))
 }
 
@@ -107,13 +112,19 @@ pub enum SigError {
 /// [`SigError::HighS`] for a high-`s` signature, [`SigError::Malformed`]
 /// for anything else that does not recover.
 pub fn recover_strict(msg: &[u8], sig: &[u8]) -> Result<Address, SigError> {
+    recover_hash_strict(&message_hash(msg), sig)
+}
+
+/// As [`recover_strict`], for a hash that was signed as it is, such as a
+/// typed-data digest.
+fn recover_hash_strict(hash: &[u8; 32], sig: &[u8]) -> Result<Address, SigError> {
     let rs = sig.get(..64).filter(|_| sig.len() == 65);
     let parsed = rs.and_then(|rs| Signature::from_slice(rs).ok());
     let parsed = parsed.ok_or(SigError::Malformed)?;
     if parsed.normalize_s().is_some() {
         return Err(SigError::HighS);
     }
-    recover(msg, sig).ok_or(SigError::Malformed)
+    recover_hash(hash, sig).ok_or(SigError::Malformed)
 }
 
 /// The address a contract gets when a factory deploys it with a salt: the
@@ -182,9 +193,13 @@ impl EthKey {
     /// Signs a personal message the way wallets do: 65 bytes, ending in 27
     /// or 28.
     pub fn sign_message(&self, msg: &[u8]) -> Vec<u8> {
+        self.sign_hash(&message_hash(msg))
+    }
+
+    fn sign_hash(&self, hash: &[u8; 32]) -> Vec<u8> {
         let (sig, recovery) = self
             .0
-            .sign_prehash_recoverable(&message_hash(msg))
+            .sign_prehash_recoverable(hash)
             .expect("signing a 32-byte hash");
         let mut out = sig.to_bytes().to_vec();
         out.push(27 + recovery.to_byte());
