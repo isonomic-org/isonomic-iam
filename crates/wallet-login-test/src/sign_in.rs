@@ -30,6 +30,9 @@ const STYLE: &str = include_str!("../page/page.css");
 /// How long the chain takes a signature, in seconds.
 const VALID: u64 = 600;
 
+/// How many requests are answered at a time.
+const MAX_REQUESTS: usize = 64;
+
 /// The chain as a sign-in needs it. [`LocalChain`] is one.
 pub trait Chain: Send + Sync + 'static {
     /// The contract that takes admissions.
@@ -187,9 +190,16 @@ impl SignIn {
                 if served.closed.load(Ordering::SeqCst) {
                     break;
                 }
-                let Ok(stream) = stream else { continue };
-                let session = Arc::clone(&served);
-                std::thread::spawn(move || session.serve(&stream));
+                let Ok(stream) = stream else {
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                };
+                // Every request going on holds the session too.
+                if Arc::strong_count(&served) < MAX_REQUESTS {
+                    let session = Arc::clone(&served);
+                    let serve = move || session.serve(&stream);
+                    let _ = std::thread::Builder::new().spawn(serve);
+                }
             }
         });
         Ok(SignIn { session, address })

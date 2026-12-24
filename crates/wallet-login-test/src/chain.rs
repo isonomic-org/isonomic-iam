@@ -198,8 +198,11 @@ impl LocalChain {
                         // The account can be a block behind the refusal.
                         sleep(SETTLED);
                     }
-                    let account = self.account(&admission.wallet).ok();
-                    return account.filter(|a| is_in(a, admission)).ok_or(e);
+                    return match self.account(&admission.wallet) {
+                        Ok(account) if is_in(&account, admission) => Ok(account),
+                        Err(_) if again => Err(ChainError::NotKnown(e.to_string())),
+                        _ => Err(e),
+                    };
                 }
             };
             let sent = Instant::now();
