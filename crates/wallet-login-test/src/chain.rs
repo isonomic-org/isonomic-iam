@@ -181,19 +181,52 @@ impl LocalChain {
             return Err(WalletError::NotSigned.into());
         }
         self.account(&admission.wallet)?;
-        let data = wallet::admit_call(admission, signature);
+        let begun = Instant::now();
+        loop {
+            let (nonce, said) = self.send(&wallet::admit_call(admission, signature))?;
+            loop {
+                // Once the sender's number is used, by this transaction or
+                // another, this one can change nothing after the account is
+                // read.
+                let over = self.sent().is_ok_and(|sent| sent > nonce);
+                if let Ok(account) = self.account(&admission.wallet) {
+                    let computer = account.computer(&admission.device_key);
+                    if computer.is_some_and(|c| c.encryption_key == admission.encryption_key) {
+                        return Ok(account);
+                    }
+                    if over && begun.elapsed() < PATIENCE {
+                        // Sent anew, unless the contract refuses it now.
+                        break;
+                    }
+                    if over {
+                        return Err(ChainError::Failed("another one always came first".into()));
+                    }
+                }
+                if begun.elapsed() > PATIENCE {
+                    return Err(ChainError::NotKnown(match said {
+                        Ok(_) => "it is still waiting".into(),
+                        Err(e) => e.to_string(),
+                    }));
+                }
+                sleep(LOOK);
+            }
+        }
+    }
+
+    /// Sends the contract a call: the sender's number for it, and what the
+    /// node said. A node can say no and have taken it all the same, so only
+    /// the account tells how it went. With an error, nothing was sent.
+    fn send(&self, data: &[u8]) -> Result<(u64, Result<Value, ChainError>), ChainError> {
         let from = hex(&sender_address());
         let call = json!({
-            "from": from, "to": hex(&self.contract.address), "data": hex(&data),
+            "from": from, "to": hex(&self.contract.address), "data": hex(data),
         });
         // What the contract refuses is refused here, before anything is sent.
         let gas = quantity(&self.rpc.ask("eth_estimateGas", &json!([call]))?)?;
-        let nonce = self
-            .rpc
-            .ask("eth_getTransactionCount", &json!([from, "pending"]))?;
+        let nonce = json!([from, "pending"]);
+        let nonce = quantity(&self.rpc.ask("eth_getTransactionCount", &nonce)?)?;
         let price = quantity(&self.rpc.ask("eth_gasPrice", &json!([]))?)?;
         let tip = quantity(&self.rpc.ask("eth_maxPriorityFeePerGas", &json!([]))?)?;
-        let nonce = quantity(&nonce)?;
         let terms = Terms {
             chain_id: self.contract.chain_id,
             nonce,
@@ -206,37 +239,14 @@ impl LocalChain {
         if quantity(&has).is_ok_and(|has| has < terms.gas.saturating_mul(terms.fee)) {
             return Err(ChainError::Failed("the test account has no money".into()));
         }
-        let raw = signed(&terms, &self.contract.address, &data);
-        // A node can say no and have taken it all the same. So whatever it
-        // says, only the account tells how this went.
+        let raw = signed(&terms, &self.contract.address, data);
         let said = self.rpc.ask("eth_sendRawTransaction", &json!([hex(&raw)]));
-        let begun = Instant::now();
-        while begun.elapsed() < PATIENCE {
-            // Once the sender's number is used, by this transaction or
-            // another, this one can change nothing after the account is read.
-            let over = self.sent_by(&from).is_ok_and(|n| n > terms.nonce);
-            if let Ok(account) = self.account(&admission.wallet) {
-                let computer = account.computer(&admission.device_key);
-                if computer.is_some_and(|c| c.encryption_key == admission.encryption_key) {
-                    return Ok(account);
-                }
-                if over {
-                    return Err(ChainError::Refused(
-                        "the transaction changed nothing".into(),
-                    ));
-                }
-            }
-            sleep(LOOK);
-        }
-        Err(ChainError::NotKnown(match said {
-            Ok(_) => "it is still waiting".into(),
-            Err(e) => e.to_string(),
-        }))
+        Ok((nonce, said))
     }
 
-    /// How many transactions of this sender are over.
-    fn sent_by(&self, sender: &str) -> Result<u64, ChainError> {
-        let ask = json!([sender, "latest"]);
+    /// How many transactions of the sender are over.
+    fn sent(&self) -> Result<u64, ChainError> {
+        let ask = json!([hex(&sender_address()), "latest"]);
         quantity(&self.rpc.ask("eth_getTransactionCount", &ask)?)
     }
 }

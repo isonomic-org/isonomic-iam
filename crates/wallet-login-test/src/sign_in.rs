@@ -19,6 +19,7 @@ use id_eth::wallet::{WalletAccount, WalletError};
 use id_eth::{Address, EthKey};
 use serde_json::{json, Value};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -248,7 +249,7 @@ impl Session {
             Some(wallet) => {
                 state.sending = true;
                 drop(state);
-                let account = self.chain.account(&wallet);
+                let account = calm(|| self.chain.account(&wallet));
                 state = self.state();
                 state.sending = false;
                 match account {
@@ -381,7 +382,7 @@ impl Session {
         let earlier = state.sent.replace(wallet);
         state.sending = true;
         drop(state);
-        let answer = self.chain.admit(&admission, &signature);
+        let answer = calm(|| self.chain.admit(&admission, &signature));
         let mut state = self.state();
         state.sending = false;
         self.changed.notify_all();
@@ -398,6 +399,12 @@ impl Session {
             }
         }
     }
+}
+
+/// Asks the chain. If that breaks off, the sign-in still has to end.
+fn calm<T>(ask: impl FnOnce() -> Result<T, ChainError>) -> Result<T, ChainError> {
+    let broken = |_| Err(ChainError::NotKnown("it broke off".into()));
+    catch_unwind(AssertUnwindSafe(ask)).unwrap_or_else(broken)
 }
 
 /// Why a step on the page did not work.

@@ -143,6 +143,22 @@ fn a_wallet_signs_in_two_computers() {
     let late = |a: &&Result<_, _>| matches!(a, Err(ChainError::Refused(_)));
     assert_eq!((taken, answers.iter().filter(late).count()), (1, 1));
 
+    // Two wallets at the same time: the sender's number fits one only, and
+    // the other is sent anew.
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let (wallet, (key, seal)) = (EthKey::generate(), computer());
+                let empty = chain.account(&wallet.address()).expect("nothing yet");
+                let start = empty.start(&self::record(&wallet, &key), seal, soon());
+                let start = start.expect("a start");
+                let signature = wallet.sign_admission(&start, chain.contract());
+                let account = chain.admit(&start, &signature).expect("signed in");
+                assert_eq!(account.computers().len(), 1);
+            });
+        }
+    });
+
     // Sent again it changes nothing, and the first computer sees both.
     assert_eq!(chain.admit(&join, &sign(&join)), Ok(two.clone()));
     assert_eq!(chain.account(&me), Ok(two));

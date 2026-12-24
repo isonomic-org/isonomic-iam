@@ -29,6 +29,8 @@ struct Made {
     forgets: AtomicBool,
     /// Does not answer once.
     is_gone: AtomicBool,
+    /// Breaks off instead of an answer.
+    breaks: AtomicBool,
     /// Somebody brought a good signature.
     asked: AtomicBool,
     /// Loses what it is sent.
@@ -103,6 +105,7 @@ impl Chain for MadeUp {
         if self.0.is_gone.swap(false, Ordering::SeqCst) {
             return Err(ChainError::NoNode);
         }
+        assert!(!self.0.breaks.load(Ordering::SeqCst), "it breaks off");
         self.0.asked.store(true, Ordering::SeqCst);
         if self.0.loses.load(Ordering::SeqCst) {
             return Err(ChainError::NotKnown("lost".into()));
@@ -337,6 +340,13 @@ fn a_signature_that_was_sent_is_never_called_cancelled() {
         }
         assert_eq!(sign_in.wait(NOW), Outcome::Unknown { wallet });
     }
+
+    // Asking the chain broke off.
+    let chain = MadeUp::default();
+    chain.0.breaks.store(true, Ordering::SeqCst);
+    let (sign_in, page, signature) = sent(&chain);
+    assert_eq!(page.bring(&signature), json!({"error": "not_known"}));
+    assert_eq!(sign_in.wait(NOW), Outcome::Unknown { wallet });
 
     // A chain that takes long to read holds nobody up.
     let chain = MadeUp::default();
