@@ -408,7 +408,10 @@ export class SignInPage {
         this.once(() => this.chooseAccount(session, wallet, refused)),
       );
     }
-    const choices = all.filter((c) => c.wallet === wallet);
+    // An account's first admission fixes its identity for good, and the
+    // relay's word is not enough for that: only accounts already opened are
+    // offered. For those the contract refuses any other identity.
+    const choices = all.filter((c) => c.wallet === wallet && c.nextSequence > 0n);
     if (choices.length === 0) return this.walletProblem(TEXT.noAccount);
     const chosen = choices.find((c) => c.account === refused) ?? choices[0]!;
     this.confirm({ method: "wallet", session, wallet, choices, chosen }, refused && TEXT.relayRefused);

@@ -112,7 +112,7 @@ export async function readRequest(url: URL, nowSeconds: number): Promise<SignInR
     const bytes = fromBase64Url(String(raw.key));
     if (bytes.length !== KEY_LEN[alg]) throw new Error();
     const encryptionKey = fromBase64Url(String(raw.enc));
-    if (!isEncryptionKey(encryptionKey, bytes)) throw new Error();
+    if (!looksLikeEncryptionKey(encryptionKey, bytes)) throw new Error();
     const computer = String(raw.computer ?? "");
     if (!computer || computer.length > MAX_NAME || /\p{Cc}/u.test(computer)) throw new Error();
     if (typeof raw.user_code !== "string" || !Number.isSafeInteger(raw.expires)) throw new Error();
@@ -124,13 +124,33 @@ export async function readRequest(url: URL, nowSeconds: number): Promise<SignInR
   }
   if (!userCode || req.userCode !== userCode) throw new RequestError("code_mismatch");
   if (!(await verifyProof(req, proof))) throw new RequestError("bad_proof");
+  if (!(await isOnCurve(req.encryptionKey.slice(1)))) throw new RequestError("malformed");
   if (req.expires <= nowSeconds) throw new RequestError("expired");
   return req;
 }
 
 /** Whether `enc` is of the one kind computers make, and not the device key. */
-function isEncryptionKey(enc: Uint8Array, deviceKey: Uint8Array): boolean {
+function looksLikeEncryptionKey(enc: Uint8Array, deviceKey: Uint8Array): boolean {
   return enc.length === 66 && enc[0] === 2 && enc[1] === 4 && toHex(enc.subarray(1)) !== toHex(deviceKey);
+}
+
+/** Whether `point` is on the P-256 curve. Nobody could seal anything to
+ * another, and the account's contract keeps what it is given for good. */
+async function isOnCurve(point: Uint8Array): Promise<boolean> {
+  const ecdh = { name: "ECDH", namedCurve: "P-256" };
+  try {
+    await crypto.subtle.importKey("raw", point as BufferSource, ecdh, false, []);
+    return true;
+  } catch (e) {
+    return refusedBy(e);
+  }
+}
+
+/** False when a check failed. Throws when the browser does not know the
+ * scheme, which says nothing about the link. */
+function refusedBy(e: unknown): false {
+  if ((e as { name?: unknown } | null)?.name === "NotSupportedError") throw new RequestError("unsupported");
+  return false;
 }
 
 async function verifyProof(req: SignInRequest, proof: Uint8Array): Promise<boolean> {
@@ -146,9 +166,7 @@ async function verifyProof(req: SignInRequest, proof: Uint8Array): Promise<boole
     ]);
     return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, k, proof as BufferSource, data);
   } catch (e) {
-    // The browser does not know the scheme, which says nothing about the link.
-    if ((e as { name?: unknown } | null)?.name === "NotSupportedError") throw new RequestError("unsupported");
-    return false;
+    return refusedBy(e);
   }
 }
 

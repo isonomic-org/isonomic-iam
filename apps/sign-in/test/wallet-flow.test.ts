@@ -76,6 +76,15 @@ describe("wallet sign-in", () => {
     assert.equal((w.wallet.lastTypedData!.message as Record<string, string>).account, b);
   });
 
+  it("signs no account's first admission on the relay's word", async () => {
+    w.relay.byWallet.set(w.wallet.address, [walletAccount(w.wallet.address, 0n)]);
+    await open();
+    click("wallet");
+    await until("wallet-problem");
+    assert.match(w.root.textContent!, /no Isonomic account/);
+    assert.ok(!w.wallet.calls.includes("eth_signTypedData_v4"));
+  });
+
   it("approves nothing when the signature is cancelled", async () => {
     w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
     await open();

@@ -74,7 +74,7 @@ The computer's public device key reaches the page in the link's fragment:
 - **It brings an encryption key,** the one others seal keys to for this
   computer: the byte 2, then an uncompressed P-256 point (66 bytes in all),
   made for this alone. The page refuses a request without one, with one of
-  another shape, or with the device key again.
+  another shape or not on the curve, or with the device key again.
 - **The person compares.** The page shows the computer's name, the user
   code and the key's fingerprint: the first 20 hex digits of
   `PublicKey::fingerprint` (SHA-256 over the framed `key` domain, the
@@ -157,8 +157,12 @@ against. The page fills it so:
 | `sequence` | `uint64` | The account's next admission number, from the relay. |
 | `deadline` | `uint64` | Unix seconds; the earlier of now plus `admissionSeconds` and the request's expiry. |
 
-The new computer reads the account's key log itself and refuses a word for
-another identity, so a wrong `genesis` from the relay lets nobody in.
+A wrong `genesis` from the relay lets nobody in: the contract refuses one
+that is not the account's, and the new computer reads the account's key log
+itself. An account's first admission is another matter. It fixes the identity
+for good, and the contract may have nothing to compare it with, so a wrong one
+would shut the wallet out. The page therefore signs none on the relay's word:
+an account whose next number is 0 is not offered.
 
 The EIP-712 domain is `name: "IsonomicAccountAdmissions"`, `version: "2"`,
 the chain ID and the contract (`verifyingContract`). The signature is handed

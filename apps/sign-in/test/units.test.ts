@@ -276,6 +276,7 @@ describe("the computer's request", () => {
     assert.equal(await problem(link(without)), "malformed");
     assert.equal(await problem(link({ ...req, v: 1 })), "malformed");
     for (const bad of [
+      enc(7),
       enc(7).subarray(1),
       enc(7).subarray(0, 65),
       new Uint8Array([1, ...enc(7).subarray(1)]),
