@@ -8,8 +8,8 @@
 //! ```
 //!
 //! It opens your default browser, or the program named in `BROWSER`, which
-//! has to be the one that has your wallet. Run it again with another name for a second computer. The computer's keys
-//! are gone when it ends.
+//! has to be the one that has your wallet. Run it again with another name for
+//! a second computer. The computer's keys are gone when it ends.
 
 use id_core::{KeyAlg, PublicKey};
 use id_keys::{KeyError, KeyStore, MemoryKeyStore};
@@ -46,12 +46,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         nonce: std::array::from_fn(|i| id[i]),
     };
     let sign_in = SignIn::start(LocalChain::open(&PathBuf::from(file))?, computer)?;
-    // Only the browser is told the address: who knows it can use the page.
-    let opened = Command::new(browser()).arg(sign_in.page()).status();
-    if !opened.is_ok_and(|status| status.success()) {
-        return Err("no browser opened; name one in BROWSER".into());
-    }
-    println!("Your browser shows the sign-in.");
+    // Who knows the address can use the page, so it is not printed. Other
+    // people with an account on this computer may still see it in the list
+    // of programs that run.
+    let opened = Command::new(browser()).arg(sign_in.page()).spawn();
+    opened.map_err(|_| "no browser opened; name one in BROWSER")?;
+    println!("The sign-in opens in your browser.");
     let hex = |wallet: [u8; 20]| {
         wallet
             .iter()

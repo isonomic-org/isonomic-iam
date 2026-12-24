@@ -63,7 +63,9 @@ To try it with your own wallet, with an account that holds nothing:
 cargo run -p wallet-login-test --example sign_in -- <path>/devnet.json "My computer"
 ```
 
-It opens your default browser, or the program named in `BROWSER`.
+It opens your default browser, or the program named in `BROWSER`. Try it on a
+computer only you use: the list of running programs can show the page's address
+to its other users.
 
 ## Running the test
 
