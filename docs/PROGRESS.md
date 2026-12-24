@@ -1,5 +1,13 @@
 # Progress
 
+## 24 Dec 2026, what a wallet signs in version 2, ready to be used
+
+- `id_eth::admission` computes the typed data a wallet signs to let a
+  computer in, checks the signature the way the contract does, and computes
+  the first record an account's identity on the chain is the hash of.
+- All of it matches the examples the contracts gave out. It is a draft, and
+  no key log takes it: version 1 and `WalletJoin` are unchanged.
+
 ## 24 Dec 2026, email sign-in with a test login on another computer
 
 - `email-login-test` has `HostedService`, behind the feature `hosted`: the
