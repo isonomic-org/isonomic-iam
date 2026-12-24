@@ -188,11 +188,16 @@ impl LocalChain {
             return Ok(account);
         }
         let begun = Instant::now();
+        let mut again = false;
         loop {
             let answer = self.send(&wallet::admit_call(admission, signature));
             let (nonce, said) = match answer {
                 Ok(sent) => sent,
                 Err(e) => {
+                    if again {
+                        // The account can be a block behind the refusal.
+                        sleep(SETTLED);
+                    }
                     let account = self.account(&admission.wallet).ok();
                     return account.filter(|a| is_in(a, admission)).ok_or(e);
                 }
@@ -219,10 +224,8 @@ impl LocalChain {
                     }
                     if used && begun.elapsed() < PATIENCE {
                         // Sent anew, unless the contract refuses it now.
+                        again = true;
                         break;
-                    }
-                    if used {
-                        return Err(ChainError::Failed("another one always came first".into()));
                     }
                     if let Some(e) = dropped {
                         return Err(e);
@@ -230,7 +233,7 @@ impl LocalChain {
                 }
                 if begun.elapsed() > PATIENCE {
                     return Err(ChainError::NotKnown(match said {
-                        Ok(_) => "it is still waiting".into(),
+                        Ok(_) => "the account does not show it".into(),
                         Err(e) => e.to_string(),
                     }));
                 }
