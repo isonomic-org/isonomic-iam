@@ -228,7 +228,7 @@ Older entries are in `PROGRESS-older.md`.
 
 - Key log rule 4: a rotation key committed under both roles signs as a
   recovery key, in either order. A version 1 rule change with no new version
-  number, approved by Omar. Tests cover both orders; `vectors/v1/vectors.txt`
+  number, approved. Tests cover both orders; `vectors/v1/vectors.txt`
   gained a `dual` log that pins it, with the earlier lines unchanged.
 
 ## 6 Dec 2026, the recovery kit
@@ -270,7 +270,7 @@ Older entries are in `PROGRESS-older.md`.
 
 ## 15 Nov 2026, after the decision
 
-- Omar decided the root: a key log with an Ethereum account bound in.
+- The root is decided: a key log with an Ethereum account bound in.
 - `id-core`: the key log. IDs are `did:iso:` plus the digest of the first
   entry. Rotation keys with device and recovery roles, used once. The
   directory accepts continuations and refuses forks.

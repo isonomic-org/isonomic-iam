@@ -94,7 +94,7 @@ are in `docs/accounts.md` and `docs/security-model.md`.
 
 ## The root is decided
 
-Omar decided on 15 Nov 2026: an identity is rooted in a key log, with an
+Decided on 15 Nov 2026: an identity is rooted in a key log, with an
 Ethereum account bound in.
 
 ## Frozen
