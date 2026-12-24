@@ -5,7 +5,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest request line with its headers, and the longest body.
@@ -20,11 +20,30 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
+/// A request has to be here in time as a whole, not only each part of it.
+struct InTime<'a> {
+    stream: &'a TcpStream,
+    until: Instant,
+}
+
+impl Read for InTime<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buf)
+    }
+}
+
 /// Reads one request, or `None` for anything that is none.
 pub fn read(stream: &TcpStream) -> Option<Request> {
-    stream.set_read_timeout(Some(TIMEOUT)).ok()?;
     stream.set_write_timeout(Some(TIMEOUT)).ok()?;
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(InTime {
+        stream,
+        until: Instant::now() + TIMEOUT,
+    });
     let mut head = reader.by_ref().take(MAX_HEAD);
     let mut line = || {
         let mut line = String::new();
