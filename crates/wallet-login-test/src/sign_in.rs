@@ -203,7 +203,7 @@ impl SignIn {
 
     /// Waits until the person is done, and ends the sign-in after `limit` if
     /// they are not. A signature that is on its way to the chain by then is
-    /// still waited for.
+    /// still waited for, which takes under a minute more.
     #[must_use]
     pub fn wait(self, limit: Duration) -> Outcome {
         let changed = &self.session.changed;

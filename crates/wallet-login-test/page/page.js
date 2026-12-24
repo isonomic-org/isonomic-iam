@@ -55,12 +55,18 @@ async function app(step, body = {}) {
   return answer;
 }
 
-/** Asks the wallet. */
+/** Asks the wallet, but nothing more once the person cancelled. */
+async function request(provider, method, params) {
+  if (over || cancelling) throw new Problem("over");
+  return provider.request({ method, params });
+}
+
+/** The same, with the word for a no. */
 async function ask(provider, method, params, problem = "declined") {
   try {
-    return await provider.request({ method, params });
-  } catch {
-    throw new Problem(problem);
+    return await request(provider, method, params);
+  } catch (e) {
+    throw e instanceof Problem ? e : new Problem(problem);
   }
 }
 
@@ -68,7 +74,7 @@ async function ask(provider, method, params, problem = "declined") {
 async function changeChain(provider, chain) {
   const on = async () => BigInt(await ask(provider, "eth_chainId", [])) === BigInt(chain.id);
   if (await on()) return;
-  const change = () => provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: chain.id }] });
+  const change = () => request(provider, "wallet_switchEthereumChain", [{ chainId: chain.id }]);
   try {
     await change();
   } catch (e) {
@@ -89,6 +95,7 @@ async function changeChain(provider, chain) {
 
 /** Once true, a wallet that answers late changes nothing here. */
 let over = false;
+let cancelling = false;
 
 function end(word) {
   if (over) return;
@@ -128,6 +135,8 @@ async function start(provider) {
     end("done");
   } catch (e) {
     const word = e instanceof Problem ? e.message : "again";
+    // What became of a cancelled one is told below.
+    if (cancelling) return;
     if (word === "over" || word === "gone") end(word);
     else say(word);
   } finally {
@@ -146,11 +155,13 @@ function offer(name, provider) {
 
 cancel.addEventListener("click", async () => {
   cancel.disabled = true;
+  cancelling = true;
   try {
     end((await app("cancel")).signed_in ? "done" : "cancelled");
   } catch (e) {
     if (e.message !== "sending") return end(e.message);
     // Another copy of this page sent a signature.
+    cancelling = false;
     say("sending");
     cancel.disabled = false;
   }

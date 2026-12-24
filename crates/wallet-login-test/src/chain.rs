@@ -12,11 +12,11 @@ use serde_json::{json, Value};
 use std::fmt;
 use std::path::Path;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How often to look for a transaction, and how many times.
 const LOOK: Duration = Duration::from_millis(250);
-const LOOKS: usize = 120;
+const PATIENCE: Duration = Duration::from_secs(30);
 /// How many blocks to ask for logs of at once: nodes refuse too many.
 const BLOCKS: usize = 50_000;
 
@@ -190,30 +190,48 @@ impl LocalChain {
             .ask("eth_getTransactionCount", &json!([from, "pending"]))?;
         let price = quantity(&self.rpc.ask("eth_gasPrice", &json!([]))?)?;
         let tip = quantity(&self.rpc.ask("eth_maxPriorityFeePerGas", &json!([]))?)?;
+        let nonce = quantity(&nonce)?;
         let terms = Terms {
             chain_id: self.contract.chain_id,
-            nonce: quantity(&nonce)?,
+            nonce,
             tip,
             fee: price.saturating_mul(2).saturating_add(tip),
             gas: gas.saturating_add(gas / 4),
         };
+        // A node keeps what the sender cannot pay for, or drops it unsaid.
+        let has = self.rpc.ask("eth_getBalance", &json!([from, "latest"]))?;
+        if quantity(&has).is_ok_and(|has| has < terms.gas.saturating_mul(terms.fee)) {
+            return Err(ChainError::Failed("the test account has no money".into()));
+        }
         let raw = signed(&terms, &self.contract.address, &data);
         // A node can say no and have taken it all the same. So whatever it
         // says, only the account tells how this went.
         let _ = self.rpc.ask("eth_sendRawTransaction", &json!([hex(&raw)]));
-        for _ in 0..LOOKS {
+        let begun = Instant::now();
+        while begun.elapsed() < PATIENCE {
+            // Once the sender's number is used, by this transaction or
+            // another, this one can change nothing after the account is read.
+            let over = self.sent_by(&from).is_ok_and(|n| n > terms.nonce);
             if let Ok(account) = self.account(&admission.wallet) {
                 let computer = account.computer(&admission.device_key);
                 if computer.is_some_and(|c| c.encryption_key == admission.encryption_key) {
                     return Ok(account);
                 }
-                if account.next_sequence() > admission.sequence {
-                    return Err(ChainError::Refused("another one came first".into()));
+                if over {
+                    return Err(ChainError::Refused(
+                        "the transaction changed nothing".into(),
+                    ));
                 }
             }
             sleep(LOOK);
         }
         Err(ChainError::NotKnown)
+    }
+
+    /// How many transactions of this sender are over.
+    fn sent_by(&self, sender: &str) -> Result<u64, ChainError> {
+        let ask = json!([sender, "latest"]);
+        quantity(&self.rpc.ask("eth_getTransactionCount", &ask)?)
     }
 }
 
