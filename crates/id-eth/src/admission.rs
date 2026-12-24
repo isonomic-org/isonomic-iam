@@ -27,7 +27,7 @@ pub const ADMISSION_TYPE: &str = "Admission(address account,address wallet,bytes
 const DOMAIN_TYPE: &str =
     "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)";
 /// The most commitments a contract takes.
-const MAX_COMMITS: usize = 16;
+pub(crate) const MAX_COMMITS: usize = 16;
 /// The longest encryption key a contract takes.
 const MAX_ENCRYPTION_KEY: usize = 2048;
 /// What a key's bytes follow when its ID is made.
@@ -55,7 +55,7 @@ const fn scheme(alg: KeyAlg) -> u8 {
 }
 
 /// Whether `key` is an uncompressed point on the P-256 curve.
-fn is_p256(key: &PublicKey) -> bool {
+pub(crate) fn is_p256(key: &PublicKey) -> bool {
     let x962 = &agreement::ECDH_P256;
     let own = agreement::EphemeralPrivateKey::generate(x962, &SystemRandom::new());
     let key_ok = key.alg == KeyAlg::P256 && key.has_valid_len();
@@ -218,7 +218,7 @@ pub enum Commit {
 }
 
 impl Commit {
-    fn fingerprint(&self) -> [u8; 32] {
+    pub(crate) fn fingerprint(&self) -> [u8; 32] {
         match *self {
             Commit::Device { fingerprint, .. }
             | Commit::Recovery(fingerprint)
