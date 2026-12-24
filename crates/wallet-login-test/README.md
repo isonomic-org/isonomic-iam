@@ -63,6 +63,8 @@ To try it with your own wallet, with an account that holds nothing:
 cargo run -p wallet-login-test --example sign_in -- <path>/devnet.json "My computer"
 ```
 
+It opens your default browser, or the program named in `BROWSER`.
+
 ## Running the test
 
 It needs a node with the contracts and the file `devnet.json` that describes

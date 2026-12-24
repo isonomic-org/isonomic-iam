@@ -7,14 +7,27 @@
 //! cargo run -p wallet-login-test --example sign_in -- <path>/devnet.json "My computer"
 //! ```
 //!
-//! Run it again with another name for a second computer. The computer's keys
+//! It opens your default browser, or the program named in `BROWSER`, which
+//! has to be the one that has your wallet. Run it again with another name for a second computer. The computer's keys
 //! are gone when it ends.
 
 use id_core::{KeyAlg, PublicKey};
 use id_keys::{KeyError, KeyStore, MemoryKeyStore};
+use std::ffi::OsString;
 use std::path::PathBuf;
+use std::process::Command;
 use std::time::Duration;
 use wallet_login_test::{LocalChain, NewComputer, Outcome, SignIn};
+
+/// What opens a page: the program in `BROWSER`, or the system's own.
+fn browser() -> OsString {
+    let system = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::env::var_os("BROWSER").unwrap_or_else(|| system.into())
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut words = std::env::args().skip(1);
@@ -33,7 +46,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         nonce: std::array::from_fn(|i| id[i]),
     };
     let sign_in = SignIn::start(LocalChain::open(&PathBuf::from(file))?, computer)?;
-    println!("Open this page in your browser:\n{}", sign_in.page());
+    // Only the browser is told the address: who knows it can use the page.
+    let opened = Command::new(browser()).arg(sign_in.page()).status();
+    if !opened.is_ok_and(|status| status.success()) {
+        return Err("no browser opened; name one in BROWSER".into());
+    }
+    println!("Your browser shows the sign-in.");
     let hex = |wallet: [u8; 20]| {
         wallet
             .iter()
