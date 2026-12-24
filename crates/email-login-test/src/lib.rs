@@ -12,16 +12,23 @@
 //! lost their only computer gets back in with their wallet
 //! ([`LocalService::wallet_log`]).
 //!
+//! With the feature `hosted`, `HostedService` carries the same requests to
+//! a test login on another computer, over HTTPS.
+//!
 //! An app talks to it through [`LocalService`], the same way it will talk
 //! to the email login. `README.md` says how to start it and what a tester
 //! sees.
 
 mod folder;
 mod frame;
+#[cfg(feature = "hosted")]
+mod hosted;
 mod local;
 mod server;
 mod wallets;
 
+#[cfg(feature = "hosted")]
+pub use hosted::{HostedError, HostedService};
 pub use local::LocalService;
 pub use server::{serve, TestLogin};
 pub use wallets::{WalletLogError, TEST_CHAIN};

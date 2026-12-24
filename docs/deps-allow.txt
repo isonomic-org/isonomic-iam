@@ -2,7 +2,8 @@
 # reviewed decision: nothing that opens a socket or talks to a chain.
 # Enforced by crates/id-core/tests/core.rs.
 # The stand-in email login for tests, which listens on this computer only,
-# with the standard library. Nothing else depends on it.
+# with the standard library. Nothing else depends on it. Its way to a hosted
+# test login has a section of its own below.
 email-login-test
 iam-account
 iam-email-login
@@ -87,6 +88,29 @@ p256
 primeorder
 security-framework
 security-framework-sys
+# The way to a hosted test login only (email-login-test, feature `hosted`,
+# off by default): an HTTPS client, the one thing here that connects to
+# another computer. It is for test accounts; the crate is not for a release
+# build. Enforced by crates/id-core/tests/core.rs: besides the benchmarks,
+# which share a few of these, no other crate may reach them.
+base64
+bytes
+http
+httparse
+itoa
+log
+memchr
+once_cell
+percent-encoding
+rustls
+rustls-pki-types
+rustls-webpki
+serde_json
+ureq
+ureq-proto
+utf8-zero
+webpki-roots
+zmij
 # Benchmarks only (crates/iam-bench, a development dependency): criterion
 # and what it uses to time, compare and report runs. Nothing here is linked
 # into the library, and none of it opens a socket. Enforced by
@@ -106,17 +130,12 @@ hermit-abi
 iam-bench
 is-terminal
 itertools
-itoa
-memchr
 num-traits
-once_cell
 oorandom
 regex
 regex-automata
 regex-syntax
 same-file
-serde_json
 tinytemplate
 walkdir
 winapi-util
-zmij

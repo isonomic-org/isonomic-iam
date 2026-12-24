@@ -2,6 +2,10 @@
 
 A test program that stands in for the email login on one computer.
 
+The crate also holds an app's way to it, and to a test login on another
+computer. **An app must not have this crate in a release build**; see
+[Release builds](#release-builds).
+
 **Test accounts only.** It protects nothing: the accounts' private keys are
 in a file in the clear, and any program on the computer can talk to it. It
 takes only addresses that can be nobody's: those that end in `.test`, and
@@ -77,6 +81,42 @@ sign-in had gone through: keep that log, and do not call `join`.
 To tell the person about new computers, call `Client::fetch` now and then
 and pass the log it returns to `notices`, with a `Shown` the app keeps. A
 computer that has just joined starts from `Shown::caught_up`.
+
+## A test login on another computer
+
+With the feature `hosted`, `HostedService` takes the place of `LocalService`
+and everything else stays as above:
+
+```rust
+use email_login_test::HostedService;
+
+let mut service = HostedService::connect("https://login.example.com", &test_key)?;
+```
+
+- The address is `https://` and a host; the certificate is checked and no
+  redirect is followed. Only `http://127.0.0.1` goes without HTTPS.
+- `connect` asks the service what it is. Unless it says it is for test
+  accounts, `connect` fails and nothing about a person was sent.
+- The test key is given to the app when it is started. It is not to be in
+  the code or in a file of the repository.
+- A call waits for up to 20 seconds.
+- `keep_wallet_log` and `wallet_log` are there as well.
+
+With the feature `read-codes`, `newest_code` reads the newest code sent to a
+test address, so a test can sign in with nobody at the screen. It is for
+automated tests alone: leave it off in every build that somebody downloads,
+a test build included.
+
+## Release builds
+
+An app takes this crate only under a feature of its own for test builds, off
+by default. Two checks keep it out of a release:
+
+- `id_core::WALLET_JOIN_DRAFT` is true in any build that has this crate, so a
+  release build can refuse to compile:
+  `const _: () = assert!(!id_core::WALLET_JOIN_DRAFT);`
+- `cargo tree -e normal -i email-login-test`, with the features of the
+  release, has to find nothing.
 
 ## Wallet accounts
 

@@ -1,5 +1,15 @@
 # Progress
 
+## 24 Dec 2026, email sign-in with a test login on another computer
+
+- `email-login-test` has `HostedService`, behind the feature `hosted`: the
+  same requests as to the test program on this computer, over HTTPS. It
+  first asks whether the service is for test accounts and takes no other.
+- A second feature, `read-codes`, lets an automated test read the codes
+  sent to its own test address. Both are off by default.
+- This brings an HTTPS client into `Cargo.lock`, for that crate alone; a
+  test keeps every other crate from reaching it.
+
 ## 23 Dec 2026, a wallet brings a lost account back, in test builds
 
 - `email-login-test` keeps the key logs of wallet accounts and gives them

@@ -135,24 +135,28 @@ fn every_dependency_is_on_the_allow_list() {
     assert!(extra.is_empty(), "not on docs/deps-allow.txt: {extra:?}");
 }
 
-/// The packages after the benchmark heading of `docs/deps-allow.txt` are for
-/// `iam-bench` alone. Every other crate of the workspace, with everything it
-/// depends on (development and build dependencies included), stays inside
-/// the list above that heading.
+/// The packages after the two last headings of `docs/deps-allow.txt` are for
+/// one crate each: an HTTPS client for `email-login-test`, and what times
+/// the benchmarks for `iam-bench`. Every other crate of the workspace, with
+/// everything it depends on (development and build dependencies included),
+/// stays inside the list above those headings.
 #[test]
-fn only_the_benchmarks_use_the_benchmark_packages() {
+fn only_the_test_login_and_the_benchmarks_use_their_own_packages() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let allow = std::fs::read_to_string(root.join("docs/deps-allow.txt")).expect("allow-list");
-    let (library, bench) = allow
-        .split_once("# Benchmarks only")
-        .expect("a benchmark section");
+    let split = |text: &str, at: &str| -> (String, String) {
+        let (before, after) = text.split_once(at).expect(at);
+        (before.to_string(), after.to_string())
+    };
+    let (rest, bench) = split(&allow, "# Benchmarks only");
+    let (library, hosted) = split(&rest, "# The way to a hosted test login only");
     let names = |text: &str| -> BTreeSet<String> {
-        let lines = text.lines().map(str::trim);
+        let lines = text.lines().skip(1).map(str::trim);
         let lines = lines.filter(|l| !l.is_empty() && !l.starts_with('#'));
         lines.map(String::from).collect()
     };
-    let library = names(library);
-    assert!(names(bench).contains("criterion"));
+    let (library, hosted, bench) = (names(&library), names(&hosted), names(&bench));
+    assert!(bench.contains("criterion") && hosted.contains("ureq"));
     let lock = std::fs::read_to_string(root.join("Cargo.lock")).expect("Cargo.lock");
     // Each package's name, whether it is in the workspace, and its
     // dependencies' names.
@@ -177,22 +181,28 @@ fn only_the_benchmarks_use_the_benchmark_packages() {
         entry.0 |= local;
         entry.1.extend(deps);
     }
-    let mut todo: Vec<String> = packages
-        .iter()
-        .filter(|(name, (local, _))| *local && name.as_str() != "iam-bench")
-        .map(|(name, _)| name.clone())
-        .collect();
-    assert!(
-        todo.iter().any(|n| n == "id-core"),
-        "workspace crates found"
-    );
-    let mut reached = BTreeSet::new();
-    while let Some(name) = todo.pop() {
-        if reached.insert(name.clone()) {
-            todo.extend(packages.get(&name).into_iter().flat_map(|p| p.1.clone()));
+    // Everything the workspace's crates reach, those in `but` left out.
+    let reach = |but: &[&str]| -> BTreeSet<String> {
+        let local = packages.iter().filter(|(_, (local, _))| *local);
+        let names = local.map(|(name, _)| name.clone());
+        let mut todo: Vec<String> = names.filter(|n| !but.contains(&n.as_str())).collect();
+        assert!(todo.iter().any(|n| n == "id-core"), "crates found");
+        let mut reached = BTreeSet::new();
+        while let Some(name) = todo.pop() {
+            if reached.insert(name.clone()) {
+                todo.extend(packages.get(&name).into_iter().flat_map(|p| p.1.clone()));
+            }
         }
-    }
+        reached
+    };
+    let reached = reach(&["iam-bench", "email-login-test"]);
     let outside: Vec<&String> = reached.difference(&library).collect();
+    assert!(
+        outside.is_empty(),
+        "used outside the test login and the benchmarks: {outside:?}"
+    );
+    let reached = reach(&["iam-bench"]);
+    let outside: Vec<&String> = reached.intersection(&bench).collect();
     assert!(
         outside.is_empty(),
         "used outside the benchmarks but listed for them only: {outside:?}"

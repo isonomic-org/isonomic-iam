@@ -74,20 +74,20 @@ impl fmt::Display for WalletLogError {
 impl std::error::Error for WalletLogError {}
 
 #[derive(Serialize, Deserialize)]
-pub(crate) enum Ask {
+enum Ask {
     Keep(Vec<Signed>),
     Read(Address),
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) enum Told {
+enum Told {
     Kept,
     Log(Option<Vec<Signed>>),
     Refused(WalletLogError),
 }
 
 impl Ask {
-    pub(crate) fn encode(&self) -> Result<Vec<u8>, WalletLogError> {
+    fn encode(&self) -> Result<Vec<u8>, WalletLogError> {
         let ask = to_cbor(self).map_err(|_| WalletLogError::TooLong)?;
         let request = [TAG, &ask].concat();
         if request.len() > MAX_BYTES {
@@ -101,8 +101,39 @@ fn open(entries: Vec<Signed>) -> Result<Log, WalletLogError> {
     Log::open(entries, &[&EthBinding]).map_err(|_| WalletLogError::BadLog)
 }
 
+/// Asks through `carry`, which gives no answer when there is none.
+fn ask(ask: &Ask, carry: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> Result<Told, WalletLogError> {
+    let answer = carry(&ask.encode()?).ok_or(WalletLogError::Unreachable)?;
+    match from_cbor(&answer).map_err(|_| WalletLogError::Malformed)? {
+        Told::Refused(why) => Err(why),
+        told => Ok(told),
+    }
+}
+
+/// Leaves `log` with the test program.
+pub(crate) fn keep(
+    log: &Log,
+    carry: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
+) -> Result<(), WalletLogError> {
+    match ask(&Ask::Keep(log.entries().to_vec()), carry)? {
+        Told::Kept => Ok(()),
+        _ => Err(WalletLogError::Malformed),
+    }
+}
+
+/// The log of the account `wallet` owns, verified here.
+pub(crate) fn fetch(
+    wallet: &Address,
+    carry: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
+) -> Result<Option<Log>, WalletLogError> {
+    match ask(&Ask::Read(*wallet), carry)? {
+        Told::Log(entries) => entries.map(|e| read(e, wallet)).transpose(),
+        _ => Err(WalletLogError::Malformed),
+    }
+}
+
 /// Reads a log the test program gave out. It is verified here.
-pub(crate) fn read(entries: Vec<Signed>, wallet: &Address) -> Result<Log, WalletLogError> {
+fn read(entries: Vec<Signed>, wallet: &Address) -> Result<Log, WalletLogError> {
     let log = open(entries)?;
     match owner_address(log.state()) {
         Some(owner) if owner == *wallet => Ok(log),

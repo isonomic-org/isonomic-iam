@@ -133,7 +133,7 @@ The earlier vectors are unchanged; `vectors.txt` gained the `dual` and
 | `id-stream` | Rows chained by digest, signed checkpoints over a stream's head, verified from row 0 or from a trusted earlier point. Pinned by `vectors/stream/vectors.txt`; described in `docs/streams.md`. |
 | `iam-account` | The account on a computer, part 1: local, email account or wallet account. A new computer gets in by the email code, by an approval from a computer in the account, by a wallet account's own wallet (test builds only, the format is a draft), or by the kit. The signed notice the others show, the managed key's entries, the review of entries written elsewhere, removing a computer, signing out, "Only this device", the chain status line, and export and import. Every refusal has plain words and a fixed code. Described in `docs/accounts.md`. |
 | `iam-email-login` | The computer's side of the email login, with a stand-in service for tests. Described in its own text. |
-| `email-login-test` | That stand-in as a program, for test accounts on one computer. Not shipped. |
+| `email-login-test` | That stand-in as a program, for test accounts on one computer, and an app's way to it or, over HTTPS, to a test login elsewhere. Not shipped. |
 | `apps/sign-in` | The page that signs a computer in by email code or wallet, and offers a passkey afterwards. Tested against fakes of the relay and the email login; no real account yet. |
 | `id-testkit` | Principals, world, clock |
 | `spikes/root` | The evidence behind the root decision. Kept, not shipped. |
