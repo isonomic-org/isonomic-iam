@@ -13,7 +13,9 @@
 
 use crate::{keccak256, recover_hash_strict, Address, EthKey};
 use id_core::{KeyAlg, PublicKey, Timestamp};
-use ring::digest;
+use ring::rand::SystemRandom;
+use ring::{agreement, digest};
+use std::fmt;
 
 /// The name in the typed-data domain.
 pub const DOMAIN_NAME: &str = "IsonomicAccountAdmissions";
@@ -24,6 +26,10 @@ pub const ADMISSION_TYPE: &str = "Admission(address account,address wallet,bytes
      bytes key,bytes encryptionKey,uint64 sequence,uint64 deadline)";
 const DOMAIN_TYPE: &str =
     "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)";
+/// The most commitments a contract takes.
+const MAX_COMMITS: usize = 16;
+/// The longest encryption key a contract takes.
+const MAX_ENCRYPTION_KEY: usize = 2048;
 /// What a key's bytes follow when its ID is made.
 const KEY_DOMAIN: &[u8] = b"isonomic-iam/v2/key\0";
 
@@ -46,6 +52,16 @@ const fn scheme(alg: KeyAlg) -> u8 {
         KeyAlg::Ed25519 => 1,
         KeyAlg::P256 => 2,
     }
+}
+
+/// Whether `key` is an uncompressed point on the P-256 curve.
+fn is_p256(key: &PublicKey) -> bool {
+    let x962 = &agreement::ECDH_P256;
+    let own = agreement::EphemeralPrivateKey::generate(x962, &SystemRandom::new());
+    let key_ok = key.alg == KeyAlg::P256 && key.has_valid_len();
+    // An agreement is refused with anything that is not such a point.
+    let peer = agreement::UnparsedPublicKey::new(x962, &key.bytes);
+    key_ok && own.is_ok_and(|own| agreement::agree_ephemeral(own, &peer, |_| ()).is_ok())
 }
 
 /// A key as version 2 of the format writes it.
@@ -139,13 +155,25 @@ impl Admission {
         keccak256(&[b"\x19\x01", &contract.separator(), &body])
     }
 
-    /// Whether `signature` is one by the wallet's own key that the contract
-    /// takes: 65 bytes, a low `s`, and 27 or 28 at the end. A wallet that is
+    /// Whether the contract can take both keys and the genesis.
+    fn is_well_formed(&self) -> bool {
+        let key = match self.device_key.alg {
+            KeyAlg::Ed25519 => self.device_key.has_valid_len(),
+            KeyAlg::P256 => is_p256(&self.device_key),
+        };
+        key && self.genesis != [0; 32]
+            && (1..=MAX_ENCRYPTION_KEY).contains(&self.encryption_key.len())
+    }
+
+    /// Whether the contract can take the admission with `signature`, one by
+    /// the wallet's own key: 65 bytes, a low `s`, and 27 or 28 at the end.
+    /// The number and the deadline are not looked at. A wallet that is
     /// itself a contract is asked on the chain, not here, so its signature
     /// is refused.
     #[must_use]
     pub fn is_signed(&self, contract: &Contract, signature: &[u8]) -> bool {
-        matches!(signature.last(), Some(27 | 28))
+        self.is_well_formed()
+            && matches!(signature.last(), Some(27 | 28))
             && recover_hash_strict(&self.digest(contract), signature) == Ok(self.wallet)
     }
 }
@@ -183,6 +211,14 @@ pub enum Commit {
 }
 
 impl Commit {
+    fn fingerprint(&self) -> [u8; 32] {
+        match *self {
+            Commit::Device { fingerprint, .. }
+            | Commit::Recovery(fingerprint)
+            | Commit::Login(fingerprint) => fingerprint,
+        }
+    }
+
     fn words(&self) -> [Word; 3] {
         match *self {
             Commit::Device {
@@ -194,6 +230,42 @@ impl Commit {
         }
     }
 }
+
+/// Why a [`GenesisRecord`] is none an account can start from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RecordError {
+    /// The signer is not a P-256 key on its curve or a wallet, or it is the
+    /// wallet the account is at.
+    BadSigner,
+    /// An agent or app without an owner.
+    NoOwner,
+    /// Over 16 commitments, or one with nothing in it.
+    BadCommits,
+    /// A key is committed that signs already.
+    SignerCommitted,
+    /// A computer has two commitments, or two have the same one.
+    DeviceTwice,
+    /// A device commitment names a computer other than the signer.
+    OtherDevice,
+    /// Two logins, or a login committed as something else as well.
+    BadLogin,
+}
+
+impl fmt::Display for RecordError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            RecordError::BadSigner => "an account cannot start with this signing key",
+            RecordError::NoOwner => "an agent or app needs an owner",
+            RecordError::BadCommits => "too many commitments, or an empty one",
+            RecordError::SignerCommitted => "the signing key is also committed",
+            RecordError::DeviceTwice => "a computer is committed twice",
+            RecordError::OtherDevice => "a commitment names another computer",
+            RecordError::BadLogin => "an account has one login key at most",
+        })
+    }
+}
+
+impl std::error::Error for RecordError {}
 
 /// The first record of an account. Its hash is the account's identity on
 /// the chain.
@@ -243,9 +315,73 @@ impl GenesisRecord {
         out
     }
 
-    /// The account's identity on the chain.
-    #[must_use]
-    pub fn genesis(&self) -> [u8; 32] {
-        keccak256(&[&self.encode()])
+    /// Checks the record the way the account contract does when it is set up
+    /// with it. A wallet can sign for a genesis before that, and the
+    /// contract then never takes another for it: with a record it refuses,
+    /// the wallet could have no account any more.
+    fn check(&self, at: Option<&Address>) -> Result<(), RecordError> {
+        if matches!(self.kind, Kind::Agent(owner) | Kind::App(owner) if owner == [0; 20]) {
+            return Err(RecordError::NoOwner);
+        }
+        let signs = match &self.signer {
+            Key::Public(key) => is_p256(key),
+            Key::Wallet(wallet) => *wallet != [0; 20] && Some(wallet) != at,
+        };
+        if !signs {
+            return Err(RecordError::BadSigner);
+        }
+        let empty = |commit: &Commit| {
+            let device = matches!(commit, Commit::Device { device, .. } if *device == [0; 32]);
+            device || commit.fingerprint() == [0; 32]
+        };
+        if self.next.len() > MAX_COMMITS || self.next.iter().any(empty) {
+            return Err(RecordError::BadCommits);
+        }
+        let signer = self.signer.id();
+        if self.next.iter().any(|c| c.fingerprint() == signer) {
+            return Err(RecordError::SignerCommitted);
+        }
+        let own = at.map(|wallet| Key::Wallet(*wallet).id());
+        let is_recovery = |f| self.next.contains(&Commit::Recovery(f));
+        let (mut fingerprints, mut computers) = (Vec::new(), Vec::new());
+        let mut login = None;
+        for commit in &self.next {
+            match *commit {
+                Commit::Login(f) if login.replace(f).is_some() => {
+                    return Err(RecordError::BadLogin);
+                }
+                // A key that is a recovery key too counts as that alone.
+                Commit::Device { fingerprint, .. } if is_recovery(fingerprint) => {}
+                Commit::Device {
+                    fingerprint,
+                    device,
+                } => {
+                    if fingerprints.contains(&fingerprint) || computers.contains(&device) {
+                        return Err(RecordError::DeviceTwice);
+                    }
+                    if device != signer && Some(device) != own {
+                        return Err(RecordError::OtherDevice);
+                    }
+                    fingerprints.push(fingerprint);
+                    computers.push(device);
+                }
+                Commit::Login(_) | Commit::Recovery(_) => {}
+            }
+        }
+        if login.is_some_and(|f| is_recovery(f) || fingerprints.contains(&f)) {
+            return Err(RecordError::BadLogin);
+        }
+        Ok(())
+    }
+
+    /// The account's identity on the chain. `at` is the wallet whose address
+    /// the account is at, if it is a wallet's.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError`] for a record the account contract does not take.
+    pub fn genesis(&self, at: Option<&Address>) -> Result<[u8; 32], RecordError> {
+        self.check(at)?;
+        Ok(keccak256(&[&self.encode()]))
     }
 }
