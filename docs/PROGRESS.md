@@ -5,8 +5,8 @@
 - `id_eth::wallet` makes the first admission of a wallet's own account and the
   next ones, and reads the account back from what a node gives. It checks the
   wallet's signature under every computer, so a node cannot show one the
-  wallet never signed for. An address that runs the account contract's code
-  is refused: that code holds its computers itself.
+  wallet never signed for. An address set up with the account contract's
+  code is refused: that code holds its computers itself.
 - `wallet-login-test`, for tests only, does it against the contracts on a chain
   on this computer: a first and a second computer sign in, and what the
   contract has to refuse is refused.

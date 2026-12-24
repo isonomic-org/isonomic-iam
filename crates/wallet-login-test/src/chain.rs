@@ -114,28 +114,34 @@ impl LocalChain {
     pub fn account(&self, wallet: &Address) -> Result<WalletAccount, ChainError> {
         // Both answers are about one block, so that they agree.
         let block = self.rpc.ask("eth_blockNumber", &json!([]))?;
-        let call = |to: &Address, data: &[u8]| {
-            let ask = json!({"to": hex(to), "data": hex(data)});
-            self.rpc.ask("eth_call", &json!([ask, block]))
-        };
-        let code = self.rpc.ask("eth_getCode", &json!([hex(wallet), block]))?;
-        let own_admissions = match call(wallet, &wallet::own_admissions_call()) {
-            _ if unhex(&code)?.is_empty() => Vec::new(),
-            Ok(answer) => unhex(&answer)?,
-            // Code, and not the account contract's. Any other failure says
-            // nothing about the code, so it is one here too.
-            Err(ChainError::Refused(_)) => Vec::new(),
-            Err(e) => return Err(e),
-        };
-        let next = wallet::next_sequence_call(wallet);
-        let next = unhex(&call(&self.contract.address, &next)?)?;
-        let topics = wallet::log_topics(wallet).map(|topic| hex(&topic));
+        let contract = &self.contract.address;
+        let ask = json!({
+            "to": hex(contract),
+            "data": hex(&wallet::next_sequence_call(wallet)),
+        });
+        let next = unhex(&self.rpc.ask("eth_call", &json!([ask, block]))?)?;
         let last = quantity(&block)?;
+        let answers = Answers {
+            key_changes: &self.logs(wallet, &[wallet::key_change_topic()], last)?,
+            next_sequence: &next,
+            logs: &self.logs(contract, &wallet::log_topics(wallet), last)?,
+        };
+        Ok(WalletAccount::read(*wallet, &self.contract, &answers)?)
+    }
+
+    /// All logs of `address` with these first topics, up to the block `last`.
+    fn logs(
+        &self,
+        address: &Address,
+        topics: &[[u8; 32]],
+        last: u64,
+    ) -> Result<Vec<Log>, ChainError> {
+        let topics: Vec<String> = topics.iter().map(|topic| hex(topic)).collect();
         let mut logs = Vec::new();
         for from in (0..=last).step_by(BLOCKS) {
             let to = last.min(from + BLOCKS as u64 - 1);
             let filter = json!({
-                "address": hex(&self.contract.address),
+                "address": hex(address),
                 "topics": topics,
                 "fromBlock": format!("{from:#x}"),
                 "toBlock": format!("{to:#x}"),
@@ -145,12 +151,7 @@ impl LocalChain {
                 logs.push(log(value)?);
             }
         }
-        let answers = Answers {
-            own_admissions: &own_admissions,
-            next_sequence: &next,
-            logs: &logs,
-        };
-        Ok(WalletAccount::read(*wallet, &self.contract, &answers)?)
+        Ok(logs)
     }
 
     /// Brings a signed admission to the chain, paid with test funds, and
@@ -165,6 +166,12 @@ impl LocalChain {
         admission: &Admission,
         signature: &[u8],
     ) -> Result<WalletAccount, ChainError> {
+        // The chain keeps whatever it takes, so what could not be read back
+        // is not sent: another signature, or an account not read here.
+        if !admission.is_signed(&self.contract, signature) {
+            return Err(WalletError::NotSigned.into());
+        }
+        self.account(&admission.wallet)?;
         let data = wallet::admit_call(admission, signature);
         let from = hex(&sender_address());
         let call = json!({

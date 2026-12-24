@@ -9,10 +9,11 @@
 //! The wallet signs one [`Admission`] for each computer, and anyone can send
 //! it to the contract. Once the chain has it the computer is in: there is no
 //! wait, and no other computer is asked. Nothing here takes a computer out
-//! again. The rules of [`crate::keys`] start only when an address runs the
-//! account contract's code, which a wallet's address does not by itself. The
-//! contract's list is then no longer the account's computers, so such an
-//! account is refused here.
+//! again. The rules of [`crate::keys`] start only when an address is set up
+//! with the account contract's code, which a wallet's address is not by
+//! itself. From then on that code holds the account's computers and the
+//! contract's list does not, so such an account is refused here, also when it
+//! dropped the code again.
 //!
 //! Nothing in this crate talks to a chain. The caller asks a node and hands
 //! its [`Answers`] to [`WalletAccount::read`], which checks the wallet's
@@ -36,7 +37,7 @@ use std::fmt;
 
 const ADMITTED: &str = "Admitted(address,address,bytes32,uint64,bytes32,bytes,bytes,uint64,bytes)";
 const ADMIT: &str = "admit((address,address,bytes32,bytes,bytes,uint64,uint64),bytes)";
-const OWN_ADMISSIONS: &str = "admissions()";
+const KEYS_CHANGED: &str = "KeysChanged(uint64,bytes32,uint8)";
 const NEXT_SEQUENCE: &str = "nextSequence(address)";
 
 /// Why a wallet's account could not be read, or a computer not be added.
@@ -61,9 +62,9 @@ pub enum WalletError {
     BadKeys,
     /// The wallet has an account, so it cannot start one.
     HasAccount,
-    /// The address runs the account contract's code, which holds the
-    /// account's computers itself.
-    RunsAccountCode,
+    /// The account was set up with the account contract's code and holds its
+    /// computers itself, or did once.
+    KeepsOwnKeys,
 }
 
 impl fmt::Display for WalletError {
@@ -77,7 +78,7 @@ impl fmt::Display for WalletError {
             WalletError::BadRecord => "the wallet's account cannot start from this record",
             WalletError::BadKeys => "the contract does not take the computer's keys",
             WalletError::HasAccount => "the wallet has an account already",
-            WalletError::RunsAccountCode => "the account's own code holds its computers",
+            WalletError::KeepsOwnKeys => "the account holds its computers itself",
         })
     }
 }
@@ -94,9 +95,8 @@ pub struct Log {
 /// What a node answered about a wallet's account, all at one block.
 #[derive(Clone, Copy, Debug)]
 pub struct Answers<'a> {
-    /// What the wallet's own address answered to [`own_admissions_call`]:
-    /// nothing where it has no code, or the call failed.
-    pub own_admissions: &'a [u8],
+    /// All logs of the wallet's own address for [`key_change_topic`].
+    pub key_changes: &'a [Log],
     /// The contract's answer to [`next_sequence_call`].
     pub next_sequence: &'a [u8],
     /// All the contract's logs for [`log_topics`], in the chain's order.
@@ -132,10 +132,8 @@ impl WalletAccount {
         admissions: &Contract,
         answers: &Answers<'_>,
     ) -> Result<Self, WalletError> {
-        // Whichever contract it names, the list read here is not the account.
-        let names_one = |word: &Word| word[..12] == [0; 12] && word[12..] != [0; 20];
-        if answers.own_admissions.try_into().is_ok_and(names_one) {
-            return Err(WalletError::RunsAccountCode);
+        if !answers.key_changes.is_empty() {
+            return Err(WalletError::KeepsOwnKeys);
         }
         let next = answers.next_sequence.try_into().ok();
         let next = next.and_then(small).ok_or(WalletError::Incomplete)?;
@@ -288,11 +286,12 @@ pub fn next_sequence_call(wallet: &Address) -> Vec<u8> {
     [&selector(NEXT_SEQUENCE)[..], &right(wallet)].concat()
 }
 
-/// The data of the call that asks the wallet's own address which contract
-/// takes its admissions. Only the account contract's code answers it.
+/// The first topic of the logs to ask the wallet's own address for. The
+/// account contract's code writes one when it is set up and with each change
+/// of the account's keys.
 #[must_use]
-pub fn own_admissions_call() -> Vec<u8> {
-    selector(OWN_ADMISSIONS).to_vec()
+pub fn key_change_topic() -> [u8; 32] {
+    keccak256(&[KEYS_CHANGED.as_bytes()])
 }
 
 /// The data of the transaction that brings an admission to the contract.

@@ -68,7 +68,11 @@ fn a_wallet_signs_in_two_computers() {
         .expect("a start");
     // Someone else's signature, one for another chain, one for another
     // computer, and one that is too late.
-    refused(
+    let unsigned = |a: &Admission, signature: &[u8]| {
+        let not_signed = Err(ChainError::Account(WalletError::NotSigned));
+        assert_eq!(chain.admit(a, signature), not_signed);
+    };
+    unsigned(
         &start,
         &EthKey::generate().sign_admission(&start, chain.contract()),
     );
@@ -76,12 +80,12 @@ fn a_wallet_signs_in_two_computers() {
         chain_id: chain.contract().chain_id + 1,
         ..*chain.contract()
     };
-    refused(&start, &wallet.sign_admission(&start, &elsewhere));
+    unsigned(&start, &wallet.sign_admission(&start, &elsewhere));
     let swapped = Admission {
         device_key: new_key(),
         ..start.clone()
     };
-    refused(&swapped, &sign(&start));
+    unsigned(&swapped, &sign(&start));
     let late = Admission {
         deadline: 1,
         ..start.clone()

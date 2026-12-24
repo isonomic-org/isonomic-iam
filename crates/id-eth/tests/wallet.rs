@@ -7,7 +7,7 @@
 use id_core::{KeyAlg, PublicKey};
 use id_eth::admission::{Admission, Commit, Contract, GenesisRecord, Key, Kind};
 use id_eth::wallet::{
-    admit_call, log_topics, next_sequence_call, own_admissions_call, Answers, Log, WalletAccount,
+    admit_call, key_change_topic, log_topics, next_sequence_call, Answers, Log, WalletAccount,
     WalletError,
 };
 use id_eth::{keccak256, EthKey};
@@ -53,10 +53,10 @@ fn wallet() -> EthKey {
     EthKey::from_seed(&[7; 32])
 }
 
-/// What a node gives for a wallet without code.
+/// What a node gives for a wallet that never was more.
 fn answers<'a>(next_sequence: &'a [u8], logs: &'a [Log]) -> Answers<'a> {
     Answers {
-        own_admissions: &[],
+        key_changes: &[],
         next_sequence,
         logs,
     }
@@ -189,7 +189,6 @@ fn the_calls_are_the_contracts() {
     let ask = next_sequence_call(&[5; 20]);
     assert_eq!(ask[..4], keccak256(&[b"nextSequence(address)"])[..4]);
     assert_eq!((ask.len(), &ask[16..]), (36, &[5; 20][..]));
-    assert_eq!(own_admissions_call(), keccak256(&[b"admissions()"])[..4]);
 }
 
 #[test]
@@ -286,28 +285,26 @@ fn a_node_cannot_show_a_computer_the_wallet_never_signed_for() {
     assert_eq!(there.err(), not_signed);
 }
 
-/// The contract's list is not who is in an account that runs the account
-/// contract's code. Code of another kind changes nothing.
 #[test]
 fn an_account_that_holds_its_own_computers_is_not_read_from_the_list() {
     let (first, _) = two();
     let logs = [signed(&first)];
-    let with = |own_admissions: &[u8], next_sequence: &[u8]| {
+    let with = |key_changes: &[Log], next_sequence: &[u8]| {
         let answers = Answers {
-            own_admissions,
+            key_changes,
             next_sequence,
             logs: &logs,
         };
         WalletAccount::read(wallet().address(), &CONTRACT, &answers).err()
     };
-    let mut own = [0; 32];
-    own[12..].copy_from_slice(&CONTRACT.address);
-    assert_eq!(with(&own, &word(1)), Some(WalletError::RunsAccountCode));
-    // Code that takes its admissions from another contract is no different.
-    assert_eq!(with(&word(1), &word(1)), Some(WalletError::RunsAccountCode));
-    for other in [&[][..], &word(0), &[1; 32], &[0; 31]] {
-        assert_eq!(with(other, &word(1)), None);
-    }
+    let topic = lines("keys-changed").next().expect("a topic")[1];
+    assert_eq!(key_change_topic(), fixed(topic));
+    let set_up = Log {
+        topics: vec![key_change_topic(), word(0), first.genesis],
+        data: word(0).to_vec(),
+    };
+    assert_eq!(with(&[set_up], &word(1)), Some(WalletError::KeepsOwnKeys));
+    assert_eq!(with(&[], &word(1)), None);
     // No count, or none that a contract can give.
     assert_eq!(with(&[], &[]), Some(WalletError::Incomplete));
     assert_eq!(with(&[], &[1; 32]), Some(WalletError::Incomplete));
