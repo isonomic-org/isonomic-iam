@@ -12,6 +12,11 @@ The wallet's signature counts as a device's (`KeyHolder::Wallet`, role
 can remove a computer the wallet let in, and the wallet cannot touch the
 kit's commitments.
 
+Version 2 of the account format replaces this message with typed data that
+the account contract checks too. `id_eth::admission` computes it, and the
+account's first record it names. It is a draft as well, and no key log takes
+it yet.
+
 ## The message
 
 **The format is a draft and not frozen.** It is not part of the version 1
