@@ -148,7 +148,9 @@ struct Session {
     closed: AtomicBool,
 }
 
-/// A sign-in that is going on. Dropping it ends it.
+/// A sign-in that is going on. Dropping it ends it, but a signature that was
+/// sent by then still counts, and only [`SignIn::wait`] tells of it. So end
+/// every sign-in with that, and drop no keys before it has answered.
 pub struct SignIn {
     session: Arc<Session>,
     address: SocketAddr,
@@ -203,7 +205,7 @@ impl SignIn {
 
     /// Waits until the person is done, and ends the sign-in after `limit` if
     /// they are not. A signature that is on its way to the chain by then is
-    /// still waited for, which takes under a minute more.
+    /// still waited for, for a minute or so.
     #[must_use]
     pub fn wait(self, limit: Duration) -> Outcome {
         let changed = &self.session.changed;
@@ -389,7 +391,7 @@ impl Session {
                 Ok(json!({"signed_in": true}))
             }
             Err(e) => {
-                if e != ChainError::NotKnown {
+                if !matches!(e, ChainError::NotKnown(_)) {
                     state.sent = earlier;
                 }
                 Err(e.into())
@@ -432,7 +434,7 @@ fn problem(problem: &Problem) -> Value {
         Problem::Chain(ChainError::Account(WalletError::KeepsOwnKeys)) => "keeps_own_keys",
         Problem::Chain(ChainError::Account(WalletError::NotSigned)) => "not_signed",
         Problem::Chain(ChainError::Refused(_) | ChainError::Account(_)) => "refused",
-        Problem::Chain(ChainError::NotKnown) => "not_known",
+        Problem::Chain(ChainError::NotKnown(_)) => "not_known",
         Problem::Chain(_) => "chain",
     };
     json!({"error": word})

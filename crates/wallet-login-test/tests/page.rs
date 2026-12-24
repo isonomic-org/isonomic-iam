@@ -105,12 +105,12 @@ impl Chain for MadeUp {
         }
         self.0.asked.store(true, Ordering::SeqCst);
         if self.0.loses.load(Ordering::SeqCst) {
-            return Err(ChainError::NotKnown);
+            return Err(ChainError::NotKnown("lost".into()));
         }
         let took = (admission.clone(), signature.to_vec());
         self.0.taken.lock().expect("a lock").push(took);
         if self.0.forgets.swap(false, Ordering::SeqCst) {
-            return Err(ChainError::NotKnown);
+            return Err(ChainError::NotKnown("lost".into()));
         }
         self.account(&admission.wallet)
     }

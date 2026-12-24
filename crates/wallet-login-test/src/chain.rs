@@ -37,8 +37,9 @@ pub enum ChainError {
     /// No contract is where the file says.
     NoContract,
     /// The transaction was sent, and whether the chain took it is not known.
+    /// Holds what the node said to it.
     /// With every other error the chain does not have it and never will.
-    NotKnown,
+    NotKnown(String),
     /// The account on the chain is not one the wallet signed for.
     Account(WalletError),
 }
@@ -52,7 +53,9 @@ impl fmt::Display for ChainError {
             ChainError::Refused(why) => write!(f, "the contract refused: {why}"),
             ChainError::Failed(why) => write!(f, "the chain failed: {why}"),
             ChainError::NoContract => f.write_str("the contract is not on the chain"),
-            ChainError::NotKnown => f.write_str("the chain did not say whether it took this"),
+            ChainError::NotKnown(said) => {
+                write!(f, "it is not known whether the chain took this: {said}")
+            }
             ChainError::Account(e) => e.fmt(f),
         }
     }
@@ -206,7 +209,7 @@ impl LocalChain {
         let raw = signed(&terms, &self.contract.address, &data);
         // A node can say no and have taken it all the same. So whatever it
         // says, only the account tells how this went.
-        let _ = self.rpc.ask("eth_sendRawTransaction", &json!([hex(&raw)]));
+        let said = self.rpc.ask("eth_sendRawTransaction", &json!([hex(&raw)]));
         let begun = Instant::now();
         while begun.elapsed() < PATIENCE {
             // Once the sender's number is used, by this transaction or
@@ -225,7 +228,10 @@ impl LocalChain {
             }
             sleep(LOOK);
         }
-        Err(ChainError::NotKnown)
+        Err(ChainError::NotKnown(match said {
+            Ok(_) => "it is still waiting".into(),
+            Err(e) => e.to_string(),
+        }))
     }
 
     /// How many transactions of this sender are over.
