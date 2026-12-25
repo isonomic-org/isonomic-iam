@@ -183,14 +183,32 @@ impl HostedService {
     /// those who have its test key. Asks it first whether it is for test
     /// accounts; nothing about a person is sent before it says so.
     ///
-    /// That first question carries the test key, which the service wants
-    /// before it answers anything: give `base` from the same place as the
-    /// key, never from what a person or a page typed.
+    /// `base` is fixed when the app is built, such as with `env!`: test
+    /// mode is the service's own word, so the address must never come from
+    /// what a person, a file or a link gives the app. That first question
+    /// carries the test key too, which the service wants before it answers
+    /// anything.
     ///
     /// # Errors
     ///
     /// [`HostedError`].
-    pub fn connect(base: &str, test_key: &str) -> Result<Self, HostedError> {
+    pub fn connect(base: &'static str, test_key: &str) -> Result<Self, HostedError> {
+        Self::open(base, test_key)
+    }
+
+    /// As [`HostedService::connect`], at an address known only when the
+    /// program runs, for tests: only with the feature `test-calls`.
+    ///
+    /// # Errors
+    ///
+    /// [`HostedError`].
+    #[cfg(feature = "test-calls")]
+    #[doc(hidden)]
+    pub fn connect_any(base: &str, test_key: &str) -> Result<Self, HostedError> {
+        Self::open(base, test_key)
+    }
+
+    fn open(base: &str, test_key: &str) -> Result<Self, HostedError> {
         let (base, here) = read_base(base).ok_or(HostedError::BadAddress)?;
         if http::HeaderValue::from_str(test_key).is_err() {
             return Err(HostedError::BadKey);
@@ -341,4 +359,12 @@ fn test_calls_stay_under_their_path() {
     ] {
         assert!(is_test_path(good), "{good}");
     }
+}
+
+#[cfg(not(feature = "test-calls"))]
+#[test]
+fn the_ordinary_app_takes_https_alone() {
+    let found = HostedService::connect("http://127.0.0.1:1", "key").err();
+    assert_eq!(found, Some(HostedError::BadAddress));
+    assert!(!crate::TEST_CALLS);
 }

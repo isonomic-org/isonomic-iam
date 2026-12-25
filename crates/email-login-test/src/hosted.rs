@@ -23,13 +23,13 @@ pub struct HostedService {
 }
 
 impl HostedService {
-    /// As [`iam_email_login::HostedService::connect`].
+    /// As [`iam_email_login::HostedService::connect`], at any address.
     ///
     /// # Errors
     ///
     /// [`HostedError`].
     pub fn connect(base: &str, test_key: &str) -> Result<Self, HostedError> {
-        let inner = iam_email_login::HostedService::connect(base, test_key)?;
+        let inner = iam_email_login::HostedService::connect_any(base, test_key)?;
         Ok(HostedService { inner })
     }
 

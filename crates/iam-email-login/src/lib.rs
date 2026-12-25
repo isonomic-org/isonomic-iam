@@ -53,6 +53,11 @@ pub use code::{
 };
 #[cfg(feature = "hosted")]
 pub use hosted::{HostedError, HostedService};
+
+/// True in any build with the feature `test-calls`, which only test builds
+/// may have: a release can refuse to compile with
+/// `const _: () = assert!(!iam_email_login::TEST_CALLS);`.
+pub const TEST_CALLS: bool = cfg!(feature = "test-calls");
 pub use notice::{notices, NewComputer, Way};
 pub use wire::{
     AccountCopy, AdmissionRecord, Answer, Approval, Call, ChallengeId, Found, Refusal, Reply,
