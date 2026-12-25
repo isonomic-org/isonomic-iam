@@ -9,7 +9,7 @@
 //! the login keychain. [`MacKeyStore::p256_protection`] says which one this
 //! store got.
 
-use crate::{KeyError, KeyHandle, KeyStore, Protection};
+use crate::{KeyError, KeyHandle, KeyStore, Protection, TypedData};
 use id_core::{KeyAlg, PublicKey};
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -172,6 +172,24 @@ impl KeyStore for MacKeyStore {
         }
         let pair = self.ed25519(&name).ok_or(KeyError::NotFound)?;
         Ok(pair.sign(framed).as_ref().to_vec())
+    }
+
+    fn sign_typed(&self, key: &KeyHandle, data: &TypedData) -> Result<[u8; 64], KeyError> {
+        let name = full(&key.0);
+        let Some(private) = self.p256(&name) else {
+            if self.ed25519(&name).is_some() {
+                return Err(KeyError::Unsupported(KeyAlg::Ed25519));
+            }
+            return Err(KeyError::NotFound);
+        };
+        // The digest form signs the 32 bytes as they are; the message form
+        // above hashes first.
+        let der = private
+            .create_signature(Algorithm::ECDSASignatureDigestX962SHA256, &data.digest())
+            .map_err(|e| failed("signing failed", e))?;
+        let sig = p256::ecdsa::Signature::from_der(&der)
+            .map_err(|e| failed("unexpected signature", e))?;
+        Ok(crate::low_s(sig))
     }
 
     fn delete(&self, key: &KeyHandle) -> Result<(), KeyError> {

@@ -3,16 +3,21 @@
 
 //! The in-memory key store.
 
-use crate::{KeyError, KeyHandle, KeyStore, Protection};
+use crate::{low_s, KeyError, KeyHandle, KeyStore, Protection, TypedData};
 use id_core::{KeyAlg, PublicKey};
-use ring::rand::SystemRandom;
+use p256::ecdsa::signature::hazmat::PrehashSigner;
+use p256::ecdsa::SigningKey;
+use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{EcdsaKeyPair, Ed25519KeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use zeroize::Zeroizing;
 
 enum Pair {
     Ed25519(Ed25519KeyPair),
-    P256(EcdsaKeyPair),
+    /// The same P-256 key twice: ring signs framed messages, and the second
+    /// signs typed data, whose digest ring cannot sign as it is.
+    P256(Box<EcdsaKeyPair>, SigningKey),
 }
 
 /// Keys held in process memory. For tests, and for keys that need not
@@ -45,6 +50,35 @@ impl MemoryKeyStore {
         self.insert(label, Pair::Ed25519(pair))
     }
 
+    /// Adds a P-256 key whose private scalar is `secret`, so tests get the
+    /// same key on every run, and the same signatures of typed data.
+    /// Never use it for a real key.
+    pub fn insert_p256_secret(
+        &self,
+        label: &str,
+        secret: &[u8; 32],
+    ) -> Result<KeyHandle, KeyError> {
+        let pair = self
+            .p256(secret)
+            .ok_or_else(|| KeyError::Store("secret refused".into()))?;
+        self.insert(label, pair)
+    }
+
+    /// Both halves of the P-256 key with scalar `secret`, if it is one.
+    fn p256(&self, secret: &[u8; 32]) -> Option<Pair> {
+        let digests = SigningKey::from_bytes(secret.into()).ok()?;
+        let public = digests.verifying_key().to_encoded_point(false);
+        let alg = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let framed = EcdsaKeyPair::from_private_key_and_public_key(
+            alg,
+            secret,
+            public.as_bytes(),
+            &self.rng,
+        )
+        .ok()?;
+        Some(Pair::P256(Box::new(framed), digests))
+    }
+
     fn insert(&self, label: &str, pair: Pair) -> Result<KeyHandle, KeyError> {
         let mut keys = self.lock()?;
         if keys.contains_key(label) {
@@ -73,12 +107,14 @@ impl KeyStore for MemoryKeyStore {
                 )
             }
             KeyAlg::P256 => {
-                let alg = &ECDSA_P256_SHA256_FIXED_SIGNING;
-                let pkcs8 = EcdsaKeyPair::generate_pkcs8(alg, &self.rng).map_err(failed)?;
-                Pair::P256(
-                    EcdsaKeyPair::from_pkcs8(alg, pkcs8.as_ref(), &self.rng)
-                        .map_err(|_| KeyError::Store("key generation failed".into()))?,
-                )
+                // A random scalar; the rare one that is no key is drawn again.
+                let mut secret = Zeroizing::new([0u8; 32]);
+                loop {
+                    self.rng.fill(&mut *secret).map_err(failed)?;
+                    if let Some(pair) = self.p256(&secret) {
+                        break pair;
+                    }
+                }
             }
         };
         self.insert(label, pair)
@@ -88,7 +124,7 @@ impl KeyStore for MemoryKeyStore {
         let keys = self.lock()?;
         let (alg, bytes) = match keys.get(&key.0).ok_or(KeyError::NotFound)? {
             Pair::Ed25519(pair) => (KeyAlg::Ed25519, pair.public_key().as_ref().to_vec()),
-            Pair::P256(pair) => (KeyAlg::P256, pair.public_key().as_ref().to_vec()),
+            Pair::P256(pair, _) => (KeyAlg::P256, pair.public_key().as_ref().to_vec()),
         };
         PublicKey::new(alg, bytes).map_err(|e| KeyError::Store(e.to_string()))
     }
@@ -97,9 +133,20 @@ impl KeyStore for MemoryKeyStore {
         let keys = self.lock()?;
         match keys.get(&key.0).ok_or(KeyError::NotFound)? {
             Pair::Ed25519(pair) => Ok(pair.sign(framed).as_ref().to_vec()),
-            Pair::P256(pair) => pair
+            Pair::P256(pair, _) => pair
                 .sign(&self.rng, framed)
                 .map(|sig| sig.as_ref().to_vec())
+                .map_err(|_| KeyError::Store("signing failed".into())),
+        }
+    }
+
+    fn sign_typed(&self, key: &KeyHandle, data: &TypedData) -> Result<[u8; 64], KeyError> {
+        let keys = self.lock()?;
+        match keys.get(&key.0).ok_or(KeyError::NotFound)? {
+            Pair::Ed25519(_) => Err(KeyError::Unsupported(KeyAlg::Ed25519)),
+            Pair::P256(_, digests) => digests
+                .sign_prehash(&data.digest())
+                .map(low_s)
                 .map_err(|_| KeyError::Store("signing failed".into())),
         }
     }

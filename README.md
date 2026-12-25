@@ -15,7 +15,7 @@ test keeps it that way (`docs/deps-allow.txt`).
 | Crate | Holds |
 | --- | --- |
 | `id-core` | Principal IDs, the key log and the directory that holds logs, public keys, digests, the byte encoding, the signed envelope, and owners' signed consents to moving an agent. |
-| `id-keys` | The key-store trait, the in-memory store and the Mac key store. Private keys never leave a store. |
+| `id-keys` | The key-store trait, the in-memory store and the Mac key store. Private keys never leave a store. A P-256 key also signs typed data for the chain, with low `s`. |
 | `id-resource` | Resource IDs, owner, collection, provenance, selectors. |
 | `id-grants` | The grant format, narrowing, revocation, chain verification, and signed approvals for "ask first" uses. |
 | `id-check` | The check function, a cache of verified chains, and the check of a signed approval against a request. |

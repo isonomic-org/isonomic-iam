@@ -9,7 +9,10 @@ publish.workspace = true
 
 [dependencies]
 id-core.workspace = true
+p256.workspace = true
 ring.workspace = true
+sha3.workspace = true
+zeroize.workspace = true
 
 [lints]
 workspace = true
