@@ -1,0 +1,95 @@
+// Copyright 2026 Anud Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The address of a wallet account: kept so a new computer finds the
+//! account, with no managed key, so the code lets nobody in.
+
+use super::{refuse, MockService, Stage};
+use crate::client::{agree, ahead, CHECKS};
+use crate::{Answer, ChallengeId, Refusal, MAX_BYTES};
+use id_core::log::{replay, State};
+use id_core::{PublicKey, Signed};
+use id_eth::owner_address;
+
+/// The log as the account's, when a wallet owns it.
+fn owned(log: &[Signed]) -> Result<State, Refusal> {
+    let state = replay(log, CHECKS).map_err(|_| Refusal::BadLog)?;
+    match owner_address(&state) {
+        Some(_) => Ok(state),
+        None => refuse(Refusal::BadLog),
+    }
+}
+
+impl MockService {
+    pub(super) fn add_email(
+        &mut self,
+        challenge: ChallengeId,
+        log: Vec<Signed>,
+        device: &PublicKey,
+    ) -> Result<Answer, Refusal> {
+        let pending = self.checked(challenge, device)?;
+        if !matches!(pending.stage, Stage::Verified) {
+            return refuse(Refusal::NotVerified);
+        }
+        let email = pending.email.clone();
+        let state = owned(&log)?;
+        if !state.keys.contains_key(device) {
+            return refuse(Refusal::NotAComputer);
+        }
+        if ahead(state.at, 0, self.now) {
+            return refuse(Refusal::Clock);
+        }
+        if id_core::to_cbor(&log).map_or(true, |bytes| bytes.len() > MAX_BYTES / 2) {
+            return refuse(Refusal::TooLarge);
+        }
+        let taken = self.emails.contains_key(&email)
+            || self.wallet_emails.contains_key(&email)
+            || self.accounts.contains_key(&state.id)
+            || self.wallet_email_of(&state).is_some();
+        if taken {
+            return refuse(Refusal::HasAccount);
+        }
+        self.forget(|id, _| *id != challenge);
+        self.wallet_emails.insert(email, log);
+        Ok(Answer::Registered)
+    }
+
+    /// The address a wallet account added, if any.
+    fn wallet_email_of(&self, state: &State) -> Option<String> {
+        let mine = |log: &Vec<Signed>| replay(log, CHECKS).is_ok_and(|s| s.id == state.id);
+        let (email, _) = self.wallet_emails.iter().find(|(_, log)| mine(log))?;
+        Some(email.clone())
+    }
+
+    /// A wallet account's newer key log, from one of its computers. When no
+    /// wallet owns it any more, its address is forgotten:
+    /// `Updated { managed: false }`.
+    pub(super) fn update_wallet_email(
+        &mut self,
+        log: Vec<Signed>,
+        device: &PublicKey,
+    ) -> Result<Answer, Refusal> {
+        let state = replay(&log, CHECKS).map_err(|_| Refusal::BadLog)?;
+        let email = self.wallet_email_of(&state).ok_or(Refusal::NoAccount)?;
+        let held = self.wallet_emails[&email].clone();
+        if log.len() < held.len() || !agree(&held, &log) {
+            return refuse(Refusal::NotAContinuation);
+        }
+        let old = owned(&held)?;
+        if !state.keys.contains_key(device) && !old.keys.contains_key(device) {
+            return refuse(Refusal::NotAComputer);
+        }
+        if ahead(state.at, old.at, self.now) {
+            return refuse(Refusal::Clock);
+        }
+        if owner_address(&state).is_none() {
+            self.wallet_emails.remove(&email);
+            return Ok(Answer::Updated { managed: false });
+        }
+        if id_core::to_cbor(&log).map_or(true, |bytes| bytes.len() > MAX_BYTES / 2) {
+            return refuse(Refusal::TooLarge);
+        }
+        self.wallet_emails.insert(email, log);
+        Ok(Answer::Updated { managed: true })
+    }
+}

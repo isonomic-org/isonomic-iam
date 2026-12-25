@@ -1,5 +1,15 @@
 # Progress
 
+## 25 Dec 2026, a wallet account adds an email address
+
+- `Client::add_email`: after a code to a new address, a wallet account
+  sends its key log, and the email login keeps the address with it and no
+  key. A code from a new computer then finds the account
+  (`LoginError::WalletAccount`, with its key log); the wallet lets the
+  computer in, never the code.
+- `Client::update` keeps that log current. Changing or removing the
+  address is not here yet.
+
 ## 25 Dec 2026, the ordinary app reaches a test login on another computer
 
 - `iam-email-login` has `HostedService`, behind its feature `hosted`, off by

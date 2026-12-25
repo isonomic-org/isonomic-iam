@@ -68,6 +68,16 @@ What comes next depends on `found`:
   fresh rotation key. It returns the account's key log with this computer
   in it.
 
+- `LoginError::WalletAccount` from `verify`, the address belongs to a
+  wallet account: the code lets no computer in. The key log it carries
+  names the account; its wallet lets this computer in, as under
+  [Wallet accounts](#wallet-accounts).
+
+A wallet account adds an address with a code to it: `begin`, `verify`
+(`NoAccount`), then `Client::add_email` with the account's key log, and
+`iam_account::Account::add_email` here. After the log changes,
+`Client::update` keeps the copy current.
+
 `tests/program.rs` does both from beginning to end.
 
 A call blocks for a few seconds at most, so it does not belong on the thread

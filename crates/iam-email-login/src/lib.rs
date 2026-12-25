@@ -18,6 +18,8 @@
 //!   signed is checked to add this computer and nothing else
 //!   ([`Client::join`]);
 //! - the notice the other computers show ([`Client::fetch`], [`notices`]);
+//! - a wallet account adding an address, so a new computer finds it
+//!   ([`Client::add_email`], [`LoginError::WalletAccount`]);
 //! - strict sign-in and the approval one computer gives another
 //!   ([`Client::set_strict`], [`Client::approve`]);
 //! - a stand-in email login that runs in memory, for tests ([`mock`]).
@@ -33,7 +35,8 @@
 //! head can be read from the chain, a new computer takes the email login's
 //! word for that.
 //!
-//! Not here yet: changing or removing the email address, closing the
+//! Not here yet: changing or removing the email address (a wallet
+//! account's included), closing the
 //! account, the key-change statement that goes with an admission, and
 //! sending a key log in parts (a log is sent whole, and one whose encoding
 //! passes [`MAX_BYTES`] is refused before it is sent).
@@ -108,6 +111,13 @@ pub enum LoginError {
     NotManaged,
     /// A wallet owns this identity, so it does not become an email account.
     OwnerWallet,
+    /// No wallet owns this identity, so it adds no address as a wallet
+    /// account.
+    NotOwnedByWallet,
+    /// The code was right, and the address belongs to the wallet account
+    /// whose key log this is, verified here. The code lets no computer in:
+    /// its wallet does.
+    WalletAccount(Vec<id_core::Signed>),
     /// The key log's newest entry is dated ahead of this computer's clock,
     /// so no computer could write after it until then. Nothing was sent.
     DatedAhead,
@@ -138,6 +148,8 @@ impl fmt::Display for LoginError {
             LoginError::Log(e) => write!(f, "key log: {e}"),
             LoginError::NotManaged => write!(f, "the key log does not commit the managed key"),
             LoginError::OwnerWallet => write!(f, "a wallet owns this identity"),
+            LoginError::NotOwnedByWallet => write!(f, "no wallet owns this identity"),
+            LoginError::WalletAccount(_) => write!(f, "a wallet account: its wallet signs in"),
             LoginError::DatedAhead => write!(f, "the key log is dated ahead of the clock"),
             LoginError::BadAdmission => {
                 write!(f, "the entry does more or less than let this computer in")
