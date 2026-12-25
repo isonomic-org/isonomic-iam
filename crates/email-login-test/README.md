@@ -106,7 +106,8 @@ The ordinary app, without this crate, has the same way there:
 `iam_email_login::HostedService`, under the feature `hosted` of
 `iam-email-login`, off by default. It connects the same way, takes only a
 service that says it is for test accounts, and carries email sign-in alone:
-no wallet logs, no codes. `HostedService::into_inner` gives it from this
+no wallet logs, no codes (those calls are the feature `test-calls`, which
+only this crate turns on). `HostedService::into_inner` gives it from this
 crate's.
 
 With the feature `read-codes`, `newest_code` reads the newest code sent to a

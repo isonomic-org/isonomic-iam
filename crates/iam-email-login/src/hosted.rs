@@ -19,6 +19,7 @@ const KEY_HEADER: &str = "isonomic-test-key";
 /// Where the service says what it is.
 const ABOUT: &str = "/v1/attestation";
 /// Where the calls that only tests make begin.
+#[cfg_attr(not(feature = "test-calls"), allow(dead_code))]
 const TEST_CALLS: &str = "/v1/test/";
 /// How long one call may take, from looking up the name to the last byte.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -114,6 +115,24 @@ fn agent(here: bool) -> Agent {
     config.build().into()
 }
 
+/// Whether `path` is under `/v1/test/` and stays there, however it is
+/// decoded: plain parts, none empty or `..`, and no escape that spells a
+/// dot, a slash, a backslash or another escape.
+#[cfg_attr(not(feature = "test-calls"), allow(dead_code))]
+fn is_test_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix(TEST_CALLS) else {
+        return false;
+    };
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-._~@%/".contains(&b);
+    if !rest.bytes().all(plain) || rest.split('/').any(|p| matches!(p, "" | "." | "..")) {
+        return false;
+    }
+    rest.split('%').skip(1).all(|after| {
+        let byte = after.get(..2).and_then(|h| u8::from_str_radix(h, 16).ok());
+        byte.is_some_and(|b| !b"./\\%".contains(&b) && !b.is_ascii_alphanumeric())
+    })
+}
+
 /// Where a request goes: the path says what the request asks.
 fn path(request: &[u8]) -> Option<String> {
     let (request, _) = Request::open(request).ok()?;
@@ -137,6 +156,10 @@ impl HostedService {
     /// The test login at `base`, such as `https://login.example.com`, for
     /// those who have its test key. Asks it first whether it is for test
     /// accounts; nothing about a person is sent before it says so.
+    ///
+    /// That first question carries the test key, which the service wants
+    /// before it answers anything: give `base` from the same place as the
+    /// key, never from what a person or a page typed.
     ///
     /// # Errors
     ///
@@ -165,12 +188,15 @@ impl HostedService {
 
     /// One of the calls that only tests make, under `/v1/test/`, with the
     /// status and body of the answer. For the test program's crate, which
-    /// keeps wallet accounts' logs and reads test codes through it.
+    /// keeps wallet accounts' logs and reads test codes through it; only
+    /// with the feature `test-calls`, which no build that people download
+    /// has.
     ///
     /// # Errors
     ///
     /// [`HostedError::BadAddress`] for a path anywhere else, and
     /// [`HostedError::Unreachable`].
+    #[cfg(feature = "test-calls")]
     #[doc(hidden)]
     pub fn test_call(
         &self,
@@ -178,11 +204,7 @@ impl HostedService {
         path: &str,
         body: &[u8],
     ) -> Result<(u16, Vec<u8>), HostedError> {
-        let plain = |b: u8| b.is_ascii_alphanumeric() || b"-._~@%/".contains(&b);
-        let rest = path
-            .strip_prefix(TEST_CALLS)
-            .ok_or(HostedError::BadAddress)?;
-        if !rest.bytes().all(plain) || rest.split('/').any(|p| p.is_empty() || p == "..") {
+        if !is_test_path(path) {
             return Err(HostedError::BadAddress);
         }
         self.send(method, path, body)
@@ -252,23 +274,27 @@ fn only_https_or_this_computer() {
 
 #[test]
 fn test_calls_stay_under_their_path() {
-    let service = HostedService {
-        base: "http://127.0.0.1:1".into(),
-        key: String::new(),
-        agent: agent(true),
-    };
     for bad in [
         "/v1/signin/accounts",
         "/v1/test",
         "/v1/test/",
         "/v1/test/../signin/accounts",
+        "/v1/test/%2e%2e/signin/accounts",
+        "/v1/test/%2E%2E%2Fsignin",
+        "/v1/test/mail/a%2Fb",
+        "/v1/test/mail/a%5Cb",
+        "/v1/test/mail/a%252Fb",
+        "/v1/test/mail/a%41b",
+        "/v1/test/mail/a%2",
+        "/v1/test/mail/a%zz",
         "/v1/test//x",
+        "/v1/test/./x",
         "/v1/test/x?y",
         "/v1/test/x#y",
     ] {
-        let found = service.test_call("GET", bad, &[]).err();
-        assert_eq!(found, Some(HostedError::BadAddress), "{bad}");
+        assert!(!is_test_path(bad), "{bad}");
     }
-    let found = service.test_call("GET", "/v1/test/mail/a%2Bb@home.test", &[]);
-    assert_eq!(found.err(), Some(HostedError::Unreachable));
+    for good in ["/v1/test/wallet-logs", "/v1/test/mail/a%2Bb%3Fc@home.test"] {
+        assert!(is_test_path(good), "{good}");
+    }
 }

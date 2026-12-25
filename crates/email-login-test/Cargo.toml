@@ -10,7 +10,7 @@ publish.workspace = true
 [features]
 # The way to a hosted test login, over HTTPS (`HostedService`): the email
 # login's own, with wallet accounts' key logs.
-hosted = ["iam-email-login/hosted"]
+hosted = ["iam-email-login/test-calls"]
 # Lets a test read the codes sent to its own test addresses there. Not for a
 # build that anybody downloads, a test build included.
 read-codes = ["hosted", "dep:serde_json"]

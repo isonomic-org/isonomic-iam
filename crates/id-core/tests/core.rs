@@ -194,11 +194,30 @@ fn only_the_test_login_and_the_benchmarks_use_their_own_packages() {
     let email_toml = root.join("crates/iam-email-login/Cargo.toml");
     let email_toml = std::fs::read_to_string(email_toml).expect("Cargo.toml");
     assert!(email_toml.contains(r#"hosted = ["dep:rustls", "dep:serde_json", "dep:ureq"]"#));
+    assert!(email_toml.contains(r#"test-calls = ["hosted"]"#));
     for name in &taken {
         let optional = email_toml
             .lines()
             .any(|l| l.starts_with(&format!("{name} = ")) && l.contains("optional = true"));
         assert!(optional, "{name} is optional in iam-email-login");
+    }
+    // Cargo.lock does not say who turns `hosted` on: only the test login.
+    for dir in ["crates", "spikes"] {
+        for entry in std::fs::read_dir(root.join(dir)).expect(dir) {
+            let path = entry.expect("entry").path();
+            let Ok(toml) = std::fs::read_to_string(path.join("Cargo.toml")) else {
+                continue;
+            };
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let turns_on = toml.lines().any(|l| {
+                l.contains("iam-email-login/")
+                    || l.starts_with("iam-email-login") && l.contains("features")
+            });
+            assert!(
+                !turns_on || name == "email-login-test",
+                "{name} turns on the email login's features"
+            );
+        }
     }
     // Everything the workspace's crates reach, those in `but` left out, and
     // the email login without `hosted`.

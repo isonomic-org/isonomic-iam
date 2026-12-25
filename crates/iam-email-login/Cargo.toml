@@ -11,6 +11,9 @@ publish.workspace = true
 # The way to an email login on another computer for test accounts, over
 # HTTPS (`HostedService`). Off by default.
 hosted = ["dep:rustls", "dep:serde_json", "dep:ureq"]
+# The calls only tests make there (wallet accounts' key logs, test codes),
+# for email-login-test alone. Not for a build that anybody downloads.
+test-calls = ["hosted"]
 
 [dependencies]
 iam-account.workspace = true
