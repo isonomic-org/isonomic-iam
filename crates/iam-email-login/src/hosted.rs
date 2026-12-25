@@ -121,8 +121,9 @@ fn agent(here: bool) -> Agent {
 }
 
 /// Whether `path` is under `/v1/test/` and stays there, however it is
-/// decoded: plain parts, none empty or `..`, and no escape that spells a
-/// dot, a slash, a backslash or another escape.
+/// decoded: plain parts, none empty or `..`, no escape that spells a dot,
+/// a slash, a backslash, another escape or a control, and whole UTF-8
+/// characters only.
 #[cfg_attr(not(feature = "test-calls"), allow(dead_code))]
 fn is_test_path(path: &str) -> bool {
     let Some(rest) = path.strip_prefix(TEST_CALLS) else {
@@ -132,11 +133,24 @@ fn is_test_path(path: &str) -> bool {
     if !rest.bytes().all(plain) || rest.split('/').any(|p| matches!(p, "" | "." | "..")) {
         return false;
     }
-    rest.split('%').skip(1).all(|after| {
-        let byte = after.get(..2).and_then(|h| u8::from_str_radix(h, 16).ok());
-        let odd = |b: u8| b"./\\%".contains(&b) || b.is_ascii_alphanumeric();
-        byte.is_some_and(|b| b.is_ascii_graphic() && !odd(b) || b >= 0x80)
-    })
+    let mut decoded = Vec::new();
+    for (i, after) in rest.split('%').enumerate() {
+        let (escape, plain) = match i {
+            0 => (None, after),
+            _ => (after.get(..2), after.get(2..).unwrap_or("")),
+        };
+        if i > 0 {
+            let byte = escape.and_then(|h| u8::from_str_radix(h, 16).ok());
+            let odd = |b: u8| b"./\\%".contains(&b) || b.is_ascii_alphanumeric();
+            match byte {
+                Some(b) if b.is_ascii_graphic() && !odd(b) || b >= 0x80 => decoded.push(b),
+                _ => return false,
+            }
+        }
+        decoded.extend_from_slice(plain.as_bytes());
+    }
+    // Only whole characters: no overlong form that spells a dot or a slash.
+    std::str::from_utf8(&decoded).is_ok()
 }
 
 /// An identity as one part of a path: never `.` or `..`, which a server
@@ -312,6 +326,8 @@ fn test_calls_stay_under_their_path() {
         "/v1/test/mail/a%0Ab",
         "/v1/test/mail/a%20b",
         "/v1/test/mail/a%7Fb",
+        "/v1/test/%C0%AE%C0%AE%C0%AFsignin",
+        "/v1/test/mail/a%C3b",
         "/v1/test//x",
         "/v1/test/./x",
         "/v1/test/x?y",
