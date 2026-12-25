@@ -1,12 +1,13 @@
 # Progress
 
-## 25 Dec 2026, a computer's key signs a ready digest
+## 25 Dec 2026, a computer's key signs typed data for the chain
 
-- `StoredKey::sign_digest` (and `KeyStore::sign_digest`): a P-256 key signs
-  a 32-byte digest as it is, with low `s`, which is what an account
-  contract checks. The Mac signs it in the secure chip; the in-memory store
-  signs it too. The signature is checked against the key before it is
-  handed out. Only digests the program built itself are signed this way.
+- `StoredKey::sign_typed` (and `KeyStore::sign_typed`): a P-256 key signs
+  typed data (`TypedData`, the chain's EIP-712 form) with low `s`, which is
+  what an account contract checks. The Mac signs it in the secure chip; the
+  in-memory store signs it too. The signature is checked against the key
+  before it is handed out. A bare digest cannot be signed, so nothing can
+  pass off the hash of a framed message as one.
 - Not tried on a Mac yet; `cargo test -p id-keys --test macos -- --ignored`
   has a test for it.
 

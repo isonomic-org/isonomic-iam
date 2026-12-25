@@ -72,15 +72,14 @@ pub trait KeyStore: Send + Sync {
     fn public_key(&self, key: &KeyHandle) -> Result<PublicKey, KeyError>;
     /// Signs `framed` (the output of `id_core::frame`) with a key.
     fn sign(&self, key: &KeyHandle, framed: &[u8]) -> Result<Vec<u8>, KeyError>;
-    /// Signs a ready 32-byte digest with a P-256 key, hashing nothing more:
-    /// `r ‖ s` with `s` in the lower half of the group order, which is what
-    /// an account contract checks. See [`StoredKey::sign_digest`] for which
-    /// digests may be signed.
+    /// Signs typed data with a P-256 key: its digest as it is, hashing
+    /// nothing more, as `r ‖ s` with `s` in the lower half of the group
+    /// order, which is what an account contract checks.
     ///
     /// [`KeyError::Unsupported`] with [`KeyAlg::Ed25519`] for an Ed25519 key,
-    /// and with [`KeyAlg::P256`] from a store that cannot sign digests.
-    fn sign_digest(&self, key: &KeyHandle, digest: &[u8; 32]) -> Result<[u8; 64], KeyError> {
-        let _ = (key, digest);
+    /// and with [`KeyAlg::P256`] from a store that cannot sign typed data.
+    fn sign_typed(&self, key: &KeyHandle, data: &TypedData) -> Result<[u8; 64], KeyError> {
+        let _ = (key, data);
         Err(KeyError::Unsupported(KeyAlg::P256))
     }
     /// Destroys a key. Afterwards nothing can sign with it again.
@@ -127,22 +126,50 @@ impl StoredKey {
     }
 }
 
+/// Typed data in the form the chain signs (EIP-712): the digest
+/// `keccak256(0x19 ‖ 0x01 ‖ domain separator ‖ struct hash)`.
+///
+/// There is no way to sign a bare digest. A bare digest is the hash of some
+/// message, and nothing in it says which: the SHA-256 of a framed message
+/// that [`Signer::sign`] signs is one too, so a store that signed any digest
+/// handed to it could sign anything its keys sign elsewhere. This digest is
+/// always a Keccak hash of bytes that start `0x19 0x01`, which no framed
+/// message does, and the domain separator names the contract and the chain
+/// it is for. Which typed data to sign is still the caller's to get right:
+/// build it from what the person was shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TypedData {
+    digest: [u8; 32],
+}
+
+impl TypedData {
+    /// The typed data with this domain separator and struct hash.
+    pub fn new(domain_separator: &[u8; 32], struct_hash: &[u8; 32]) -> Self {
+        use sha3::{Digest, Keccak256};
+        let mut hasher = Keccak256::new();
+        hasher.update([0x19, 0x01]);
+        hasher.update(domain_separator);
+        hasher.update(struct_hash);
+        TypedData {
+            digest: hasher.finalize().into(),
+        }
+    }
+
+    /// The 32 bytes that are signed.
+    pub fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+}
+
 impl StoredKey {
-    /// Signs a ready 32-byte digest, as [`KeyStore::sign_digest`], and checks
-    /// the signature against the key's public half before handing it out.
-    ///
-    /// A digest is the hash of some message, and nothing in it says which.
-    /// The hash of a framed message signed with [`Signer::sign`] is a digest
-    /// too, so signing a digest someone else chose could sign anything this
-    /// key signs elsewhere. Sign only a digest this program computed itself,
-    /// from a message it built and showed the person, such as a user
-    /// operation or a contract's typed data; never one handed in as it is.
-    pub fn sign_digest(&self, digest: &[u8; 32]) -> Result<[u8; 64], KeyError> {
+    /// Signs typed data, as [`KeyStore::sign_typed`], and checks the
+    /// signature against the key's public half before handing it out.
+    pub fn sign_typed(&self, data: &TypedData) -> Result<[u8; 64], KeyError> {
         if self.public.alg != KeyAlg::P256 {
             return Err(KeyError::Unsupported(self.public.alg));
         }
-        let sig = self.store.sign_digest(&self.handle, digest)?;
-        if !p256_low_s_valid(&self.public.bytes, digest, &sig) {
+        let sig = self.store.sign_typed(&self.handle, data)?;
+        if !p256_low_s_valid(&self.public.bytes, &data.digest, &sig) {
             return Err(KeyError::Store(
                 "the store's signature does not check".into(),
             ));

@@ -3,7 +3,7 @@
 
 //! The in-memory key store.
 
-use crate::{low_s, KeyError, KeyHandle, KeyStore, Protection};
+use crate::{low_s, KeyError, KeyHandle, KeyStore, Protection, TypedData};
 use id_core::{KeyAlg, PublicKey};
 use p256::ecdsa::signature::hazmat::PrehashSigner;
 use p256::ecdsa::SigningKey;
@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 enum Pair {
     Ed25519(Ed25519KeyPair),
     /// The same P-256 key twice: ring signs framed messages, and the second
-    /// signs ready digests, which ring does not offer.
+    /// signs typed data, whose digest ring cannot sign as it is.
     P256(Box<EcdsaKeyPair>, SigningKey),
 }
 
@@ -51,7 +51,7 @@ impl MemoryKeyStore {
     }
 
     /// Adds a P-256 key whose private scalar is `secret`, so tests get the
-    /// same key on every run, and the same signatures of ready digests.
+    /// same key on every run, and the same signatures of typed data.
     /// Never use it for a real key.
     pub fn insert_p256_secret(
         &self,
@@ -140,12 +140,12 @@ impl KeyStore for MemoryKeyStore {
         }
     }
 
-    fn sign_digest(&self, key: &KeyHandle, digest: &[u8; 32]) -> Result<[u8; 64], KeyError> {
+    fn sign_typed(&self, key: &KeyHandle, data: &TypedData) -> Result<[u8; 64], KeyError> {
         let keys = self.lock()?;
         match keys.get(&key.0).ok_or(KeyError::NotFound)? {
             Pair::Ed25519(_) => Err(KeyError::Unsupported(KeyAlg::Ed25519)),
             Pair::P256(_, digests) => digests
-                .sign_prehash(digest)
+                .sign_prehash(&data.digest())
                 .map(low_s)
                 .map_err(|_| KeyError::Store("signing failed".into())),
         }
