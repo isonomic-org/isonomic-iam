@@ -102,6 +102,13 @@ let mut service = HostedService::connect("https://login.example.com", &test_key)
 - A call waits for up to 20 seconds.
 - `keep_wallet_log` and `wallet_log` are there as well.
 
+The ordinary app, without this crate, has the same way there:
+`iam_email_login::HostedService`, under the feature `hosted` of
+`iam-email-login`, off by default. It connects the same way, takes only a
+service that says it is for test accounts, and carries email sign-in alone:
+no wallet logs, no codes. `HostedService::into_inner` gives it from this
+crate's.
+
 With the feature `read-codes`, `newest_code` reads the newest code sent to a
 test address, so a test can sign in with nobody at the screen. It is for
 automated tests alone: leave it off in every build that somebody downloads,

@@ -305,10 +305,8 @@ dependencies = [
  "id-core",
  "id-eth",
  "id-keys",
- "rustls",
  "serde",
  "serde_json",
- "ureq",
 ]
 
 [[package]]
@@ -435,8 +433,11 @@ dependencies = [
  "id-eth",
  "id-keys",
  "ring",
+ "rustls",
  "serde",
  "serde_bytes",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]

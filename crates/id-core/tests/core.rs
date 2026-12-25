@@ -136,10 +136,12 @@ fn every_dependency_is_on_the_allow_list() {
 }
 
 /// The packages after the two last headings of `docs/deps-allow.txt` are for
-/// one crate each: an HTTPS client for `email-login-test`, and what times
-/// the benchmarks for `iam-bench`. Every other crate of the workspace, with
+/// a few crates each: an HTTPS client for `iam-email-login`, under its
+/// feature `hosted`, and for `email-login-test`; and what times the
+/// benchmarks for `iam-bench`. Every other crate of the workspace, with
 /// everything it depends on (development and build dependencies included),
-/// stays inside the list above those headings.
+/// stays inside the list above those headings, and so does the email login
+/// without that feature.
 #[test]
 fn only_the_test_login_and_the_benchmarks_use_their_own_packages() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -181,7 +183,25 @@ fn only_the_test_login_and_the_benchmarks_use_their_own_packages() {
         entry.0 |= local;
         entry.1.extend(deps);
     }
-    // Everything the workspace's crates reach, those in `but` left out.
+    // The email login takes the HTTPS client, its JSON and its TLS, and
+    // nothing else from that list; the features say when.
+    let email = &packages["iam-email-login"].1;
+    let taken: BTreeSet<String> = email.intersection(&hosted).cloned().collect();
+    assert_eq!(
+        taken,
+        ["rustls", "serde_json", "ureq"].map(String::from).into()
+    );
+    let email_toml = root.join("crates/iam-email-login/Cargo.toml");
+    let email_toml = std::fs::read_to_string(email_toml).expect("Cargo.toml");
+    assert!(email_toml.contains(r#"hosted = ["dep:rustls", "dep:serde_json", "dep:ureq"]"#));
+    for name in &taken {
+        let optional = email_toml
+            .lines()
+            .any(|l| l.starts_with(&format!("{name} = ")) && l.contains("optional = true"));
+        assert!(optional, "{name} is optional in iam-email-login");
+    }
+    // Everything the workspace's crates reach, those in `but` left out, and
+    // the email login without `hosted`.
     let reach = |but: &[&str]| -> BTreeSet<String> {
         let local = packages.iter().filter(|(_, (local, _))| *local);
         let names = local.map(|(name, _)| name.clone());
@@ -190,7 +210,9 @@ fn only_the_test_login_and_the_benchmarks_use_their_own_packages() {
         let mut reached = BTreeSet::new();
         while let Some(name) = todo.pop() {
             if reached.insert(name.clone()) {
-                todo.extend(packages.get(&name).into_iter().flat_map(|p| p.1.clone()));
+                let deps = packages.get(&name).into_iter().flat_map(|p| p.1.clone());
+                let email = name == "iam-email-login";
+                todo.extend(deps.filter(|d| !(email && taken.contains(d))));
             }
         }
         reached
@@ -204,7 +226,7 @@ fn only_the_test_login_and_the_benchmarks_use_their_own_packages() {
     let outside: Vec<&String> = reached.difference(&library).collect();
     assert!(
         outside.is_empty(),
-        "used outside the test login and the benchmarks: {outside:?}"
+        "used outside the hosted email login, the test login and the benchmarks: {outside:?}"
     );
     let reached = reach(&["iam-bench"]);
     let outside: Vec<&String> = reached.intersection(&bench).collect();

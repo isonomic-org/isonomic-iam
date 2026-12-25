@@ -126,6 +126,8 @@ jobs:
           cargo test -p iam-bench --test wallet_way --locked
           features="$(cargo tree -e normal,features -i id-core --locked)"
           if grep wallet-join-draft <<<"$features"; then exit 1; fi
+          # Nor does the email login connect anywhere without `hosted`.
+          if cargo tree -e normal -p iam-email-login --locked | grep -E ' (ureq|rustls) v'; then exit 1; fi
 
   docs:
     name: docs

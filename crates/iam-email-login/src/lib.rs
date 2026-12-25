@@ -22,9 +22,11 @@
 //!   ([`Client::set_strict`], [`Client::approve`]);
 //! - a stand-in email login that runs in memory, for tests ([`mock`]).
 //!
-//! It opens no connection. A [`Service`] carries the bytes; the only one
-//! here is the mock. "Only this device" stops every call before anything
-//! is signed.
+//! A [`Service`] carries the bytes. Without features this crate opens no
+//! connection, and the only one here is the mock. With the feature
+//! `hosted`, `HostedService` carries them over HTTPS to an email login
+//! that says it is for test accounts, and to no other. "Only this device"
+//! stops every call before anything is signed.
 //!
 //! The computer verifies every key log and log entry it is handed. What it
 //! cannot verify yet is that the log is the newest one: until the account's
@@ -38,6 +40,8 @@
 
 mod client;
 mod code;
+#[cfg(feature = "hosted")]
+mod hosted;
 pub mod mock;
 mod notice;
 mod wire;
@@ -47,6 +51,8 @@ pub use code::{
     Challenge, Code, TypedCode, ADMISSIONS_PER_DAY, APPROVAL_SECS, CLOCK_SKEW_SECS, CODES_PER_DAY,
     CODES_PER_HOUR, CODE_DIGITS, CODE_SECS, CODE_TRIES, RESEND_SECS,
 };
+#[cfg(feature = "hosted")]
+pub use hosted::{HostedError, HostedService};
 pub use notice::{notices, NewComputer, Way};
 pub use wire::{
     AccountCopy, AdmissionRecord, Answer, Approval, Call, ChallengeId, Found, Refusal, Reply,
@@ -68,8 +74,9 @@ pub struct Unreachable;
 /// who could answer in its place could have their own key committed in the
 /// person's key log at the first sign-in.
 ///
-/// This crate has no implementation that leaves the computer: the engine
-/// supplies one, and tests use [`mock::MockService`].
+/// Tests use [`mock::MockService`]. The one that leaves the computer here is
+/// `HostedService`, with the feature `hosted`, for test accounts only;
+/// otherwise the engine supplies one.
 pub trait Service {
     /// Sends the bytes of a signed request and returns the bytes of the
     /// answer.
