@@ -114,9 +114,11 @@ pub enum LoginError {
     /// No wallet owns this identity, so it adds no address as a wallet
     /// account.
     NotOwnedByWallet,
-    /// The code was right, and the address belongs to the wallet account
-    /// whose key log this is, verified here. The code lets no computer in:
-    /// its wallet does.
+    /// The code was right, and the email login says the address belongs
+    /// to the wallet account whose key log this is. The log verifies and a
+    /// wallet owns it; that it is this address's is the email login's word
+    /// alone, so the person's wallet is to recognise it before anything
+    /// else. The code lets no computer in: the wallet does.
     WalletAccount(Vec<id_core::Signed>),
     /// The key log's newest entry is dated ahead of this computer's clock,
     /// so no computer could write after it until then. Nothing was sent.

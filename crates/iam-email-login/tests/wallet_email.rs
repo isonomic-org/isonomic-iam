@@ -153,3 +153,44 @@ fn the_email_login_keeps_the_wallet_accounts_log_current() {
     let (_, found) = found_wallet(&mut mock, &fresh.device, &mail);
     assert_eq!(found.entries(), longer.entries());
 }
+
+#[test]
+fn an_address_is_held_by_one_account_and_a_lost_answer_is_asked_again() {
+    let mut mock = MockService::new(T0);
+    let store = store();
+    let c = computer(&store, "c");
+    let (log, _) = wallet_account(&store, &c);
+    let mail = email(ADDRESS);
+    // Another computer starts a first sign-in with the same address.
+    let other = computer(&store, "other");
+    let add = vec![Op::add(other.device.public_key())];
+    let next = vec![dev(&other.rotation)];
+    let plain = Log::create(Kind::Person, None, add, next, T0, &other.device).expect("log");
+    let (theirs, _) = sign_in(&mut mock, &other.device, &mail);
+    let co = client(&other.device);
+    let managed = co.new_account(&mut mock, &theirs, &plain, T0).expect("key");
+
+    let (challenge, _) = sign_in(&mut mock, &c.device, &mail);
+    let cl = client(&c.device);
+    cl.add_email(&mut mock, &challenge, &log, T0).expect("add");
+    cl.add_email(&mut mock, &challenge, &log, T0)
+        .expect("again");
+
+    let mut plain = plain;
+    let ahead = vec![
+        dev(&key(&store, "other-r2")),
+        iam_account::managed::commitment(managed),
+    ];
+    iam_account::managed::commit_managed_entry(
+        &mut plain,
+        managed,
+        ahead,
+        T0,
+        &other.rotation,
+        &[],
+    )
+    .expect("commit");
+    let asked = co.register(&mut mock, &theirs, &plain, managed, T0);
+    assert_eq!(asked, Err(LoginError::Refused(Refusal::HasAccount)));
+    MockService::restore(&mock.save().expect("save"), T0).expect("restore");
+}

@@ -350,7 +350,10 @@ impl MockService {
         device: &PublicKey,
     ) -> Result<Answer, Refusal> {
         let email = self.checked(challenge, device)?.email.clone();
-        if self.emails.contains_key(&email) || self.accounts.contains_key(&id) {
+        if self.emails.contains_key(&email)
+            || self.wallet_emails.contains_key(&email)
+            || self.accounts.contains_key(&id)
+        {
             return refuse(Refusal::HasAccount);
         }
         let fresh = self.new_key();
@@ -404,7 +407,10 @@ impl MockService {
         if !state.keys.contains_key(device) {
             return refuse(Refusal::NotAComputer);
         }
-        if self.emails.contains_key(&email) || self.accounts.contains_key(&id) {
+        if self.emails.contains_key(&email)
+            || self.wallet_emails.contains_key(&email)
+            || self.accounts.contains_key(&id)
+        {
             return refuse(Refusal::HasAccount);
         }
         let Some(pending) = self.pending.remove(&challenge) else {

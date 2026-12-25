@@ -42,6 +42,11 @@ impl MockService {
         if id_core::to_cbor(&log).map_or(true, |bytes| bytes.len() > MAX_BYTES / 2) {
             return refuse(Refusal::TooLarge);
         }
+        // Sent again, by a computer that did not get the answer.
+        let held = self.wallet_emails.get(&email);
+        if held.is_some_and(|held| replay(held, CHECKS).is_ok_and(|s| s.id == state.id)) {
+            return Ok(Answer::Registered);
+        }
         let taken = self.emails.contains_key(&email)
             || self.wallet_emails.contains_key(&email)
             || self.accounts.contains_key(&state.id)
@@ -49,7 +54,8 @@ impl MockService {
         if taken {
             return refuse(Refusal::HasAccount);
         }
-        self.forget(|id, _| *id != challenge);
+        // The challenge stays until it runs out, for a repeat; it lets no
+        // computer in, as the address now finds a wallet account.
         self.wallet_emails.insert(email, log);
         Ok(Answer::Registered)
     }
@@ -62,8 +68,8 @@ impl MockService {
     }
 
     /// A wallet account's newer key log, from one of its computers. When no
-    /// wallet owns it any more, its address is forgotten:
-    /// `Updated { managed: false }`.
+    /// wallet owns it any more, or it is too large to send to a new
+    /// computer, its address is forgotten: `Updated { managed: false }`.
     pub(super) fn update_wallet_email(
         &mut self,
         log: Vec<Signed>,
@@ -82,12 +88,12 @@ impl MockService {
         if ahead(state.at, old.at, self.now) {
             return refuse(Refusal::Clock);
         }
-        if owner_address(&state).is_none() {
+        // A log grown too large is not kept stale either: the address is
+        // forgotten, and the wallet still lets computers in.
+        let large = id_core::to_cbor(&log).map_or(true, |bytes| bytes.len() > MAX_BYTES / 2);
+        if owner_address(&state).is_none() || large {
             self.wallet_emails.remove(&email);
             return Ok(Answer::Updated { managed: false });
-        }
-        if id_core::to_cbor(&log).map_or(true, |bytes| bytes.len() > MAX_BYTES / 2) {
-            return refuse(Refusal::TooLarge);
         }
         self.wallet_emails.insert(email, log);
         Ok(Answer::Updated { managed: true })

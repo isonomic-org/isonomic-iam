@@ -352,8 +352,13 @@ impl<'a> Client<'a> {
     /// it here, and [`Client::update`] keeps the email login's copy of the
     /// log current.
     ///
-    /// If the answer was lost, a new code finds the account
-    /// ([`LoginError::WalletAccount`]) when it went through.
+    /// If the answer was lost, send the same again while the code lasts;
+    /// later, a new code finds the account ([`LoginError::WalletAccount`])
+    /// when it went through.
+    ///
+    /// `update` answers false once the email login forgot the address: no
+    /// wallet owns the account any more, or its log grew too large to hand
+    /// to a new computer.
     ///
     /// # Errors
     ///
