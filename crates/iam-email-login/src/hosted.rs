@@ -55,7 +55,10 @@ impl std::error::Error for HostedError {}
 ///
 /// It takes no other: [`HostedService::connect`] asks the service first,
 /// and fails unless it says it is for test accounts. A build that people
-/// download may have it; it reads no codes.
+/// download may have it; it reads no codes. That answer is the service's
+/// word alone, which is enough for test accounts and nothing more: a way
+/// for real accounts has to check who the service is from what the app
+/// already holds, as `attestation` is meant to.
 ///
 /// A call waits for the answer, 20 seconds at most, on a connection of its
 /// own. Redirects are not followed.
@@ -84,7 +87,8 @@ fn is_host(host: &str) -> bool {
 }
 
 /// Reads a base address. Without HTTPS it has to be this computer's own,
-/// `http://127.0.0.1`, where a test login may run as well.
+/// `http://127.0.0.1`, where a test login may run as well; only with the
+/// feature `test-calls`, which the ordinary app does not have.
 fn read_base(base: &str) -> Option<(String, bool)> {
     let base = base.strip_suffix('/').unwrap_or(base);
     let (host, here) = match base.strip_prefix("https://") {
@@ -92,7 +96,8 @@ fn read_base(base: &str) -> Option<(String, bool)> {
         None => (base.strip_prefix("http://")?, true),
     };
     let name = host.split(':').next();
-    let fits = is_host(host) && (!here || name == Some("127.0.0.1"));
+    let local = cfg!(feature = "test-calls") && name == Some("127.0.0.1");
+    let fits = is_host(host) && (!here || local);
     fits.then(|| (base.to_string(), here))
 }
 
@@ -246,10 +251,11 @@ fn only_https_or_this_computer() {
         "https://login.example.com",
         "https://login.example.com/",
         "https://login.example.com:8443",
-        "http://127.0.0.1:47621",
     ] {
         assert!(read_base(good).is_some(), "{good}");
     }
+    let here = read_base("http://127.0.0.1:47621");
+    assert_eq!(here.is_some(), cfg!(feature = "test-calls"));
     for bad in [
         "",
         "login.example.com",
