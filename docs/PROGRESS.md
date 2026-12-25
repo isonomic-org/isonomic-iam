@@ -1,5 +1,15 @@
 # Progress
 
+## 25 Dec 2026, a call said in plain words before it is signed
+
+- `id_eth::call`: the calls an account makes, written as its contract's
+  `execute` takes them (one call, or a batch), and read back only in that
+  exact form, so the sheet shows what the account will do.
+- `Call::action` says what each call does: sending ether, moving tokens
+  (also from someone else), allowing tokens with or without a limit or a
+  whole collection, calling the account itself, or another call, with any
+  ether it sends. Addresses carry the capitals of EIP-55.
+
 ## 25 Dec 2026, what a computer signs to make a call from its account
 
 - `id_eth::user_op`: a user operation for the ERC-4337 entry point 0.8,
@@ -330,22 +340,3 @@
 - Fixed: an email account can unlink its wallet once the key log binds
   another wallet in its place; only the linked wallet still bound holds the
   unlink back.
-
-## 14 Dec 2026, the key log held to a model
-
-- `crates/id-recovery/tests/key_log_model.rs` (an integration test split
-  into `tests/key_log_model/{model,world,planner}.rs`, run on every CI
-  run, with a fixed seed): 32 random lives of a key
-  log, each about 40 attempted entries (appends, rotations, revocations,
-  recoveries from the kit, and faults), judged by a plain model that keeps
-  numbers and knows no keys. The log accepts and refuses exactly what the
-  model does, with the same error, and agrees on signing keys, commitments,
-  owner, wallet, the kit's next key, every replayed prefix, and which role
-  signed each side of a fork.
-- The log and the model agreed everywhere; no library code changed.
-- The key-log rules behind the signature check are covered by this
-  integration test, not by fuzzing.
-- Known limit: a rotation key that signed an earlier entry can be committed
-  to again by a later one. The log refuses only an entry that commits to
-  its own signer (rule 3); that owners use each key once is their
-  practice, not a check.

@@ -15,6 +15,7 @@
 
 mod abi;
 pub mod admission;
+pub mod call;
 pub mod change;
 mod join;
 pub mod keys;
