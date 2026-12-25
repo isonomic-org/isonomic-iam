@@ -200,7 +200,7 @@ from its only computer but the kit, so turn it off first
 The same as the email login's: a code lasts ten minutes and takes five
 tries, a new one can be asked for after 30 seconds, five an hour and ten a
 day go to one address, and three new computers a day join one account on the
-code alone. A sign-in under way when the program stops has to start over.
+code alone. A sign-in under way when the program stops goes on once it is started again: a code works until its ten minutes are up.
 
 Capital letters do not make another address. To begin again with nothing, stop the program and delete its folder. The
 app has to forget its account too: the program no longer knows it.

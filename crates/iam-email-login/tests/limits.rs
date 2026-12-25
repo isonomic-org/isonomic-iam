@@ -7,11 +7,14 @@
 mod common;
 
 use common::*;
+use iam_account::managed::{commit_managed_entry, commitment};
 use iam_email_login::mock::MockService;
 use iam_email_login::{
     Answer, Call, Code, LoginError, Refusal, Reply, Request, Service, Verified, CLOCK_SKEW_SECS,
     CODES_PER_DAY, CODES_PER_HOUR, CODE_SECS, CODE_TRIES, RESEND_SECS,
 };
+use id_core::log::{Kind, Log, Op};
+use id_core::Signer;
 
 fn refused(why: Refusal) -> Option<LoginError> {
     Some(LoginError::Refused(why))
@@ -233,4 +236,78 @@ fn a_request_from_a_clock_that_was_ahead_is_still_used_up() {
     mock.set_now(T0 + hour);
     let answer = Reply::decode(&mock.call(&request).expect("answer"));
     assert_eq!(answer, Ok(Answer::Refused(Refusal::Repeated)));
+}
+
+/// The stand-in, as a test program has it after a restart.
+fn restarted(mock: &MockService) -> MockService {
+    MockService::restore(&mock.save().expect("save"), mock.now()).expect("restore")
+}
+
+#[test]
+fn a_code_still_works_after_a_restart_with_its_tries() {
+    let mut mock = MockService::new(T0);
+    let store = store();
+    let device = key(&store, "d");
+    let mail = email(ADDRESS);
+    let c = client(&device);
+    let challenge = c.begin(&mut mock, &mail, T0).expect("begin");
+    let code = mock.last_code(&mail).expect("code");
+    let wrong = Code::parse(if code.digits() == "000000" {
+        "111111"
+    } else {
+        "000000"
+    });
+    let wrong = wrong.expect("code");
+    assert!(c.verify(&mut mock, &challenge, &wrong, T0).is_err());
+    let mut mock = restarted(&mock);
+    // The wrong try still counts.
+    for _ in 1..CODE_TRIES - 1 {
+        assert!(c.verify(&mut mock, &challenge, &wrong, T0).is_err());
+    }
+    let found = c.verify(&mut mock, &challenge, &code, T0);
+    assert!(matches!(found, Ok(Verified::NoAccount)), "{found:?}");
+    // And it runs out when it would have.
+    let challenge = {
+        mock.set_now(T0 + RESEND_SECS);
+        c.begin(&mut mock, &mail, T0 + RESEND_SECS).expect("again")
+    };
+    let code = mock.last_code(&mail).expect("code");
+    let late = T0 + RESEND_SECS + CODE_SECS;
+    let mut mock = restarted(&mock);
+    mock.set_now(late);
+    let found = c.verify(&mut mock, &challenge, &code, late).err();
+    assert_eq!(found, refused(Refusal::NoChallenge));
+}
+
+#[test]
+fn a_first_sign_in_goes_on_after_a_restart() {
+    let mut mock = MockService::new(T0);
+    let store = store();
+    let (device, r1, next) = (key(&store, "d"), key(&store, "r1"), key(&store, "r2"));
+    let mut log = Log::create(
+        Kind::Person,
+        None,
+        vec![Op::add(device.public_key())],
+        vec![dev(&r1)],
+        T0,
+        &device,
+    )
+    .expect("log");
+    let mail = email(ADDRESS);
+    let (challenge, found) = sign_in(&mut mock, &device, &mail);
+    assert!(matches!(found, Verified::NoAccount));
+    let c = client(&device);
+    let mut mock = restarted(&mock);
+    let m = c.new_account(&mut mock, &challenge, &log, T0).expect("new");
+    // The managed key waits for its log through a restart too.
+    let mut mock = restarted(&mock);
+    let ahead = vec![dev(&next), commitment(m)];
+    commit_managed_entry(&mut log, m, ahead, T0, &r1, &[]).expect("commit");
+    c.register(&mut mock, &challenge, &log, m, T0)
+        .expect("register");
+    let (_, found) = {
+        mock.set_now(T0 + RESEND_SECS);
+        sign_in(&mut mock, &device, &mail)
+    };
+    assert!(matches!(found, Verified::Account(_)));
 }
