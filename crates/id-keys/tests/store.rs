@@ -130,39 +130,10 @@ fn only_a_p256_key_that_is_there_signs_typed_data() {
     assert_eq!(signer.sign_typed(&typed(1)), Err(KeyError::NotFound));
 }
 
-/// A store that passes everything to a memory store, and signs typed data
-/// with the key named `other` whatever key is asked for.
-struct Odd(MemoryKeyStore);
-
-impl KeyStore for Odd {
-    fn generate(&self, alg: KeyAlg, label: &str) -> Result<KeyHandle, KeyError> {
-        self.0.generate(alg, label)
-    }
-    fn public_key(&self, key: &KeyHandle) -> Result<id_core::PublicKey, KeyError> {
-        self.0.public_key(key)
-    }
-    fn sign(&self, key: &KeyHandle, framed: &[u8]) -> Result<Vec<u8>, KeyError> {
-        self.0.sign(key, framed)
-    }
-    fn sign_typed(&self, _: &KeyHandle, data: &TypedData) -> Result<[u8; 64], KeyError> {
-        self.0.sign_typed(&KeyHandle("other".into()), data)
-    }
-    fn delete(&self, key: &KeyHandle) -> Result<(), KeyError> {
-        self.0.delete(key)
-    }
-    fn handles(&self) -> Vec<KeyHandle> {
-        self.0.handles()
-    }
-    fn protection(&self) -> Protection {
-        self.0.protection()
-    }
-}
-
-#[test]
-fn a_store_without_typed_data_says_so() {
-    /// Only the methods every store had before typed data.
-    struct Plain(MemoryKeyStore);
-    impl KeyStore for Plain {
+/// The methods every store had before typed data, passed to the memory
+/// store inside, so a test store writes only what it does differently.
+macro_rules! passes_to_memory {
+    () => {
         fn generate(&self, alg: KeyAlg, label: &str) -> Result<KeyHandle, KeyError> {
             self.0.generate(alg, label)
         }
@@ -181,6 +152,14 @@ fn a_store_without_typed_data_says_so() {
         fn protection(&self) -> Protection {
             self.0.protection()
         }
+    };
+}
+
+#[test]
+fn a_store_without_typed_data_says_so() {
+    struct Plain(MemoryKeyStore);
+    impl KeyStore for Plain {
+        passes_to_memory!();
     }
     let store: Arc<dyn KeyStore> = Arc::new(Plain(MemoryKeyStore::new()));
     let key = StoredKey::generate(store, KeyAlg::P256, "device").expect("generate");
@@ -190,9 +169,17 @@ fn a_store_without_typed_data_says_so() {
 
 #[test]
 fn a_store_whose_signature_does_not_check_is_refused() {
+    /// Signs with the key named `other` whatever key is asked for.
+    struct Swapped(MemoryKeyStore);
+    impl KeyStore for Swapped {
+        passes_to_memory!();
+        fn sign_typed(&self, _: &KeyHandle, data: &TypedData) -> Result<[u8; 64], KeyError> {
+            self.0.sign_typed(&KeyHandle("other".into()), data)
+        }
+    }
     let inner = MemoryKeyStore::new();
     inner.generate(KeyAlg::P256, "other").expect("generate");
-    let store: Arc<dyn KeyStore> = Arc::new(Odd(inner));
+    let store: Arc<dyn KeyStore> = Arc::new(Swapped(inner));
     let key = StoredKey::generate(store, KeyAlg::P256, "device").expect("generate");
     assert!(matches!(key.sign_typed(&typed(1)), Err(KeyError::Store(_))));
 }
