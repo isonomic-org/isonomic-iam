@@ -10,7 +10,9 @@
 //! phrase (24 words: 256 random bits and a checksum)
 //!   └─ seed
 //!        ├─ HKDF(seed, "isonomic-id/v1", "recovery" ‖ u32 i) → Ed25519 recovery key i
-//!        └─ HKDF(seed, "isonomic-id/v1", "eth" ‖ counter)    → the Ethereum key
+//!        ├─ HKDF(seed, "isonomic-id/v1", "eth" ‖ counter)    → the Ethereum key
+//!        └─ HKDF(seed, "isonomic-id/v1", "backup-find" | "backup-wrap" | "backup-auth")
+//!                                                            → what opens a backup
 //! ```
 //!
 //! - **The kit keeps no state.** Recovery key `i` signs one log entry, which
@@ -25,6 +27,10 @@
 //!   checksum, but the keys are not derived the way wallets derive theirs.
 //!   Typing the words into a wallet shows an unrelated account, and exposes
 //!   the phrase to that wallet; tell people not to.
+//!
+//! The three backup derivations are the backup design's, while how a
+//! backup is opened without a computer is still to be decided
+//! (`docs/backup.md`).
 //!
 //! The seed carries 256 bits, so nothing is stretched and there is no
 //! passphrase.
@@ -134,6 +140,38 @@ impl RecoveryKit {
             .find(|key| committed.contains(&key.public_key().fingerprint()))
     }
 
+    /// The name the pointer to this kit's backup is found by. The service
+    /// sees it, hashed under the domain [`id_core::backup::POINTER`], so it
+    /// opens nothing.
+    pub fn backup_find(&self) -> [u8; 32] {
+        *self.derive(b"backup-find")
+    }
+
+    /// The X25519 secret that computers seal a backup's finder and archive
+    /// key to, as the seed of the sealing key. Never sent anywhere.
+    pub fn backup_wrap(&self) -> Zeroizing<[u8; 32]> {
+        self.derive(b"backup-wrap")
+    }
+
+    /// The key that signs an undo, a purge and a pointer rewrite of this
+    /// kit's backup. Its public half is what the service keeps.
+    pub fn backup_auth(&self) -> BackupAuthKey {
+        let secret = self.derive(b"backup-auth");
+        let pair = Ed25519KeyPair::from_seed_unchecked(secret.as_slice()).expect("an Ed25519 seed");
+        BackupAuthKey { pair }
+    }
+
+    fn derive(&self, info: &[u8]) -> Zeroizing<[u8; 32]> {
+        let mut out = Zeroizing::new([0u8; 32]);
+        let info = [info];
+        hkdf::Salt::new(hkdf::HKDF_SHA256, SALT)
+            .extract(self.seed.as_slice())
+            .expand(&info, Len32)
+            .and_then(|okm| okm.fill(out.as_mut_slice()))
+            .expect("32 bytes from HKDF");
+        out
+    }
+
     /// The identity's Ethereum key, the same from the same words every time.
     pub fn eth_key(&self) -> EthKey {
         EthKey::from_seed(&self.seed)
@@ -176,5 +214,50 @@ impl Signer for RecoveryKey {
 impl fmt::Debug for RecoveryKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "RecoveryKey({})", self.index)
+    }
+}
+
+/// The key a kit signs for its backup with ([`RecoveryKit::backup_auth`]).
+pub struct BackupAuthKey {
+    pair: Ed25519KeyPair,
+}
+
+impl Signer for BackupAuthKey {
+    fn public_key(&self) -> PublicKey {
+        PublicKey {
+            alg: KeyAlg::Ed25519,
+            bytes: self.pair.public_key().as_ref().to_vec(),
+        }
+    }
+
+    fn sign(&self, framed: &[u8]) -> Result<Vec<u8>, Error> {
+        Ok(self.pair.sign(framed).as_ref().to_vec())
+    }
+}
+
+impl fmt::Debug for BackupAuthKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("BackupAuthKey")
+    }
+}
+
+/// The backup service's own tests hold the value for a seed of 32 bytes of
+/// 99, computed with another implementation.
+#[test]
+fn the_backup_derivations_are_the_stated_ones() {
+    let kit = RecoveryKit {
+        seed: Zeroizing::new([99; 32]),
+    };
+    let find = id_core::hex(&kit.backup_find());
+    assert_eq!(
+        find,
+        "7ae983eca856360d18162e0bcea47a71bbc02a60a6ca75c04d5fa7eb30c6d308"
+    );
+    let (wrap, auth) = (kit.backup_wrap(), kit.backup_auth().public_key().bytes);
+    let all = [kit.backup_find(), *wrap, auth.try_into().expect("32 bytes")];
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
+            assert_ne!(a, b);
+        }
     }
 }
