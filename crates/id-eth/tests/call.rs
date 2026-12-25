@@ -196,7 +196,11 @@ fn each_call_is_said_in_plain_words() {
     unlimited.data[end - 32..].fill(0xff);
     assert_eq!(
         unlimited.action(&ACCOUNT).to_string(),
-        format!("Let {o} move all of your tokens at {t}, with no limit")
+        format!(
+            "Let {o} move all of your tokens at {t}, with no limit, or the one numbered {} if it \
+             is a collection",
+            decimal(&[0xff; 32], 0)
+        )
     );
     assert_eq!(
         send(0x55, 1_500_000_000_000_000_000)
@@ -301,11 +305,11 @@ fn more_token_calls_and_odd_calls_are_said_in_plain_words() {
         data[end - 32..end - 32 + top.len()].copy_from_slice(top);
         call(data, 0).action(&ACCOUNT).to_string()
     };
-    assert!(amount(&[0x80]).ends_with("with no limit"));
-    assert!(amount(&[0xff; 32]).ends_with("with no limit"));
+    assert!(amount(&[0x80]).contains("with no limit, or the one numbered"));
+    assert!(amount(&[0xff; 32]).contains("with no limit, or the one numbered"));
     let mut at_limit = [0; 16];
     at_limit[15] = 1;
-    assert!(amount(&at_limit).ends_with("with no limit"));
+    assert!(amount(&at_limit).contains("with no limit, or the one numbered"));
     let below = [[0; 16], [0xff; 16]].concat();
     assert!(amount(&below).contains(&format!("up to {} units", u128::MAX)));
 
@@ -326,9 +330,7 @@ fn more_token_calls_and_odd_calls_are_said_in_plain_words() {
     };
     assert_eq!(
         zero.action(&ACCOUNT).to_string(),
-        format!(
-            "Call {}, with 3 bytes of data and no function",
-            checksummed(&[0; 20])
-        )
+        "Call the zero address, which may be your own account, with 3 bytes of data and no \
+         function"
     );
 }

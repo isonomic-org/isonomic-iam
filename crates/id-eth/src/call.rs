@@ -45,7 +45,8 @@ pub struct Call {
 /// What a call does, as a person reads it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
-    /// Sends ether, and calls nothing.
+    /// Sends ether with no data. A contract there still runs the code it
+    /// has for taking ether.
     Send { to: Address, wei: Word },
     /// Moves tokens of an ERC-20 contract, in the token's smallest units.
     Transfer {
@@ -79,6 +80,9 @@ pub enum Action {
     },
     /// Calls the account itself, such as to change its keys.
     OwnAccount { function: Function, wei: Word },
+    /// Calls the zero address, which some accounts read as themselves and
+    /// others as address zero. [`execute`] never writes such a call.
+    Zero { function: Function, wei: Word },
     /// Any other call, and the ether sent with it.
     Other {
         target: Address,
@@ -133,6 +137,9 @@ impl Call {
         let wei = self.value;
         if self.target == *account {
             return Action::OwnAccount { function, wei };
+        }
+        if self.target == [0; 20] {
+            return Action::Zero { function, wei };
         }
         if self.data.is_empty() {
             return Action::Send {
@@ -402,9 +409,10 @@ impl fmt::Display for Action {
                 units,
             } if *units >= NO_LIMIT => write!(
                 f,
-                "Let {} move all of your tokens at {}, with no limit",
+                "Let {} move all of your tokens at {}, with no limit{}",
                 a(spender),
-                a(token)
+                a(token),
+                numbered(units)
             ),
             Action::Approve {
                 token,
@@ -452,6 +460,13 @@ impl fmt::Display for Action {
                 a(operator),
                 a(collection)
             ),
+            Action::Zero { function, wei } => {
+                write!(
+                    f,
+                    "Call the zero address, which may be your own account, {function}"
+                )?;
+                sending(f, wei)
+            }
             Action::OwnAccount { function, wei } => {
                 write!(f, "Call your own account, {}", function)?;
                 sending(f, wei)
