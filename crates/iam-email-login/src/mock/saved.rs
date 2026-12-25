@@ -10,7 +10,7 @@
 
 use super::{MockService, Pending, Row, Stage};
 use crate::client::CHECKS;
-use crate::{AdmissionRecord, ChallengeId};
+use crate::{AdmissionRecord, ChallengeId, CODE_SECS, CODE_TRIES};
 use iam_account::managed::has_managed;
 use iam_account::Email;
 use id_core::log::replay;
@@ -115,7 +115,9 @@ impl MockService {
     /// Everything it holds, **the private managed keys included**, and the
     /// sign-ins under way, so that a code still works after
     /// [`MockService::restore`] until it runs out. Mail still in the outbox
-    /// is not in it.
+    /// is not in it. A live code can be found from its salted digest in a
+    /// million tries, so whoever reads the bytes can sign in; they hold the
+    /// managed keys already, and this is for test accounts alone.
     ///
     /// # Errors
     ///
@@ -287,9 +289,21 @@ impl MockService {
                         SavedStage::Reserved { id, label, key } => {
                             let handle = mock.store.insert(&label, key).or_else(|_| bad())?;
                             let key = StoredKey::open(mock.store.clone(), handle);
-                            Stage::Reserved(id, key.or_else(|_| bad())?)
+                            let key = key.or_else(|_| bad())?;
+                            if key.public_key().alg != KeyAlg::P256 {
+                                return bad();
+                            }
+                            Stage::Reserved(id, key)
                         }
                     };
+                    let fits = (1..=CODE_TRIES).contains(&tries)
+                        && expires_at <= at + CODE_SECS
+                        && resend_at <= expires_at
+                        && email == email.to_lowercase()
+                        && Email::parse(&email).is_ok_and(|e| e.as_str() == email);
+                    if !fits {
+                        return bad();
+                    }
                     let pending = Pending {
                         email,
                         device,
