@@ -101,7 +101,7 @@ fn a_rotation_key_changes_what_the_contract_lets_it() {
         .collect();
     assert_eq!(outcomes.len(), all.len());
     let mut keys = account(0, all[0].account.chain_id);
-    for (example, outcome) in all.iter().zip(outcomes).take(9) {
+    for (example, outcome) in all.iter().zip(outcomes).take(11) {
         assert_eq!(example.signed.digest(&example.account), example.digest);
         let result = keys.rotate(change(example), signature(example, 0));
         let expected = match outcome {
@@ -147,7 +147,9 @@ fn a_login_changes_what_the_contract_lets_it() {
     assert_eq!(timing, Timing::AfterWait);
     assert_holds(&after, &request.change);
 
-    // A computer objected, so the next request is about the same keys.
+    // A computer objected, so the next request is about the same keys. Its
+    // number is used all the same.
+    keys.requests_from(1);
     for (example, request) in &requests[1..3] {
         let (key, sig) = login(example);
         let by = (&key, sig.as_slice());
@@ -163,10 +165,10 @@ fn a_login_changes_what_the_contract_lets_it() {
         let result = keys.request(request, by, approval);
         assert_eq!(carry_out(&mut keys, result), Ok(Timing::AtOnce));
         assert_holds(&keys, &request.change);
-        // The email login's key is used once.
+        // A request is used once, also where a recovery sets the log back.
         assert_eq!(
             keys.request(request, by, approval).map(|_| ()),
-            Err(ChangeError::NotSigned)
+            Err(ChangeError::RequestCounter)
         );
     }
 
@@ -438,4 +440,30 @@ fn the_wallet_an_account_is_at_only_removes_by_request() {
     let (timing, keys) = ask(&[first], None);
     assert_eq!(timing, Ok(Timing::AfterWait));
     assert!(keys.signers().is_empty());
+}
+
+/// A recovery the contract refuses uses nothing up: the same key signs the
+/// change again, at a position it takes.
+#[test]
+fn a_refused_recovery_is_signed_again_by_the_same_key() {
+    let all = examples(KEY_CHANGES);
+    let mut keys = account(0, all[0].account.chain_id);
+    for example in &all[..7] {
+        if let Ok(after) = keys.rotate(change(example), signature(example, 0)) {
+            keys = after;
+        }
+    }
+    let [zero, skips, back] = [&all[7], &all[8], &all[9]];
+    let by = |e: &Example| e.signatures[0].0.clone();
+    assert!(by(zero) == by(back) && by(skips) == by(back));
+    let positions = [zero, skips, back].map(|e| change(e).position);
+    assert_eq!((positions, keys.head().0), ([0, 4, 1], 2));
+    for refused in [zero, skips] {
+        let answer = keys.rotate(change(refused), signature(refused, 0));
+        assert_eq!(answer.err(), Some(ChangeError::NotNext));
+    }
+    let after = keys
+        .rotate(change(back), signature(back, 0))
+        .expect("taken");
+    assert_holds(&after, change(back));
 }

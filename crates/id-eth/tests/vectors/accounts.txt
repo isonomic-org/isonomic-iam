@@ -24,6 +24,8 @@ outcome KeyChangeNotSigned
 outcome PositionNotNext
 outcome RecoveryKeyRequired
 outcome applied
+outcome PositionNotNext
+outcome PositionNotNext
 outcome applied
 outcome KeyUsed
 outcome NoLoginWallet
