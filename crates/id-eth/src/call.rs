@@ -5,9 +5,10 @@
 //! in plain words, for the sheet a person reads before a computer signs.
 //!
 //! [`execute`] writes the calls as the account contract's
-//! `execute(bytes32 mode, bytes executionData)` takes them: one call in the
-//! single mode (`target ‖ value ‖ data`), more in the batch mode
-//! (`abi.encode(Execution[])`). [`read_execute`] reads such call data back,
+//! `execute(bytes32 mode, bytes executionData)` takes them, in the two modes
+//! it has: one call in the single mode of ERC-7579, all zeros
+//! (`target ‖ value ‖ data`), more in the batch mode, `0x01` then zeros
+//! (`abi.encode(Execution[])`, where zero is the account itself). [`read_execute`] reads such call data back,
 //! and only in the exact form [`execute`] writes, so what the sheet shows is
 //! what the account will do. [`Call::action`] says what a call does.
 
@@ -51,15 +52,17 @@ pub enum Action {
         to: Address,
         units: Word,
     },
-    /// Lets `spender` move tokens of an ERC-20 contract, in its smallest
-    /// units; all of them when `units` is every bit set.
+    /// Lets `spender` move tokens: of an ERC-20 contract, up to `units` in
+    /// its smallest units (all of them when every bit is set); of an
+    /// ERC-721 collection, which writes the call the same way, the one
+    /// token numbered `units`. Which of the two it is, only the chain knows.
     Approve {
         token: Address,
         spender: Address,
         units: Word,
     },
-    /// Moves tokens from `from`, of an ERC-20 contract in its smallest
-    /// units, or of an ERC-721 contract by the token's number.
+    /// Moves tokens from `from`: of an ERC-20 contract, `units` in its
+    /// smallest units; of an ERC-721 collection, the token numbered `units`.
     TransferFrom {
         token: Address,
         from: Address,
@@ -314,6 +317,15 @@ fn ether(wei: &Word) -> String {
     format!("{} ETH", decimal(wei, 18))
 }
 
+/// What a number in a token call is when the token is a collection, whose
+/// calls `approve` and `transferFrom` are written as a token's are.
+fn numbered(units: &Word) -> String {
+    format!(
+        ", or the one numbered {} if it is a collection",
+        decimal(units, 0)
+    )
+}
+
 /// The ether a call sends, if any, after what it does.
 fn sending(f: &mut fmt::Formatter<'_>, wei: &Word) -> fmt::Result {
     if *wei == [0; 32] {
@@ -347,9 +359,10 @@ impl fmt::Display for Action {
                 units,
             } if *units == [0xff; 32] => write!(
                 f,
-                "Let {} move all of your tokens at {}, with no limit",
+                "Let {} move all of your tokens at {}, with no limit{}",
                 a(spender),
-                a(token)
+                a(token),
+                numbered(units)
             ),
             Action::Approve {
                 token,
@@ -357,10 +370,11 @@ impl fmt::Display for Action {
                 units,
             } => write!(
                 f,
-                "Let {} move up to {} units of your tokens at {}",
+                "Let {} move up to {} units of your tokens at {}{}",
                 a(spender),
                 decimal(units, 0),
-                a(token)
+                a(token),
+                numbered(units)
             ),
             Action::TransferFrom {
                 token,
@@ -369,9 +383,10 @@ impl fmt::Display for Action {
                 units,
             } => write!(
                 f,
-                "Move {} of the tokens at {} from {} to {}",
+                "Move {} units of the tokens at {}{}, from {} to {}",
                 decimal(units, 0),
                 a(token),
+                numbered(units),
                 a(from),
                 a(to)
             ),

@@ -187,14 +187,14 @@ fn each_call_is_said_in_plain_words() {
     };
     assert_eq!(
         approve(5).action(&ACCOUNT).to_string(),
-        format!("Let {o} move up to 5 units of your tokens at {t}")
+        format!("Let {o} move up to 5 units of your tokens at {t}, or the one numbered 5 if it is a collection")
     );
     let mut unlimited = approve(0);
     let end = unlimited.data.len();
     unlimited.data[end - 32..].fill(0xff);
     assert_eq!(
         unlimited.action(&ACCOUNT).to_string(),
-        format!("Let {o} move all of your tokens at {t}, with no limit")
+        format!("Let {o} move all of your tokens at {t}, with no limit, or the one numbered {} if it is a collection", decimal(&[0xff; 32], 0))
     );
     assert_eq!(
         send(0x55, 1_500_000_000_000_000_000)
