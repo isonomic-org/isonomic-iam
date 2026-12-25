@@ -27,9 +27,8 @@
 //! wallet's code vouches for a signature, the chain alone can check it. Such
 //! an admission's computer is in [`WalletAccount::unverified`] only.
 
-use crate::admission::{
-    number, right, scheme, Admission, Commit, Contract, GenesisRecord, Key, Word,
-};
+use crate::abi::{bytes, number, offset, padded, right, selector, small, word};
+use crate::admission::{scheme, Admission, Commit, Contract, GenesisRecord, Key};
 use crate::{keccak256, recover_hash, Address};
 use id_core::{KeyAlg, PublicKey, Timestamp};
 use k256::ecdsa::Signature;
@@ -364,47 +363,6 @@ fn signer(digest: &[u8; 32], signature: &[u8]) -> Option<Address> {
         *whole.get_mut(64)? ^= if whole[64] >= 27 { 7 } else { 1 };
     }
     recover_hash(digest, &whole)
-}
-
-fn selector(function: &str) -> [u8; 4] {
-    let [a, b, c, d, ..] = keccak256(&[function.as_bytes()]);
-    [a, b, c, d]
-}
-
-fn offset(n: usize) -> Word {
-    number(n as u64)
-}
-
-/// Bytes the way a call or a log holds them: their length, then whole words.
-fn padded(bytes: &[u8]) -> Vec<u8> {
-    let mut out = [&offset(bytes.len())[..], bytes].concat();
-    out.resize(out.len().next_multiple_of(32), 0);
-    out
-}
-
-/// The number in a word, if it fits 64 bits.
-fn small(word: &Word) -> Option<u64> {
-    let (high, low) = word.split_at(24);
-    let low = low.try_into().ok()?;
-    high.iter()
-        .all(|b| *b == 0)
-        .then(|| u64::from_be_bytes(low))
-}
-
-fn word(data: &[u8], at: usize) -> Option<&Word> {
-    data.get(at..at.checked_add(32)?)?.try_into().ok()
-}
-
-fn size(data: &[u8], at: usize) -> Option<usize> {
-    usize::try_from(small(word(data, at)?)?).ok()
-}
-
-/// The bytes whose offset is in the word at `at`.
-fn bytes(data: &[u8], at: usize) -> Option<&[u8]> {
-    let start = size(data, at)?;
-    let len = size(data, start)?;
-    let start = start.checked_add(32)?;
-    data.get(start..start.checked_add(len)?)
 }
 
 /// The admission in a log, and the wallet's signature.

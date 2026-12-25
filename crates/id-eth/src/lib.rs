@@ -13,10 +13,12 @@
 //! would have; which account factory to use is decided later, with the
 //! chain, so no account address is bound yet.
 
+mod abi;
 pub mod admission;
 pub mod change;
 mod join;
 pub mod keys;
+pub mod user_op;
 pub mod wallet;
 
 pub use join::{WalletJoin, WALLET_JOIN_HEADER};

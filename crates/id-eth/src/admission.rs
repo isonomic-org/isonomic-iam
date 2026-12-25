@@ -11,6 +11,7 @@
 //! change until they are deployed. Every value is checked against examples
 //! the contracts gave out (`tests/vectors/admissions.txt`).
 
+use crate::abi::{number, right, Word, DOMAIN_TYPE};
 use crate::{keccak256, recover_hash_strict, Address, EthKey};
 use id_core::{KeyAlg, PublicKey, Timestamp};
 use ring::rand::SystemRandom;
@@ -24,27 +25,12 @@ pub const DOMAIN_VERSION: &str = "2";
 /// The typed-data type a wallet signs.
 pub const ADMISSION_TYPE: &str = "Admission(address account,address wallet,bytes32 genesis,\
      bytes key,bytes encryptionKey,uint64 sequence,uint64 deadline)";
-const DOMAIN_TYPE: &str =
-    "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)";
 /// The most commitments a contract takes.
 pub(crate) const MAX_COMMITS: usize = 16;
 /// The longest encryption key a contract takes.
 const MAX_ENCRYPTION_KEY: usize = 2048;
 /// What a key's bytes follow when its ID is made.
 const KEY_DOMAIN: &[u8] = b"isonomic-iam/v2/key\0";
-
-pub(crate) type Word = [u8; 32];
-
-/// A word holding `bytes`, 32 at most, at its end.
-pub(crate) fn right(bytes: &[u8]) -> Word {
-    let mut out = [0; 32];
-    out[32 - bytes.len()..].copy_from_slice(bytes);
-    out
-}
-
-pub(crate) fn number(n: u64) -> Word {
-    right(&n.to_be_bytes())
-}
 
 /// The byte before a public key's own bytes.
 pub(crate) const fn scheme(alg: KeyAlg) -> u8 {
@@ -105,17 +91,24 @@ pub struct Contract {
 }
 
 impl Contract {
-    /// The digest a signature is over, by EIP-712, for typed data with the
-    /// struct hash `body` that this contract reads under a domain `name`.
-    pub(crate) fn typed_data(&self, name: &str, version: &str, body: &Word) -> [u8; 32] {
-        let separator = keccak256(&[
+    /// This contract's typed-data domain separator (EIP-712) for a domain
+    /// `name` and `version`: what a key that signs for it, such as
+    /// `id_keys::TypedData`, takes with the struct hash.
+    #[must_use]
+    pub fn separator(&self, name: &str, version: &str) -> [u8; 32] {
+        keccak256(&[
             &keccak256(&[DOMAIN_TYPE.as_bytes()]),
             &keccak256(&[name.as_bytes()]),
             &keccak256(&[version.as_bytes()]),
             &number(self.chain_id),
             &right(&self.address),
-        ]);
-        keccak256(&[b"\x19\x01", &separator, body])
+        ])
+    }
+
+    /// The digest a signature is over, by EIP-712, for typed data with the
+    /// struct hash `body` that this contract reads under a domain `name`.
+    pub(crate) fn typed_data(&self, name: &str, version: &str, body: &Word) -> [u8; 32] {
+        keccak256(&[b"\x19\x01", &self.separator(name, version), body])
     }
 }
 

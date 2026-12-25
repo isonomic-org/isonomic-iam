@@ -10,7 +10,8 @@
 //! (`tests/vectors/key-changes.txt` and `login-changes.txt`). What a change
 //! may do is the contract's to check, and nothing here does.
 
-use crate::admission::{number, right, Commit, Contract, Key, Word};
+use crate::abi::{array, number, right, type_hash, Word};
+use crate::admission::{Commit, Contract, Key};
 use crate::{keccak256, recover_hash_strict, Address, EthKey};
 use id_core::{KeyAlg, PublicKey, Timestamp};
 use p256::ecdsa::signature::hazmat::PrehashVerifier;
@@ -28,16 +29,6 @@ const KEY_CHANGE_TYPE: &str = "KeyChange(uint64 position,bytes32 head,Key[] sign
 const LOGIN_CHANGE_TYPE: &str = "LoginChange(uint64 counter,uint64 deadline,bool atOnce,\
      bytes32[] removed,bytes32 added,KeyChange change)";
 const OBJECTION_TYPE: &str = "Objection(uint64 counter,bytes32 changeDigest)";
-
-/// The hash of a type: its own text, then those of the types it uses.
-fn type_hash(parts: &[&str]) -> Word {
-    keccak256(&[parts.concat().as_bytes()])
-}
-
-/// The hash of an array whose members are `words`.
-fn array(words: impl Iterator<Item = Word>) -> Word {
-    keccak256(&[&words.flatten().collect::<Vec<u8>>()])
-}
 
 /// One change of an account's keys: an entry of its log, and both sets of
 /// keys whole, as they are after it.
