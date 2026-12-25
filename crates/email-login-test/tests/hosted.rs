@@ -170,6 +170,13 @@ fn a_test_reads_its_own_newest_code() {
     assert!(matches!(found, Ok(Verified::NoAccount)));
     let asked = asked.lock().expect("list").clone();
     assert!(asked.contains(&"GET /v1/test/mail/ana%2B1@home.test".to_string()));
+    for odd in ["a/b@home.test", "a\\b@home.test", "100%@home.test"] {
+        let odd = Email::parse(odd).expect("email");
+        assert_eq!(
+            service.newest_code(&odd).err(),
+            Some(HostedError::BadAddress)
+        );
+    }
 }
 
 #[test]

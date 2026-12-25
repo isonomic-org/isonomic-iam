@@ -126,6 +126,20 @@ jobs:
           cargo test -p iam-bench --test wallet_way --locked
           features="$(cargo tree -e normal,features -i id-core --locked)"
           if grep wallet-join-draft <<<"$features"; then exit 1; fi
+          # The email login with `hosted` and without `test-calls`, as the
+          # ordinary app has it.
+          cargo test -p iam-email-login --features hosted --locked
+          # Nor does the email login connect anywhere without `hosted`.
+          if cargo tree -e normal -p iam-email-login --locked | grep -E ' (ureq|rustls) v'; then exit 1; fi
+          # And no crate but the test login turns any of its features on,
+          # development builds' included, under its name or another.
+          cargo metadata --format-version 1 --no-deps --locked > "$RUNNER_TEMP/meta.json"
+          others="$(jq -r '.packages[] | select(.name != "email-login-test") | . as $p
+            | ([.dependencies[] | select(.name == "iam-email-login")
+                | select(.rename != null or (.features | length) > 0)]
+               + [.features[][] | select(test("^iam-email-login\\??/"))])
+            | select(length > 0) | $p.name' "$RUNNER_TEMP/meta.json")"
+          if [ -n "$others" ]; then echo "$others"; exit 1; fi
 
   docs:
     name: docs

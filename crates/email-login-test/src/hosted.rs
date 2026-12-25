@@ -1,182 +1,47 @@
 // Copyright 2026 Anud Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The app's side of a test login on another computer.
+//! The app's side of a test login on another computer: the email login's
+//! own way there, with the calls only tests make.
 
 use crate::wallets::{self, WalletLogError};
-use iam_email_login::{Call, Request, Service, Unreachable, MAX_BYTES};
-use id_core::hex;
-use id_core::log::{replay, Log};
-use id_eth::{Address, EthBinding};
-use std::fmt;
-use std::sync::Arc;
-use std::time::Duration;
-use ureq::http;
-use ureq::tls::TlsConfig;
-use ureq::Agent;
+pub use iam_email_login::HostedError;
+use iam_email_login::{Service, Unreachable};
+use id_core::log::Log;
+use id_eth::Address;
 
-/// The header the test key is sent in.
-const KEY_HEADER: &str = "isonomic-test-key";
-/// Where the service says what it is.
-const ABOUT: &str = "/v1/attestation";
 /// Where wallet accounts' key logs are kept and read.
 const WALLET_LOGS: &str = "/v1/test/wallet-logs";
-/// How long one call may take, from looking up the name to the last byte.
-const PATIENCE: Duration = Duration::from_secs(20);
 
-/// Why there is no way to a hosted test login.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HostedError {
-    /// Not `https://` and a host, with a port or without.
-    BadAddress,
-    /// The service does not take this test key.
-    BadKey,
-    /// What answers does not say that it is for test accounts.
-    NotInTestMode,
-    /// There is no answer, or none that is understood.
-    Unreachable,
-}
-
-impl fmt::Display for HostedError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            HostedError::BadAddress => "not the address of a test login",
-            HostedError::BadKey => "the test key was refused",
-            HostedError::NotInTestMode => "the service is not for test accounts",
-            HostedError::Unreachable => "the test login cannot be reached",
-        })
-    }
-}
-
-impl std::error::Error for HostedError {}
-
-/// Carries requests to a test login on another computer, over HTTPS with
-/// the certificate checked. Test accounts only, like all of this crate.
-///
-/// A call waits for the answer, 20 seconds at most, on a connection of its
-/// own. Redirects are not followed.
-#[derive(Clone)]
+/// [`iam_email_login::HostedService`], which carries requests to a test
+/// login on another computer, with what test builds have besides: wallet
+/// accounts' key logs and, with `read-codes`, the codes sent to test
+/// addresses.
+#[derive(Clone, Debug)]
 pub struct HostedService {
-    /// Without a slash at the end.
-    base: String,
-    key: String,
-    agent: Agent,
-}
-
-/// The key is left out.
-impl fmt::Debug for HostedService {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut out = f.debug_struct("HostedService");
-        out.field("base", &self.base).finish_non_exhaustive()
-    }
-}
-
-/// Whether `host` is a name or an IPv4 address, with a port or without:
-/// no path, no user name, nothing that could be read another way.
-fn is_host(host: &str) -> bool {
-    let (name, port) = host.split_once(':').unwrap_or((host, "443"));
-    let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'.';
-    !name.is_empty() && name.bytes().all(plain) && port.parse::<u16>().is_ok_and(|p| p != 0)
-}
-
-/// Reads a base address. Without HTTPS it has to be this computer's own,
-/// `http://127.0.0.1`, where a test login may run as well.
-fn read_base(base: &str) -> Option<(String, bool)> {
-    let base = base.strip_suffix('/').unwrap_or(base);
-    let (host, here) = match base.strip_prefix("https://") {
-        Some(host) => (host, false),
-        None => (base.strip_prefix("http://")?, true),
-    };
-    let name = host.split(':').next();
-    let fits = is_host(host) && (!here || name == Some("127.0.0.1"));
-    fits.then(|| (base.to_string(), here))
-}
-
-/// `ring` is what the rest of this library signs and checks with. It has no
-/// key exchange that a quantum computer could not undo, and is marked
-/// deprecated for that; what is sent here is about test accounts only.
-#[allow(deprecated)]
-fn agent(here: bool) -> Agent {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let tls = TlsConfig::builder().unversioned_rustls_crypto_provider(provider);
-    let config = Agent::config_builder()
-        .tls_config(tls.build())
-        .https_only(!here)
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .max_idle_connections(0)
-        .timeout_global(Some(PATIENCE));
-    // What is on this computer is not asked for through a proxy.
-    let config = if here { config.proxy(None) } else { config };
-    config.build().into()
-}
-
-/// Where a request goes: the path says what the request asks.
-fn path(request: &[u8]) -> Option<String> {
-    let (request, _) = Request::open(request).ok()?;
-    Some(match request.call {
-        Call::Begin { .. } => "/v1/signin/challenges".into(),
-        Call::Verify { challenge, .. } => {
-            format!("/v1/signin/challenges/{}/answer", hex(&challenge.0))
-        }
-        Call::NewAccount { .. } | Call::Register { .. } => "/v1/signin/accounts".into(),
-        Call::Join { .. } => "/v1/signin/admissions".into(),
-        Call::SetStrict { .. } => "/v1/signin/settings".into(),
-        Call::Fetch { id } => format!("/v1/logs/{}", id.as_str()),
-        Call::Update { log } => {
-            let state = replay(&log, &[&EthBinding]).ok()?;
-            format!("/v1/logs/{}/entries", state.id.as_str())
-        }
-    })
+    inner: iam_email_login::HostedService,
 }
 
 impl HostedService {
-    /// The test login at `base`, such as `https://login.example.com`, for
-    /// those who have its test key. Asks it first whether it is for test
-    /// accounts; nothing about a person is sent before it says so.
+    /// As [`iam_email_login::HostedService::connect`], at any address.
     ///
     /// # Errors
     ///
     /// [`HostedError`].
     pub fn connect(base: &str, test_key: &str) -> Result<Self, HostedError> {
-        let (base, here) = read_base(base).ok_or(HostedError::BadAddress)?;
-        if http::HeaderValue::from_str(test_key).is_err() {
-            return Err(HostedError::BadKey);
-        }
-        let service = HostedService {
-            base,
-            key: test_key.to_string(),
-            agent: agent(here),
-        };
-        let (status, body) = service.send("GET", ABOUT, &[])?;
-        match status {
-            200 => {}
-            403 => return Err(HostedError::BadKey),
-            _ => return Err(HostedError::Unreachable),
-        }
-        match serde_json::from_slice::<serde_json::Value>(&body) {
-            Ok(about) if about["mode"] == "test" => Ok(service),
-            _ => Err(HostedError::NotInTestMode),
-        }
+        let inner = iam_email_login::HostedService::connect_any(base, test_key)?;
+        Ok(HostedService { inner })
     }
 
-    fn send(&self, method: &str, path: &str, body: &[u8]) -> Result<(u16, Vec<u8>), HostedError> {
-        let request = http::Request::builder()
-            .method(method)
-            .uri(format!("{}{path}", self.base))
-            .header(KEY_HEADER, &self.key)
-            .body(body)
-            .map_err(|_| HostedError::BadAddress)?;
-        let unreachable = |_| HostedError::Unreachable;
-        let mut answer = self.agent.run(request).map_err(unreachable)?;
-        let limit = MAX_BYTES as u64 + 1;
-        let body = answer.body_mut().with_config().limit(limit).read_to_vec();
-        Ok((answer.status().as_u16(), body.map_err(unreachable)?))
+    /// The email login's own way, which a build without this crate has.
+    #[must_use]
+    pub fn into_inner(self) -> iam_email_login::HostedService {
+        self.inner
     }
 
     /// The answer to a request, which may be that it was refused.
     fn post(&self, path: &str, body: &[u8]) -> Option<Vec<u8>> {
-        match self.send("POST", path, body).ok()? {
+        match self.inner.test_call("POST", path, body).ok()? {
             (200 | 400, answer) => Some(answer),
             _ => None,
         }
@@ -203,8 +68,7 @@ impl HostedService {
 
 impl Service for HostedService {
     fn call(&mut self, request: &[u8]) -> Result<Vec<u8>, Unreachable> {
-        let path = path(request).ok_or(Unreachable)?;
-        self.post(&path, request).ok_or(Unreachable)
+        self.inner.call(request)
     }
 }
 
@@ -246,10 +110,12 @@ mod codes {
         ///
         /// # Errors
         ///
+        /// [`HostedError::BadAddress`] when the address has `/`, `\` or
+        /// `%` in it, which no path to its mail may carry, and
         /// [`HostedError::Unreachable`].
         pub fn newest_code(&self, address: &Email) -> Result<Option<Code>, HostedError> {
             let path = format!("{MAIL}{}", in_path(address.as_str()));
-            let (200, mail) = self.send("GET", &path, &[])? else {
+            let (200, mail) = self.inner.test_call("GET", &path, &[])? else {
                 return Err(HostedError::Unreachable);
             };
             let mail: Vec<Letter> =
@@ -272,37 +138,5 @@ mod codes {
         for other in ["", "A new computer", "4029134 x", "40291 x", "é402913"] {
             assert_eq!(digits(other), None, "{other}");
         }
-    }
-}
-
-#[test]
-fn only_https_or_this_computer() {
-    for good in [
-        "https://login.example.com",
-        "https://login.example.com/",
-        "https://login.example.com:8443",
-        "http://127.0.0.1:47621",
-    ] {
-        assert!(read_base(good).is_some(), "{good}");
-    }
-    for bad in [
-        "",
-        "login.example.com",
-        "https://",
-        "https://:443",
-        "https://login.example.com:0",
-        "https://login.example.com:x",
-        "https://login.example.com/path",
-        "https://login.example.com//",
-        "https://login.example.com?x",
-        "https://user@login.example.com",
-        "https://login.example.com#x",
-        "http://login.example.com",
-        "http://localhost",
-        "http://127.0.0.1.example.com",
-        "http://127.0.0.1@login.example.com",
-        "ftp://127.0.0.1",
-    ] {
-        assert!(read_base(bad).is_none(), "{bad}");
     }
 }

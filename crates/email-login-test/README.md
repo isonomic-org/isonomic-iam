@@ -102,6 +102,15 @@ let mut service = HostedService::connect("https://login.example.com", &test_key)
 - A call waits for up to 20 seconds.
 - `keep_wallet_log` and `wallet_log` are there as well.
 
+The ordinary app, without this crate, has the same way there:
+`iam_email_login::HostedService`, under the feature `hosted` of
+`iam-email-login`, off by default. Its address is fixed when the app is
+built (`connect` takes a `&'static str`). It connects the same way, takes only a
+service that says it is for test accounts, and carries email sign-in alone:
+no wallet logs, no codes (those calls are the feature `test-calls`, which
+only this crate turns on). `HostedService::into_inner` gives it from this
+crate's.
+
 With the feature `read-codes`, `newest_code` reads the newest code sent to a
 test address, so a test can sign in with nobody at the screen. It is for
 automated tests alone: leave it off in every build that somebody downloads,
@@ -110,13 +119,19 @@ a test build included.
 ## Release builds
 
 An app takes this crate only under a feature of its own for test builds, off
-by default. Two checks keep it out of a release:
+by default. These checks keep it out of a release:
 
 - `id_core::WALLET_JOIN_DRAFT` is true in any build that has this crate, so a
   release build can refuse to compile:
   `const _: () = assert!(!id_core::WALLET_JOIN_DRAFT);`
 - `cargo tree -e normal -i email-login-test`, with the features of the
   release, has to find nothing.
+- `iam_email_login::TEST_CALLS` is true in any build that has this crate:
+  `const _: () = assert!(!iam_email_login::TEST_CALLS);`. Likewise
+  `cargo tree -e normal,features -i iam-email-login`, built the same way,
+  has to show no `test-calls`. Cargo turns a feature on for every crate in
+  one build, so a release is built on its own, never together with a test
+  build.
 
 ## Wallet accounts
 
