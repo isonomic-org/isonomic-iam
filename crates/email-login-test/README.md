@@ -118,13 +118,17 @@ a test build included.
 ## Release builds
 
 An app takes this crate only under a feature of its own for test builds, off
-by default. Two checks keep it out of a release:
+by default. These checks keep it out of a release:
 
 - `id_core::WALLET_JOIN_DRAFT` is true in any build that has this crate, so a
   release build can refuse to compile:
   `const _: () = assert!(!id_core::WALLET_JOIN_DRAFT);`
 - `cargo tree -e normal -i email-login-test`, with the features of the
   release, has to find nothing.
+- `cargo tree -e normal,features -i iam-email-login`, built the same way,
+  has to show no `test-calls`. Cargo turns a feature on for every crate in
+  one build, so a release is built on its own, never together with a test
+  build.
 
 ## Wallet accounts
 

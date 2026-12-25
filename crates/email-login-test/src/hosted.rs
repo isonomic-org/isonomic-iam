@@ -110,6 +110,8 @@ mod codes {
         ///
         /// # Errors
         ///
+        /// [`HostedError::BadAddress`] when the address has `/`, `\` or
+        /// `%` in it, which no path to its mail may carry, and
         /// [`HostedError::Unreachable`].
         pub fn newest_code(&self, address: &Email) -> Result<Option<Code>, HostedError> {
             let path = format!("{MAIL}{}", in_path(address.as_str()));
