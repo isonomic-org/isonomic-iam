@@ -334,3 +334,18 @@ fn more_token_calls_and_odd_calls_are_said_in_plain_words() {
          function"
     );
 }
+
+#[test]
+fn calls_hidden_inside_a_call_to_the_account_are_flagged() {
+    let inner = execute(&[send(0x22, 7)]).expect("a call");
+    let nested = Call {
+        target: ACCOUNT,
+        value: number(0),
+        data: inner,
+    };
+    assert_eq!(nested.action(&ACCOUNT), Action::Nested { wei: number(0) });
+    assert!(nested
+        .action(&ACCOUNT)
+        .to_string()
+        .ends_with("do not sign this"));
+}

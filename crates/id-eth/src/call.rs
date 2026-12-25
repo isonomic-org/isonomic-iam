@@ -80,6 +80,10 @@ pub enum Action {
     },
     /// Calls the account itself, such as to change its keys.
     OwnAccount { function: Function, wei: Word },
+    /// Has the account call its own `execute`, to make calls this sheet
+    /// does not show. The account contract takes `execute` from the entry
+    /// point alone, so it fails; nobody should ask for it.
+    Nested { wei: Word },
     /// Calls the zero address, which some accounts read as themselves and
     /// others as address zero. [`execute`] never writes such a call.
     Zero { function: Function, wei: Word },
@@ -136,6 +140,9 @@ impl Call {
         let function = Function::of(&self.data);
         let wei = self.value;
         if self.target == *account {
+            if function == Function::Named(selector(EXECUTE)) {
+                return Action::Nested { wei };
+            }
             return Action::OwnAccount { function, wei };
         }
         if self.target == [0; 20] {
@@ -460,6 +467,12 @@ impl fmt::Display for Action {
                 a(operator),
                 a(collection)
             ),
+            Action::Nested { wei } => {
+                f.write_str(
+                    "Have your account make more calls, which are not shown here: do not sign this",
+                )?;
+                sending(f, wei)
+            }
             Action::Zero { function, wei } => {
                 write!(
                     f,
