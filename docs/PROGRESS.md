@@ -5,9 +5,10 @@
 - `id_eth::call`: the calls an account makes, written as its contract's
   `execute` takes them (one call, or a batch), and read back only in that
   exact form, so the sheet shows what the account will do.
-- `Call::action` says what each call does: sending ether, moving or
-  allowing tokens (without or with a limit), calling the account itself,
-  or another call. Addresses carry the capitals of EIP-55.
+- `Call::action` says what each call does: sending ether, moving tokens
+  (also from someone else), allowing tokens with or without a limit or a
+  whole collection, calling the account itself, or another call, with any
+  ether it sends. Addresses carry the capitals of EIP-55.
 
 ## 25 Dec 2026, what a computer signs to make a call from its account
 

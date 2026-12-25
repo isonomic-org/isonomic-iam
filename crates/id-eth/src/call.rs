@@ -18,6 +18,8 @@ use std::fmt;
 const EXECUTE: &str = "execute(bytes32,bytes)";
 const TRANSFER: &str = "transfer(address,uint256)";
 const APPROVE: &str = "approve(address,uint256)";
+const TRANSFER_FROM: &str = "transferFrom(address,address,uint256)";
+const APPROVE_ALL: &str = "setApprovalForAll(address,bool)";
 /// The account's mode for one call: all zeros.
 const SINGLE: Word = [0; 32];
 /// The account's mode for a batch: the call type `0x01`, then zeros.
@@ -56,8 +58,26 @@ pub enum Action {
         spender: Address,
         units: Word,
     },
+    /// Moves tokens from `from`, of an ERC-20 contract in its smallest
+    /// units, or of an ERC-721 contract by the token's number.
+    TransferFrom {
+        token: Address,
+        from: Address,
+        to: Address,
+        units: Word,
+    },
+    /// Lets `operator` move every token of a collection (ERC-721 or
+    /// ERC-1155), or takes that back.
+    ApproveAll {
+        collection: Address,
+        operator: Address,
+        allowed: bool,
+    },
     /// Calls the account itself, such as to change its keys.
-    OwnAccount { function: Option<[u8; 4]> },
+    OwnAccount {
+        function: Option<[u8; 4]>,
+        wei: Word,
+    },
     /// Any other call: the function's selector, if the data has one, and
     /// the ether sent with it.
     Other {
@@ -72,46 +92,87 @@ impl Call {
     #[must_use]
     pub fn action(&self, account: &Address) -> Action {
         let function = self.data.get(..4).map(|f| [f[0], f[1], f[2], f[3]]);
+        let wei = self.value;
         if self.target == *account || self.target == [0; 20] {
-            return Action::OwnAccount { function };
+            return Action::OwnAccount { function, wei };
         }
         if self.data.is_empty() {
             return Action::Send {
                 to: self.target,
-                wei: self.value,
+                wei,
             };
         }
-        let token = self.token_call().filter(|_| self.value == [0; 32]);
-        match (function, token) {
-            (Some(f), Some((to, units))) if f == selector(TRANSFER) => Action::Transfer {
-                token: self.target,
-                to,
-                units,
-            },
-            (Some(f), Some((spender, units))) if f == selector(APPROVE) => Action::Approve {
-                token: self.target,
-                spender,
-                units,
-            },
-            _ => Action::Other {
-                target: self.target,
-                function,
-                wei: self.value,
-            },
-        }
+        let token = self.target;
+        let named = function.filter(|_| wei == [0; 32]).and_then(|f| {
+            Some(match f {
+                f if f == selector(TRANSFER) => {
+                    let [to, units] = self.args()?;
+                    Action::Transfer {
+                        token,
+                        to: address(&to)?,
+                        units,
+                    }
+                }
+                f if f == selector(APPROVE) => {
+                    let [spender, units] = self.args()?;
+                    Action::Approve {
+                        token,
+                        spender: address(&spender)?,
+                        units,
+                    }
+                }
+                f if f == selector(TRANSFER_FROM) => {
+                    let [from, to, units] = self.args()?;
+                    let (from, to) = (address(&from)?, address(&to)?);
+                    Action::TransferFrom {
+                        token,
+                        from,
+                        to,
+                        units,
+                    }
+                }
+                f if f == selector(APPROVE_ALL) => {
+                    let [operator, allowed] = self.args()?;
+                    let allowed = match allowed {
+                        w if w == [0; 32] => false,
+                        w if w == right(&[1]) => true,
+                        _ => return None,
+                    };
+                    let operator = address(&operator)?;
+                    Action::ApproveAll {
+                        collection: token,
+                        operator,
+                        allowed,
+                    }
+                }
+                _ => return None,
+            })
+        });
+        named.unwrap_or(Action::Other {
+            target: self.target,
+            function,
+            wei,
+        })
     }
 
-    /// The address and the number of a call `f(address,uint256)`, written
-    /// exactly as the ABI writes it.
-    fn token_call(&self) -> Option<(Address, Word)> {
-        let [_, _, _, _, rest @ ..] = self.data.as_slice() else {
-            return None;
-        };
-        let address = word(rest, 0)?;
-        let units = word(rest, 32)?;
-        let to: Address = address[12..].try_into().ok()?;
-        (rest.len() == 64 && *address == right(&to)).then_some((to, *units))
+    /// The `N` words after the selector, if the data is exactly those.
+    fn args<const N: usize>(&self) -> Option<[Word; N]> {
+        let rest = self.data.get(4..).filter(|rest| rest.len() == 32 * N)?;
+        let mut out = [[0; 32]; N];
+        for (i, w) in out.iter_mut().enumerate() {
+            *w = *word(rest, 32 * i)?;
+        }
+        Some(out)
     }
+}
+
+/// The address in a word, if the word is written as the ABI writes one.
+fn address(word: &Word) -> Option<Address> {
+    let (zeros, address) = word.split_at(12);
+    zeros
+        .iter()
+        .all(|b| *b == 0)
+        .then(|| address.try_into().ok())?
 }
 
 /// The call data of a user operation that has the account make `calls`, in
@@ -253,6 +314,14 @@ fn ether(wei: &Word) -> String {
     format!("{} ETH", decimal(wei, 18))
 }
 
+/// The ether a call sends, if any, after what it does.
+fn sending(f: &mut fmt::Formatter<'_>, wei: &Word) -> fmt::Result {
+    if *wei == [0; 32] {
+        return Ok(());
+    }
+    write!(f, ", sending {}", ether(wei))
+}
+
 fn function_text(function: Option<[u8; 4]>) -> String {
     function.map_or_else(
         || "with no function".to_string(),
@@ -293,8 +362,42 @@ impl fmt::Display for Action {
                 decimal(units, 0),
                 a(token)
             ),
-            Action::OwnAccount { function } => {
-                write!(f, "Call your own account, {}", function_text(*function))
+            Action::TransferFrom {
+                token,
+                from,
+                to,
+                units,
+            } => write!(
+                f,
+                "Move {} of the tokens at {} from {} to {}",
+                decimal(units, 0),
+                a(token),
+                a(from),
+                a(to)
+            ),
+            Action::ApproveAll {
+                collection,
+                operator,
+                allowed: true,
+            } => write!(
+                f,
+                "Let {} move every one of your tokens at {}",
+                a(operator),
+                a(collection)
+            ),
+            Action::ApproveAll {
+                collection,
+                operator,
+                allowed: false,
+            } => write!(
+                f,
+                "Stop {} from moving your tokens at {}",
+                a(operator),
+                a(collection)
+            ),
+            Action::OwnAccount { function, wei } => {
+                write!(f, "Call your own account, {}", function_text(*function))?;
+                sending(f, wei)
             }
             Action::Other {
                 target,
@@ -302,10 +405,7 @@ impl fmt::Display for Action {
                 wei,
             } => {
                 write!(f, "Call {}, {}", a(target), function_text(*function))?;
-                if *wei != [0; 32] {
-                    write!(f, ", sending {}", ether(wei))?;
-                }
-                Ok(())
+                sending(f, wei)
             }
         }
     }
