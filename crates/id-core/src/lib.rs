@@ -7,6 +7,7 @@
 //! encoding, the signed envelope every grant and log entry travels in, and
 //! the key log that an identity is rooted in.
 
+pub mod backup;
 mod codec;
 mod envelope;
 mod key;
