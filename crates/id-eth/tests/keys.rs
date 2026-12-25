@@ -147,7 +147,9 @@ fn a_login_changes_what_the_contract_lets_it() {
     assert_eq!(timing, Timing::AfterWait);
     assert_holds(&after, &request.change);
 
-    // A computer objected, so the next request is about the same keys.
+    // A computer objected, so the next request is about the same keys. Its
+    // number is used all the same.
+    keys.requests_from(1);
     for (example, request) in &requests[1..3] {
         let (key, sig) = login(example);
         let by = (&key, sig.as_slice());
@@ -163,10 +165,10 @@ fn a_login_changes_what_the_contract_lets_it() {
         let result = keys.request(request, by, approval);
         assert_eq!(carry_out(&mut keys, result), Ok(Timing::AtOnce));
         assert_holds(&keys, &request.change);
-        // The email login's key is used once.
+        // A request is used once, also where a recovery sets the log back.
         assert_eq!(
             keys.request(request, by, approval).map(|_| ()),
-            Err(ChangeError::NotSigned)
+            Err(ChangeError::RequestCounter)
         );
     }
 

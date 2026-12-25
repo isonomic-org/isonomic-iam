@@ -113,6 +113,8 @@ pub enum ChangeError {
     AdmissionSpent,
     /// Not approved by a computer that is in the account and stays.
     NotApproved,
+    /// Not the login's next request: one is used once.
+    RequestCounter,
 }
 
 impl fmt::Display for ChangeError {
@@ -139,6 +141,7 @@ impl fmt::Display for ChangeError {
             ChangeError::NotAdmitted => "the wallet did not let this computer in",
             ChangeError::AdmissionSpent => "the wallet's admission was used up",
             ChangeError::NotApproved => "no computer of the account approved",
+            ChangeError::RequestCounter => "the login's request is not the next one",
         })
     }
 }
@@ -162,6 +165,8 @@ pub struct KeySets {
     left: BTreeSet<Id>,
     /// The lowest number an admission can have, as far as is known here.
     next_admission: u64,
+    /// The number the login's next request has.
+    next_request: u64,
 }
 
 impl KeySets {
@@ -190,6 +195,7 @@ impl KeySets {
             used: BTreeSet::new(),
             left: BTreeSet::new(),
             next_admission: 0,
+            next_request: 0,
         })
     }
 
@@ -228,6 +234,13 @@ impl KeySets {
     /// count, so call this before [`KeySets::join`].
     pub fn admissions_from(&mut self, next: u64) {
         self.next_admission = self.next_admission.max(next);
+    }
+
+    /// Tells the number of the login's next request. A request that waits
+    /// uses its number even if a computer objects and its keys never apply,
+    /// which only the chain sees, so call this before [`KeySets::request`].
+    pub fn requests_from(&mut self, next: u64) {
+        self.next_request = self.next_request.max(next);
     }
 
     /// The keys after a change that a computer's rotation key or a recovery
@@ -325,6 +338,11 @@ impl KeySets {
         (login, signature): (&Key, &[u8]),
         approval: Option<KeySignature<'_>>,
     ) -> Result<(Timing, Self), ChangeError> {
+        // Counted apart from the log, so that a request is used once even
+        // where a recovery set the log back.
+        if request.counter != self.next_request {
+            return Err(ChangeError::RequestCounter);
+        }
         let digest = request.digest(&self.account);
         let signed = match login {
             Key::Public(key) => is_signed_by_key(&digest, key, signature),
@@ -354,6 +372,7 @@ impl KeySets {
         if is_email {
             keys.used.insert(id);
         }
+        keys.next_request = request.counter.saturating_add(1);
         Ok((timing, keys))
     }
 
