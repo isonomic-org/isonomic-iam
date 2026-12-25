@@ -1,5 +1,15 @@
 # Progress
 
+## 25 Dec 2026, a computer's key signs a ready digest
+
+- `StoredKey::sign_digest` (and `KeyStore::sign_digest`): a P-256 key signs
+  a 32-byte digest as it is, with low `s`, which is what an account
+  contract checks. The Mac signs it in the secure chip; the in-memory store
+  signs it too. The signature is checked against the key before it is
+  handed out. Only digests the program built itself are signed this way.
+- Not tried on a Mac yet; `cargo test -p id-keys --test macos -- --ignored`
+  has a test for it.
+
 ## 25 Dec 2026, a wallet account adds an email address
 
 - `Client::add_email`: after a code to a new address, a wallet account
@@ -327,20 +337,3 @@
   to again by a later one. The log refuses only an entry that commits to
   its own signer (rule 3); that owners use each key once is their
   practice, not a check.
-
-## 14 Dec 2026, account export and import
-
-- `AccountState::export` writes what a computer keeps about its account to
-  one versioned file: the key log, the kind of account, the email address,
-  the linked wallet, strict sign-in, "Only this device" and the managed
-  key's fingerprint. No private key and no recovery words; the format has
-  no field for one.
-- `AccountState::import` verifies the log from its first entry and replays
-  the settings through the account's own steps, so a file can only bring
-  back a state those steps reach for that log. Another version is refused
-  by name; version 1 refuses unknown fields.
-- Every export refusal has a fixed code (`code()`), as every other
-  `iam-account` error has; one raised by the key log or an account step has
-  that one's code.
-- The format is in `docs/account-export.md`; one export of each kind is
-  pinned in `crates/iam-account/tests/vectors/exports.txt`. No frozen format changes.

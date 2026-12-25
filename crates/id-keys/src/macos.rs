@@ -174,6 +174,24 @@ impl KeyStore for MacKeyStore {
         Ok(pair.sign(framed).as_ref().to_vec())
     }
 
+    fn sign_digest(&self, key: &KeyHandle, digest: &[u8; 32]) -> Result<[u8; 64], KeyError> {
+        let name = full(&key.0);
+        let Some(private) = self.p256(&name) else {
+            if self.ed25519(&name).is_some() {
+                return Err(KeyError::Unsupported(KeyAlg::Ed25519));
+            }
+            return Err(KeyError::NotFound);
+        };
+        // The digest form signs the 32 bytes as they are; the message form
+        // above hashes first.
+        let der = private
+            .create_signature(Algorithm::ECDSASignatureDigestX962SHA256, digest)
+            .map_err(|e| failed("signing failed", e))?;
+        let sig = p256::ecdsa::Signature::from_der(&der)
+            .map_err(|e| failed("unexpected signature", e))?;
+        Ok(crate::low_s(sig))
+    }
+
     fn delete(&self, key: &KeyHandle) -> Result<(), KeyError> {
         let name = full(&key.0);
         if self.p256(&name).is_some() {

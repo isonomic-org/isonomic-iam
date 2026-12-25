@@ -44,3 +44,40 @@ fn keys_live_in_the_keychain_sign_and_are_destroyed() {
         assert_eq!(store.sign(&KeyHandle(label), b"x"), Err(KeyError::NotFound));
     }
 }
+
+#[test]
+#[ignore = "writes to the login keychain; run by hand on a Mac"]
+fn a_p256_key_signs_a_ready_digest_with_low_s() {
+    use id_keys::StoredKey;
+    use p256::ecdsa::signature::hazmat::PrehashVerifier;
+    use std::sync::Arc;
+    let store = Arc::new(MacKeyStore::new());
+    let key = StoredKey::generate(store.clone(), KeyAlg::P256, &label("digest")).expect("generate");
+    let public =
+        p256::ecdsa::VerifyingKey::from_sec1_bytes(&id_core::Signer::public_key(&key).bytes)
+            .expect("key");
+    for n in 0..32u8 {
+        let digest = [n; 32];
+        let sig = key.sign_digest(&digest).expect("sign");
+        let parsed = p256::ecdsa::Signature::from_slice(&sig).expect("r and s");
+        assert!(parsed.normalize_s().is_none(), "high s for digest {n}");
+        assert!(
+            public.verify_prehash(&digest, &parsed).is_ok(),
+            "digest {n}"
+        );
+    }
+    let ed = store
+        .generate(KeyAlg::Ed25519, &label("digest-ed"))
+        .expect("generate");
+    assert_eq!(
+        store.sign_digest(&ed, &[1; 32]),
+        Err(KeyError::Unsupported(KeyAlg::Ed25519))
+    );
+    store.delete(&ed).expect("delete");
+    let handle = key.handle().clone();
+    key.destroy().expect("destroy");
+    assert_eq!(
+        store.sign_digest(&handle, &[1; 32]),
+        Err(KeyError::NotFound)
+    );
+}
