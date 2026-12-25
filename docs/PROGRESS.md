@@ -1,5 +1,16 @@
 # Progress
 
+## 25 Dec 2026, what a computer signs to make a call from its account
+
+- `id_eth::user_op`: a user operation for the ERC-4337 entry point 0.8,
+  its hash as the entry point computes it (checked against every example
+  the contracts' tests got from the entry point), and its signature as an
+  account contract reads it. `Contract::separator` gives the domain a
+  computer's key signs typed data for.
+- The ABI pieces that `admission`, `change` and `wallet` each had are in one
+  place now, `id_eth::abi`, which `user_op` builds from too.
+- No bundler is called yet.
+
 ## 25 Dec 2026, a computer's key signs typed data for the chain
 
 - `StoredKey::sign_typed` (and `KeyStore::sign_typed`): a P-256 key signs

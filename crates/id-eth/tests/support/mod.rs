@@ -7,18 +7,13 @@ use id_core::{KeyAlg, PublicKey};
 use id_eth::admission::{Commit, Contract, Key};
 use id_eth::change::{KeyChange, LoginChange, Objection};
 
+mod hex;
+
+use hex::bytes;
+pub use hex::fixed;
+
 pub const KEY_CHANGES: &str = include_str!("../vectors/key-changes.txt");
 pub const LOGIN_CHANGES: &str = include_str!("../vectors/login-changes.txt");
-
-fn bytes(hex: &str) -> Vec<u8> {
-    let pairs = hex.as_bytes().chunks(2);
-    let byte = |pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok();
-    pairs.map(byte).collect::<Option<_>>().expect("hex")
-}
-
-pub fn fixed<const N: usize>(hex: &str) -> [u8; N] {
-    bytes(hex).try_into().expect("length")
-}
 
 fn number(text: &str) -> u64 {
     text.parse().expect("number")

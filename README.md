@@ -19,7 +19,7 @@ test keeps it that way (`docs/deps-allow.txt`).
 | `id-resource` | Resource IDs, owner, collection, provenance, selectors. |
 | `id-grants` | The grant format, narrowing, revocation, chain verification, and signed approvals for "ask first" uses. |
 | `id-check` | The check function, a cache of verified chains, and the check of a signed approval against a request. |
-| `id-eth` | The Ethereum key, its address and the two-way binding. No chain calls. |
+| `id-eth` | The Ethereum key, its address and the two-way binding; what accounts on the chain take: admissions, key changes, user operations. No chain calls. |
 | `id-recovery` | The recovery kit: 24 words, the recovery keys and the Ethereum key they bring back. |
 | `id-stream` | Streams of rows chained by digest, and signed checkpoints over a stream's head (`docs/streams.md`). |
 | `iam-account` | The account on a computer: local, email account or wallet account, its two sign-in methods, the computers in it, how a new computer joins (by the email code, or by a code shown on a computer already in the account, which then approves it) and the signed notice the others get, the managed email key, "Only this device", signing out, the review of entries written elsewhere, the chain status line ("Not on the chain yet" until the network is live), and export and import of the account's state, never a secret (`docs/account-export.md`). |
