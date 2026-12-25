@@ -152,6 +152,16 @@ impl KeySets {
         }
     }
 
+    /// A recovery key may also set the log back, to any position but the
+    /// genesis record's: it then replaces the entries from there on.
+    pub(super) fn check_back(&self, change: &KeyChange) -> Result<(), ChangeError> {
+        let next = self.position.checked_add(1);
+        if change.position == 0 || next.is_some_and(|next| change.position > next) {
+            return Err(ChangeError::NotNext);
+        }
+        Ok(())
+    }
+
     /// The signing keys of `change` that are new.
     fn added<'a>(&self, change: &'a KeyChange) -> Vec<&'a Key> {
         let keys = change.signers_after.iter();

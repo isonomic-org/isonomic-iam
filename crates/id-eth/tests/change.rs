@@ -22,7 +22,7 @@ fn counts(digest: &[u8; 32], by: &Key, signature: &[u8]) -> bool {
 #[test]
 fn every_example_has_the_digest_and_signatures_the_contract_checks() {
     // A login change's own key change is an example too, without a signature.
-    for (text, count, signatures) in [(KEY_CHANGES, 14, 19), (LOGIN_CHANGES, 9, 7)] {
+    for (text, count, signatures) in [(KEY_CHANGES, 16, 21), (LOGIN_CHANGES, 9, 7)] {
         let all = examples(text);
         assert_eq!(all.len(), count);
         assert_eq!(

@@ -73,7 +73,8 @@ pub enum ChangeError {
     NotSigned,
     /// The rotation key signed a change before.
     SignerUsed,
-    /// Not the next position in the log.
+    /// Not the next position in the log, or, for a recovery key, not one from
+    /// 1 up to it.
     NotNext,
     /// Over 16 signing keys or commitments.
     TooMany,
@@ -250,8 +251,9 @@ impl KeySets {
             return Err(ChangeError::NotSigned);
         }
         let after = self.check_sets(change, Some(signer))?;
-        if let Some(own) = own {
-            self.check_device(change, &after, signer, own)?;
+        match own {
+            Some(own) => self.check_device(change, &after, signer, own)?,
+            None => self.check_back(change)?,
         }
         if change.new_implementation.is_some() && self.at_wallet {
             return Err(ChangeError::NotUpgradeable);
