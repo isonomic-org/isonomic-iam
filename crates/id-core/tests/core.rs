@@ -201,23 +201,14 @@ fn only_the_test_login_and_the_benchmarks_use_their_own_packages() {
             .any(|l| l.starts_with(&format!("{name} = ")) && l.contains("optional = true"));
         assert!(optional, "{name} is optional in iam-email-login");
     }
-    // Cargo.lock does not say who turns `hosted` on: only the test login.
-    for dir in ["crates", "spikes"] {
-        for entry in std::fs::read_dir(root.join(dir)).expect(dir) {
-            let path = entry.expect("entry").path();
-            let Ok(toml) = std::fs::read_to_string(path.join("Cargo.toml")) else {
-                continue;
-            };
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            let turns_on = toml.lines().any(|l| {
-                l.contains("iam-email-login/")
-                    || l.starts_with("iam-email-login") && l.contains("features")
-            });
-            assert!(
-                !turns_on || name == "email-login-test",
-                "{name} turns on the email login's features"
-            );
-        }
+    // Cargo.lock does not say who turns `hosted` on. CI asks Cargo that
+    // nothing but email-login-test does (".github/workflows/ci.yml", "A
+    // normal build takes no draft entry"); and no crate takes that one.
+    let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("ci.yml");
+    assert!(ci.contains(r#"select(.name == "iam-email-login")"#));
+    for (name, (local, deps)) in &packages {
+        let takes = deps.contains("email-login-test");
+        assert!(!(*local && takes), "{name} takes email-login-test");
     }
     // Everything the workspace's crates reach, those in `but` left out, and
     // the email login without `hosted`.

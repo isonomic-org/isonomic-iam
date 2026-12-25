@@ -134,8 +134,15 @@ fn is_test_path(path: &str) -> bool {
     }
     rest.split('%').skip(1).all(|after| {
         let byte = after.get(..2).and_then(|h| u8::from_str_radix(h, 16).ok());
-        byte.is_some_and(|b| !b"./\\%".contains(&b) && !b.is_ascii_alphanumeric())
+        let odd = |b: u8| b"./\\%".contains(&b) || b.is_ascii_alphanumeric();
+        byte.is_some_and(|b| b.is_ascii_graphic() && !odd(b) || b >= 0x80)
     })
+}
+
+/// An identity as one part of a path: never `.` or `..`, which a server
+/// could read as a step up.
+fn part(id: &str) -> Option<&str> {
+    (!matches!(id, "" | "." | "..")).then_some(id)
 }
 
 /// Where a request goes: the path says what the request asks.
@@ -149,10 +156,10 @@ fn path(request: &[u8]) -> Option<String> {
         Call::NewAccount { .. } | Call::Register { .. } => "/v1/signin/accounts".into(),
         Call::Join { .. } => "/v1/signin/admissions".into(),
         Call::SetStrict { .. } => "/v1/signin/settings".into(),
-        Call::Fetch { id } => format!("/v1/logs/{}", id.as_str()),
+        Call::Fetch { id } => format!("/v1/logs/{}", part(id.as_str())?),
         Call::Update { log } => {
             let state = replay(&log, &[&EthBinding]).ok()?;
-            format!("/v1/logs/{}/entries", state.id.as_str())
+            format!("/v1/logs/{}/entries", part(state.id.as_str())?)
         }
     })
 }
@@ -279,6 +286,14 @@ fn only_https_or_this_computer() {
 }
 
 #[test]
+fn an_identity_is_one_part_of_the_path() {
+    assert_eq!(part("did:iso:ab-1.2"), Some("did:iso:ab-1.2"));
+    for bad in ["", ".", ".."] {
+        assert_eq!(part(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
 fn test_calls_stay_under_their_path() {
     for bad in [
         "/v1/signin/accounts",
@@ -293,6 +308,10 @@ fn test_calls_stay_under_their_path() {
         "/v1/test/mail/a%41b",
         "/v1/test/mail/a%2",
         "/v1/test/mail/a%zz",
+        "/v1/test/mail/a%00b",
+        "/v1/test/mail/a%0Ab",
+        "/v1/test/mail/a%20b",
+        "/v1/test/mail/a%7Fb",
         "/v1/test//x",
         "/v1/test/./x",
         "/v1/test/x?y",
@@ -300,7 +319,10 @@ fn test_calls_stay_under_their_path() {
     ] {
         assert!(!is_test_path(bad), "{bad}");
     }
-    for good in ["/v1/test/wallet-logs", "/v1/test/mail/a%2Bb%3Fc@home.test"] {
+    for good in [
+        "/v1/test/wallet-logs",
+        "/v1/test/mail/a%2Bb%3Fc%C3%A9@home.test",
+    ] {
         assert!(is_test_path(good), "{good}");
     }
 }
