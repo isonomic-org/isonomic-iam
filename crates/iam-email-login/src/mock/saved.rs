@@ -8,17 +8,20 @@
 //! may not pass [`crate::MAX_BYTES`] and all the accounts together can. They
 //! hold the managed keys in the clear.
 
-use super::{MockService, Row};
+use super::{MockService, Pending, Row, Stage};
 use crate::client::CHECKS;
-use crate::AdmissionRecord;
+use crate::{AdmissionRecord, ChallengeId, CODE_SECS, CODE_TRIES};
 use iam_account::managed::has_managed;
 use iam_account::Email;
 use id_core::log::replay;
-use id_core::{from_cbor, to_cbor, Digest, Error, KeyAlg, PrincipalId, Signed, Signer, Timestamp};
+use id_core::{
+    from_cbor, to_cbor, Digest, Error, KeyAlg, PrincipalId, PublicKey, Signed, Signer, Timestamp,
+};
 use id_keys::StoredKey;
 use serde::{Deserialize, Serialize};
 
-const VERSION: u8 = 1;
+/// Version 2 adds the sign-ins under way. Version 1 is still read.
+const VERSION: u8 = 2;
 
 #[derive(Serialize, Deserialize)]
 enum Record {
@@ -58,8 +61,34 @@ enum Record {
         request: Digest,
         until: Timestamp,
     },
+    /// A sign-in under way: a code asked for, checked or not.
+    Pending {
+        challenge: ChallengeId,
+        email: String,
+        device: PublicKey,
+        #[serde(with = "serde_bytes")]
+        salt: [u8; 16],
+        code: Digest,
+        expires_at: Timestamp,
+        resend_at: Timestamp,
+        tries: u8,
+        stage: SavedStage,
+    },
     /// The last record. Without it the bytes were cut short.
     End,
+}
+
+/// [`Stage`], with a first managed key in the clear.
+#[derive(Serialize, Deserialize)]
+enum SavedStage {
+    Open,
+    Verified,
+    Reserved {
+        id: PrincipalId,
+        label: String,
+        #[serde(with = "serde_bytes")]
+        key: Vec<u8>,
+    },
 }
 
 fn bad<T>() -> Result<T, Error> {
@@ -83,9 +112,12 @@ fn next(bytes: &[u8]) -> Result<Option<(Record, &[u8])>, Error> {
 }
 
 impl MockService {
-    /// Everything it holds, **the private managed keys included**, but for
-    /// the sign-ins under way: after [`MockService::restore`] a person asks
-    /// for a new code. Mail still in the outbox is not in it either.
+    /// Everything it holds, **the private managed keys included**, and the
+    /// sign-ins under way, so that a code still works after
+    /// [`MockService::restore`] until it runs out. Mail still in the outbox
+    /// is not in it. A live code can be found from its salted digest in a
+    /// million tries, so whoever reads the bytes can sign in; they hold the
+    /// managed keys already, and this is for test accounts alone.
     ///
     /// # Errors
     ///
@@ -139,6 +171,32 @@ impl MockService {
                 until: *until,
             })?;
         }
+        for (challenge, p) in &self.pending {
+            let stage = match &p.stage {
+                Stage::Open => SavedStage::Open,
+                Stage::Verified => SavedStage::Verified,
+                Stage::Reserved(id, key) => {
+                    let handle = key.handle();
+                    let plain = self.store.plain(handle);
+                    SavedStage::Reserved {
+                        id: id.clone(),
+                        label: handle.0.clone(),
+                        key: plain.map_err(|e| Error::Signer(e.to_string()))?,
+                    }
+                }
+            };
+            put(&Record::Pending {
+                challenge: *challenge,
+                email: p.email.clone(),
+                device: p.device.clone(),
+                salt: p.salt,
+                code: p.code,
+                expires_at: p.expires_at,
+                resend_at: p.resend_at,
+                tries: p.tries,
+                stage,
+            })?;
+        }
         put(&Record::End)?;
         Ok(out)
     }
@@ -154,7 +212,7 @@ impl MockService {
         let Some((Record::Start { version, made, at }, mut rest)) = next(bytes)? else {
             return bad();
         };
-        if version != VERSION {
+        if !(1..=VERSION).contains(&version) {
             return bad();
         }
         let mut mock = MockService::new(at);
@@ -213,6 +271,52 @@ impl MockService {
                 }
                 Record::Seen { request, until } => {
                     mock.seen.insert(request, until);
+                }
+                Record::Pending {
+                    challenge,
+                    email,
+                    device,
+                    salt,
+                    code,
+                    expires_at,
+                    resend_at,
+                    tries,
+                    stage,
+                } => {
+                    let stage = match stage {
+                        SavedStage::Open => Stage::Open,
+                        SavedStage::Verified => Stage::Verified,
+                        SavedStage::Reserved { id, label, key } => {
+                            let handle = mock.store.insert(&label, key).or_else(|_| bad())?;
+                            let key = StoredKey::open(mock.store.clone(), handle);
+                            let key = key.or_else(|_| bad())?;
+                            if key.public_key().alg != KeyAlg::P256 {
+                                return bad();
+                            }
+                            Stage::Reserved(id, key)
+                        }
+                    };
+                    let fits = (1..=CODE_TRIES).contains(&tries)
+                        && expires_at <= at + CODE_SECS
+                        && resend_at <= expires_at
+                        && email == email.to_lowercase()
+                        && Email::parse(&email).is_ok_and(|e| e.as_str() == email);
+                    if !fits {
+                        return bad();
+                    }
+                    let pending = Pending {
+                        email,
+                        device,
+                        salt,
+                        code,
+                        expires_at,
+                        resend_at,
+                        tries,
+                        stage,
+                    };
+                    if mock.pending.insert(challenge, pending).is_some() {
+                        return bad();
+                    }
                 }
                 Record::Start { .. } | Record::Entry(_) | Record::End => return bad(),
             }

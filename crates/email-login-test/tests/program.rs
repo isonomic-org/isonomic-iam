@@ -9,7 +9,7 @@ use common::*;
 use email_login_test::{serve, LocalService, TestLogin, MAILBOX, STATE, TEST_ONLY};
 use iam_account::{Email, Reach};
 use iam_email_login::mock::MockService;
-use iam_email_login::{Client, LoginError, Refusal, Service, MAX_BYTES};
+use iam_email_login::{Client, LoginError, Refusal, Service, Verified, MAX_BYTES};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::Path;
@@ -69,7 +69,7 @@ fn accounts_are_there_after_a_restart() {
 }
 
 #[test]
-fn a_sign_in_under_way_starts_over_after_a_restart() {
+fn a_sign_in_under_way_goes_on_after_a_restart() {
     let dir = Dir::new();
     let device = key(&store(), "d");
     let client = Client::new(&device, Reach::default());
@@ -81,10 +81,7 @@ fn a_sign_in_under_way_starts_over_after_a_restart() {
         &code(&dir.0),
         now(),
     );
-    assert!(matches!(
-        found,
-        Err(LoginError::Refused(Refusal::NoChallenge))
-    ));
+    assert!(matches!(found, Ok(Verified::NoAccount)), "{found:?}");
 }
 
 #[test]
