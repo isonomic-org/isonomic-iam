@@ -69,6 +69,10 @@ fn calls(log: &Log, approval: &Signed) -> Vec<Call> {
             id: log.id().clone(),
             on: true,
         },
+        Call::AddEmail {
+            challenge: c,
+            log: log.entries().to_vec(),
+        },
     ];
     for call in &all {
         match call {
@@ -79,7 +83,8 @@ fn calls(log: &Log, approval: &Signed) -> Vec<Call> {
             | Call::Join { .. }
             | Call::Fetch { .. }
             | Call::Update { .. }
-            | Call::SetStrict { .. } => {}
+            | Call::SetStrict { .. }
+            | Call::AddEmail { .. } => {}
         }
     }
     all
@@ -243,6 +248,7 @@ fn every_answer_and_refusal_round_trips() {
         },
         Answer::Verified(Found::NoAccount),
         Answer::Verified(Found::Account(copy.clone())),
+        Answer::Verified(Found::Wallet(log.entries().to_vec())),
         Answer::ManagedKey(Digest::of("test", b"key")),
         Answer::Registered,
         Answer::Admitted {

@@ -51,7 +51,9 @@ impl MockService {
         device: &PublicKey,
     ) -> Result<Answer, Refusal> {
         let state = replay(&log, CHECKS).map_err(|_| Refusal::BadLog)?;
-        let row = self.accounts.get(&state.id).ok_or(Refusal::NoAccount)?;
+        let Some(row) = self.accounts.get(&state.id) else {
+            return self.update_wallet_email(log, device);
+        };
         // Sent again, by a computer that did not get the answer. It may have
         // signed itself out with this very log.
         let agree = agree(&row.log, &log);

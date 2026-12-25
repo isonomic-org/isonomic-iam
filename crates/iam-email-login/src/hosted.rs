@@ -170,6 +170,7 @@ fn path(request: &[u8]) -> Option<String> {
         Call::NewAccount { .. } | Call::Register { .. } => "/v1/signin/accounts".into(),
         Call::Join { .. } => "/v1/signin/admissions".into(),
         Call::SetStrict { .. } => "/v1/signin/settings".into(),
+        Call::AddEmail { .. } => "/v1/signin/wallet-emails".into(),
         Call::Fetch { id } => format!("/v1/logs/{}", part(id.as_str())?),
         Call::Update { log } => {
             let state = replay(&log, &[&EthBinding]).ok()?;

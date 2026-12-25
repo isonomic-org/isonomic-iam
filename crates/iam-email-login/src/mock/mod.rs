@@ -15,6 +15,7 @@ mod keys;
 mod look;
 mod members;
 mod saved;
+mod wallet_email;
 
 use crate::client::{ahead, CHECKS};
 use crate::{
@@ -98,6 +99,8 @@ pub struct MockService {
     /// The calls that may come only once, by digest, with the last time
     /// the clock window takes them.
     seen: BTreeMap<Digest, Timestamp>,
+    /// The addresses wallet accounts added, each with its key log.
+    wallet_emails: BTreeMap<String, Vec<Signed>>,
 }
 
 /// The room in an account's copy that only entries taking a computer out
@@ -151,6 +154,7 @@ impl MockService {
             left: BTreeMap::new(),
             outbox: Vec::new(),
             seen: BTreeMap::new(),
+            wallet_emails: BTreeMap::new(),
         }
     }
 
@@ -223,6 +227,7 @@ impl MockService {
             Call::Fetch { id } => self.fetch(&id, &device),
             Call::Update { log } => self.update(log, &device),
             Call::SetStrict { id, on } => self.set_strict(&id, on, &device),
+            Call::AddEmail { challenge, log } => self.add_email(challenge, log, &device),
         }
     }
 
@@ -314,6 +319,11 @@ impl MockService {
             pending.stage = Stage::Verified;
         }
         let email = pending.email.clone();
+        if let Some(log) = self.wallet_emails.get(&email) {
+            let found = Found::Wallet(log.clone());
+            self.forget(|other, _| *other != id);
+            return Ok(Answer::Verified(found));
+        }
         Ok(Answer::Verified(match self.emails.get(&email) {
             None => Found::NoAccount,
             Some(account) => Found::Account(self.copy(account)?),
@@ -340,7 +350,10 @@ impl MockService {
         device: &PublicKey,
     ) -> Result<Answer, Refusal> {
         let email = self.checked(challenge, device)?.email.clone();
-        if self.emails.contains_key(&email) || self.accounts.contains_key(&id) {
+        if self.emails.contains_key(&email)
+            || self.wallet_emails.contains_key(&email)
+            || self.accounts.contains_key(&id)
+        {
             return refuse(Refusal::HasAccount);
         }
         let fresh = self.new_key();
@@ -394,7 +407,10 @@ impl MockService {
         if !state.keys.contains_key(device) {
             return refuse(Refusal::NotAComputer);
         }
-        if self.emails.contains_key(&email) || self.accounts.contains_key(&id) {
+        if self.emails.contains_key(&email)
+            || self.wallet_emails.contains_key(&email)
+            || self.accounts.contains_key(&id)
+        {
             return refuse(Refusal::HasAccount);
         }
         let Some(pending) = self.pending.remove(&challenge) else {

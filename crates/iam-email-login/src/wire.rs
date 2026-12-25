@@ -145,6 +145,16 @@ pub enum Call {
         #[serde(rename = "log")]
         log: Vec<Signed>,
     },
+    /// A wallet account adds the address whose code was checked, so a new
+    /// computer finds it: `log` is its key log, which a wallet owns. The
+    /// email login keeps no key for it.
+    #[serde(rename = "add-email")]
+    AddEmail {
+        #[serde(rename = "c")]
+        challenge: ChallengeId,
+        #[serde(rename = "log")]
+        log: Vec<Signed>,
+    },
     /// Turn strict sign-in on or off. Asked by a computer in the account,
     /// so holding the mailbox alone cannot turn it off.
     #[serde(rename = "strict")]
@@ -167,7 +177,10 @@ impl Call {
             | Call::NewAccount { .. }
             | Call::Fetch { .. }
             | Call::SetStrict { .. } => true,
-            Call::Register { .. } | Call::Join { .. } | Call::Update { .. } => false,
+            Call::Register { .. }
+            | Call::Join { .. }
+            | Call::Update { .. }
+            | Call::AddEmail { .. } => false,
         }
     }
 }
@@ -254,6 +267,10 @@ pub enum Found {
     /// The address signs in to this account.
     #[serde(rename = "account")]
     Account(AccountCopy),
+    /// The address finds this wallet account's key log. The code lets no
+    /// computer in: the wallet does.
+    #[serde(rename = "wallet")]
+    Wallet(Vec<Signed>),
 }
 
 /// The email login's copy of an account.

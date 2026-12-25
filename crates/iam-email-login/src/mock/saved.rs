@@ -20,8 +20,9 @@ use id_core::{
 use id_keys::StoredKey;
 use serde::{Deserialize, Serialize};
 
-/// Version 2 adds the sign-ins under way. Version 1 is still read.
-const VERSION: u8 = 2;
+/// Version 2 adds the sign-ins under way, version 3 the addresses of
+/// wallet accounts. The earlier versions are still read.
+const VERSION: u8 = 3;
 
 #[derive(Serialize, Deserialize)]
 enum Record {
@@ -73,6 +74,12 @@ enum Record {
         resend_at: Timestamp,
         tries: u8,
         stage: SavedStage,
+    },
+    /// The address a wallet account added. The entries of its key log
+    /// follow, one record each.
+    WalletEmail {
+        email: String,
+        entries: usize,
     },
     /// The last record. Without it the bytes were cut short.
     End,
@@ -197,6 +204,15 @@ impl MockService {
                 stage,
             })?;
         }
+        for (email, log) in &self.wallet_emails {
+            put(&Record::WalletEmail {
+                email: email.clone(),
+                entries: log.len(),
+            })?;
+            for entry in log {
+                put(&Record::Entry(entry.clone()))?;
+            }
+        }
         put(&Record::End)?;
         Ok(out)
     }
@@ -315,6 +331,25 @@ impl MockService {
                         stage,
                     };
                     if mock.pending.insert(challenge, pending).is_some() {
+                        return bad();
+                    }
+                }
+                Record::WalletEmail { email, entries } => {
+                    let mut log = Vec::new();
+                    for _ in 0..entries {
+                        let Some((Record::Entry(entry), after)) = next(rest)? else {
+                            return bad();
+                        };
+                        log.push(entry);
+                        rest = after;
+                    }
+                    let state = replay(&log, CHECKS).or_else(|_| bad())?;
+                    let fits = id_eth::owner_address(&state).is_some()
+                        && email == email.to_lowercase()
+                        && Email::parse(&email).is_ok_and(|e| e.as_str() == email)
+                        && !mock.emails.contains_key(&email)
+                        && !mock.accounts.contains_key(&state.id);
+                    if !fits || mock.wallet_emails.insert(email, log).is_some() {
                         return bad();
                     }
                 }

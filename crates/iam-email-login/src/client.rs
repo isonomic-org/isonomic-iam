@@ -141,6 +141,13 @@ impl<'a> Client<'a> {
             Answer::Verified(Found::Account(copy)) => {
                 Ok(Verified::Account(Box::new(Held::read(copy)?)))
             }
+            Answer::Verified(Found::Wallet(entries)) => {
+                let log = Log::open(entries, CHECKS).map_err(LoginError::Log)?;
+                match owner_address(log.state()) {
+                    Some(_) => Err(LoginError::WalletAccount(log.entries().to_vec())),
+                    None => Err(LoginError::BadAnswer),
+                }
+            }
             _ => Err(LoginError::BadAnswer),
         }
     }
@@ -334,6 +341,49 @@ impl<'a> Client<'a> {
         let call = Call::Update { log: new.to_vec() };
         match self.ask(service, call, at)? {
             Answer::Updated { managed } => Ok(managed),
+            _ => Err(LoginError::BadAnswer),
+        }
+    }
+
+    /// A wallet account adds the address whose code [`Client::verify`]
+    /// found no account for, so that a new computer finds the account with
+    /// a code. The email login keeps no key for it, and the code lets no
+    /// computer in. Afterwards [`iam_account::Account::add_email`] records
+    /// it here, and [`Client::update`] keeps the email login's copy of the
+    /// log current.
+    ///
+    /// If the answer was lost, send the same again while the code lasts;
+    /// later, a new code finds the account ([`LoginError::WalletAccount`])
+    /// when it went through.
+    ///
+    /// `update` answers false once the email login forgot the address: no
+    /// wallet owns the account any more, or its log grew too large to hand
+    /// to a new computer.
+    ///
+    /// # Errors
+    ///
+    /// [`LoginError::NotOwnedByWallet`] when no wallet owns the identity,
+    /// and [`LoginError::NotThisAccount`] when this computer is not in it.
+    pub fn add_email(
+        &self,
+        service: &mut dyn Service,
+        challenge: &Challenge,
+        log: &Log,
+        at: Timestamp,
+    ) -> Result<(), LoginError> {
+        if owner_address(log.state()).is_none() {
+            return Err(LoginError::NotOwnedByWallet);
+        }
+        self.in_log(log)?;
+        if ahead(log.state().at, 0, at) {
+            return Err(LoginError::DatedAhead);
+        }
+        let call = Call::AddEmail {
+            challenge: challenge.id,
+            log: log.entries().to_vec(),
+        };
+        match self.ask(service, call, at)? {
+            Answer::Registered => Ok(()),
             _ => Err(LoginError::BadAnswer),
         }
     }
