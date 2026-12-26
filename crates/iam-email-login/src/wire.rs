@@ -52,7 +52,9 @@
 //!   either changes nothing (the log is the one held already) or is
 //!   refused with [`Refusal::NotAContinuation`] (the log moved on since).
 //! - `AddEmail`, allowed: a repeat while the code lasts adds the address
-//!   the account has already, which changes nothing.
+//!   the account has already, which changes nothing. Changing or removing
+//!   the address drops every code open for it, so a copy of the request
+//!   that added it is refused with [`Refusal::NoChallenge`].
 //! - `RemoveEmail`, refused: a copy of an old request could otherwise take
 //!   away an address the account added again since. A computer that did
 //!   not get the answer asks again, and removing twice changes nothing.

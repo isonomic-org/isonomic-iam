@@ -140,6 +140,9 @@ fn a_wallet_account_changes_its_address_and_removes_it() {
     assert!(matches!(found, Verified::NoAccount));
     let (_, found) = found_wallet(&mut mock, &computer(&store, "b").device, &second);
     assert_eq!(found.entries(), log.entries());
+    // A copy of the request that added the first address cannot undo it.
+    let asked = cl.add_email(&mut mock, &challenge, &log, T0 + 60);
+    assert_eq!(asked, refused(Refusal::NoChallenge));
 
     // A change needs the log the email login holds, or a newer one.
     let mut longer = log.clone();

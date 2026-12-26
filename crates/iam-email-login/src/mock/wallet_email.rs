@@ -57,7 +57,7 @@ impl MockService {
         // An address the account had already is changed for this one.
         if let Some(old) = self.wallet_email_of(&state) {
             self.held_continued_by(&old, &log)?;
-            self.wallet_emails.remove(&old);
+            self.drop_address(&old);
         }
         // The challenge stays until it runs out, for a repeat; it lets no
         // computer in, as the address now finds a wallet account.
@@ -85,9 +85,15 @@ impl MockService {
         if !state.keys.contains_key(device) && !old.keys.contains_key(device) {
             return refuse(Refusal::NotAComputer);
         }
-        self.wallet_emails.remove(&email);
-        self.forget(|_, pending| pending.email != email);
+        self.drop_address(&email);
         Ok(Answer::Updated { managed: false })
+    }
+
+    /// Forgets an address the account had, and every code open for it, so
+    /// a copy of the request that added it finds no code to add it again.
+    fn drop_address(&mut self, email: &str) {
+        self.wallet_emails.remove(email);
+        self.forget(|_, pending| pending.email != email);
     }
 
     /// The log held for `email`, which `log` must be or continue.
