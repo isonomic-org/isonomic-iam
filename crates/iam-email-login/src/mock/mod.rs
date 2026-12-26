@@ -99,11 +99,8 @@ pub struct MockService {
     /// The calls that may come only once, by digest, with the last time
     /// the clock window takes them.
     seen: BTreeMap<Digest, Timestamp>,
-    /// The addresses wallet accounts added, each with its key log.
-    wallet_emails: BTreeMap<String, Vec<Signed>>,
-    /// The key log a wallet account had when its address went, which an
-    /// address it adds later must continue.
-    wallet_logs: BTreeMap<PrincipalId, Vec<Signed>>,
+    /// The wallet accounts that added an address.
+    wallets: BTreeMap<PrincipalId, wallet_email::Wallet>,
 }
 
 /// The room in an account's copy that only entries taking a computer out
@@ -157,8 +154,7 @@ impl MockService {
             left: BTreeMap::new(),
             outbox: Vec::new(),
             seen: BTreeMap::new(),
-            wallet_emails: BTreeMap::new(),
-            wallet_logs: BTreeMap::new(),
+            wallets: BTreeMap::new(),
         }
     }
 
@@ -324,8 +320,8 @@ impl MockService {
             pending.stage = Stage::Verified;
         }
         let email = pending.email.clone();
-        if let Some(log) = self.wallet_emails.get(&email) {
-            let found = Found::Wallet(log.clone());
+        if let Some(wallet) = self.wallet_with(&email) {
+            let found = Found::Wallet(wallet.log.clone());
             self.forget(|other, _| *other != id);
             return Ok(Answer::Verified(found));
         }
@@ -356,7 +352,7 @@ impl MockService {
     ) -> Result<Answer, Refusal> {
         let email = self.checked(challenge, device)?.email.clone();
         if self.emails.contains_key(&email)
-            || self.wallet_emails.contains_key(&email)
+            || self.wallet_with(&email).is_some()
             || self.accounts.contains_key(&id)
         {
             return refuse(Refusal::HasAccount);
@@ -413,7 +409,7 @@ impl MockService {
             return refuse(Refusal::NotAComputer);
         }
         if self.emails.contains_key(&email)
-            || self.wallet_emails.contains_key(&email)
+            || self.wallet_with(&email).is_some()
             || self.accounts.contains_key(&id)
         {
             return refuse(Refusal::HasAccount);

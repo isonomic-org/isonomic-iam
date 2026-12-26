@@ -357,12 +357,14 @@ impl<'a> Client<'a> {
     /// when it went through.
     ///
     /// An account that has an address already changes it for this one,
-    /// and [`iam_account::Account::change_email`] records that. `log` must
-    /// then be the log the email login holds, or newer.
+    /// and [`iam_account::Account::change_email`] records that.
     ///
-    /// `update` answers false once the email login forgot the address: no
-    /// wallet owns the account any more, or its log grew too large to hand
-    /// to a new computer.
+    /// The email login keeps the newest log the account's computers sent,
+    /// and `log` must be it or newer, so a computer taken out in a log sent
+    /// there can add no address. A computer that takes another out sends
+    /// `update` at once. `update` answers false while it holds no address:
+    /// after [`Client::remove_email`], once no wallet owns the account, or
+    /// once its log grew too large to hand to a new computer.
     ///
     /// # Errors
     ///
@@ -394,21 +396,19 @@ impl<'a> Client<'a> {
 
     /// A wallet account removes `email`, the address it added, so a code
     /// to it finds no account any more. Returns true when this removed it,
-    /// and false when the email login did not hold it: removed already (a
-    /// lost answer asked again), or changed for another address by another
-    /// computer, which reading the account shows. Either way the email
-    /// login no longer holds `email`, and
-    /// [`iam_account::Account::remove_email`] records that here when the
-    /// account has no other address. [`Client::update`] is then not called
-    /// for the account: the email login keeps no copy of it. A computer
-    /// that takes another out of the account sends `update` first, as with
-    /// every change of its log.
+    /// and false when the email login holds no address for the account
+    /// (removed already: a lost answer asked again). Either way
+    /// [`iam_account::Account::remove_email`] records it here.
+    /// [`Client::update`] still keeps the email login's copy of the log
+    /// current afterwards.
     ///
     /// # Errors
     ///
-    /// [`LoginError::NotOwnedByWallet`] when no wallet owns the identity:
-    /// an email account keeps its address. [`LoginError::NotThisAccount`]
-    /// when this computer is not in the account.
+    /// [`LoginError::NotOwnedByWallet`] when no wallet owns the identity,
+    /// and [`LoginError::NotThisAccount`] when this computer is not in the
+    /// account. `Refused(HasAccount)` when the email login holds another
+    /// address for it, which another computer changed it to, or it is an
+    /// email account: nothing was removed.
     pub fn remove_email(
         &self,
         service: &mut dyn Service,

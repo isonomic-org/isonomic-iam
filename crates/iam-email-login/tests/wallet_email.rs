@@ -173,9 +173,8 @@ fn a_wallet_account_changes_its_address_and_removes_it() {
         cl.remove_email(&mut mock, &second, &longer, T0 + 120),
         Ok(false)
     );
-    // The email login keeps no copy any more.
-    let asked = cl.update(&mut mock, &longer, &longer, T0 + 120);
-    assert_eq!(asked, Err(LoginError::Refused(Refusal::NoAccount)));
+    // The email login keeps the log current, and holds no address.
+    assert_eq!(cl.update(&mut mock, &longer, &longer, T0 + 120), Ok(false));
     // The code that added the removed address went with it, so it cannot
     // bring it back, and a code to it finds nothing, after a restart too.
     let asked = cl.add_email(&mut mock, &for_second, &longer, T0 + 120);
@@ -278,15 +277,10 @@ fn a_computer_taken_out_and_an_email_account_remove_nothing() {
         .add_email(&mut mock, &challenge, &with_d, T0)
         .expect("add");
     let mut without_d = with_d.clone();
+    let r4 = key(&store, "r4");
     let remove = vec![Op::RemoveKey(d.device.public_key())];
     without_d
-        .append(
-            remove,
-            vec![dev(&key(&store, "r4"))],
-            T0,
-            &r3,
-            &[&EthBinding],
-        )
+        .append(remove, vec![dev(&r4)], T0, &r3, &[&EthBinding])
         .expect("take d out");
     let asked = client(&d.device).remove_email(&mut mock, &email(ADDRESS), &without_d, T0);
     assert_eq!(asked, Err(LoginError::NotThisAccount));
@@ -311,11 +305,10 @@ fn a_computer_taken_out_and_an_email_account_remove_nothing() {
     let (_, found) = found_wallet(&mut mock, &computer(&store, "e").device, &email(ADDRESS));
     assert_eq!(found.entries(), with_d.entries());
 
-    // The account sends the log without d, then removes its address. The
-    // log it had stays the one to continue, also after a restart, so d's
+    // The account removes its address with the log without d, which it
+    // has sent nowhere yet. That log is kept, also after a restart, so d's
     // old log adds no address of its own.
     let cl = client(&c.device);
-    assert_eq!(cl.update(&mut mock, &with_d, &without_d, T0 + 60), Ok(true));
     let removed = cl.remove_email(&mut mock, &email(ADDRESS), &without_d, T0 + 60);
     assert_eq!(removed, Ok(true));
     let mut mock = MockService::restore(&mock.save().expect("save"), T0 + 60).expect("restore");
@@ -323,9 +316,46 @@ fn a_computer_taken_out_and_an_email_account_remove_nothing() {
     let (challenge, _) = sign_in(&mut mock, &d.device, &theirs);
     let asked = client(&d.device).add_email(&mut mock, &challenge, &with_d, T0 + 60);
     assert_eq!(asked, refused(Refusal::NotAContinuation));
+
+    // With no address held, `update` still keeps the log current: f joins
+    // and is taken out, and f's log is then refused too.
+    let f = computer(&store, "f");
+    let (mut with_f, r5) = (without_d.clone(), key(&store, "r5"));
+    with_f
+        .append(
+            vec![Op::add(f.device.public_key())],
+            vec![dev(&r5)],
+            T0,
+            &r4,
+            &[&EthBinding],
+        )
+        .expect("add f");
+    assert_eq!(
+        cl.update(&mut mock, &without_d, &with_f, T0 + 60),
+        Ok(false)
+    );
+    let mut without_f = with_f.clone();
+    let remove = vec![Op::RemoveKey(f.device.public_key())];
+    without_f
+        .append(
+            remove,
+            vec![dev(&key(&store, "r6"))],
+            T0,
+            &r5,
+            &[&EthBinding],
+        )
+        .expect("take f out");
+    assert_eq!(
+        cl.update(&mut mock, &with_f, &without_f, T0 + 60),
+        Ok(false)
+    );
+    let theirs = email("f@elsewhere.test");
+    let (challenge, _) = sign_in(&mut mock, &f.device, &theirs);
+    let asked = client(&f.device).add_email(&mut mock, &challenge, &with_f, T0 + 60);
+    assert_eq!(asked, refused(Refusal::NotAContinuation));
     // The account itself adds one again.
     let (challenge, _) = sign_in(&mut mock, &c.device, &email(ADDRESS));
-    cl.add_email(&mut mock, &challenge, &without_d, T0 + 60)
+    cl.add_email(&mut mock, &challenge, &without_f, T0 + 60)
         .expect("add again");
 }
 
@@ -344,9 +374,9 @@ fn a_removal_names_its_address_and_ends_every_code_for_it() {
     let theirs = client(&stranger.device).begin(&mut mock, &mail, T0);
     let theirs = theirs.expect("begin");
 
-    // Removing another address changes nothing.
+    // Removing another address changes nothing: the account has one.
     let asked = cl.remove_email(&mut mock, &email("old@home.test"), &log, T0);
-    assert_eq!(asked, Ok(false));
+    assert_eq!(asked, Err(LoginError::Refused(Refusal::HasAccount)));
     mock.set_now(T0 + 60);
     let (_, found) = found_wallet(&mut mock, &computer(&store, "a").device, &mail);
     assert_eq!(found.entries(), log.entries());
