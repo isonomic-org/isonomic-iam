@@ -393,6 +393,8 @@ impl MockService {
                 return refuse(Refusal::NotAContinuation);
             }
         }
+        // So does a wallet account it was, with the newest log it sent.
+        self.continued(&state, &log)?;
         let copy = AccountCopy {
             log: log.clone(),
             managed: key,

@@ -60,7 +60,11 @@ impl MockService {
 
     /// The state of the newest log known for the account, which `log` must
     /// be or continue, and whose clock it must not run ahead of.
-    fn continued(&self, state: &State, log: &[Signed]) -> Result<Option<State>, Refusal> {
+    pub(super) fn continued(
+        &self,
+        state: &State,
+        log: &[Signed],
+    ) -> Result<Option<State>, Refusal> {
         let Some(wallet) = self.wallets.get(&state.id) else {
             return Ok(None);
         };
@@ -147,6 +151,9 @@ impl MockService {
         // The log is checked before the address, so an old log is refused
         // the same whatever address it names.
         let state = self.newest(&log, device)?;
+        if large(&log) {
+            return refuse(Refusal::TooLarge);
+        }
         if self.accounts.contains_key(&state.id) {
             return refuse(Refusal::HasAccount);
         }
