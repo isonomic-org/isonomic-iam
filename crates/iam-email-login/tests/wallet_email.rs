@@ -251,3 +251,61 @@ fn an_address_is_held_by_one_account_and_a_lost_answer_is_asked_again() {
     assert_eq!(asked, Err(LoginError::Refused(Refusal::HasAccount)));
     MockService::restore(&mock.save().expect("save"), T0).expect("restore");
 }
+
+#[test]
+fn a_computer_taken_out_and_an_email_account_remove_nothing() {
+    let mut mock = MockService::new(T0);
+    let store = store();
+    let c = computer(&store, "c");
+    let (log, r2) = wallet_account(&store, &c);
+    // A second computer joins, and is then taken out.
+    let d = computer(&store, "d");
+    let mut with_d = log.clone();
+    let r3 = key(&store, "r3");
+    with_d
+        .append(
+            vec![Op::add(d.device.public_key())],
+            vec![dev(&r3)],
+            T0,
+            &r2,
+            &[&EthBinding],
+        )
+        .expect("add d");
+    let (challenge, _) = sign_in(&mut mock, &c.device, &email(ADDRESS));
+    client(&c.device)
+        .add_email(&mut mock, &challenge, &with_d, T0)
+        .expect("add");
+    let mut without_d = with_d.clone();
+    let remove = vec![Op::RemoveKey(d.device.public_key())];
+    without_d
+        .append(
+            remove,
+            vec![dev(&key(&store, "r4"))],
+            T0,
+            &r3,
+            &[&EthBinding],
+        )
+        .expect("take d out");
+    let asked = client(&d.device).remove_email(&mut mock, &without_d, T0);
+    assert_eq!(asked, Err(LoginError::NotThisAccount));
+
+    // An identity no wallet owns keeps its address.
+    let other = computer(&store, "other");
+    let add = vec![Op::add(other.device.public_key())];
+    let plain = Log::create(
+        Kind::Person,
+        None,
+        add,
+        vec![dev(&other.rotation)],
+        T0,
+        &other.device,
+    )
+    .expect("log");
+    let asked = client(&other.device).remove_email(&mut mock, &plain, T0);
+    assert_eq!(asked, Err(LoginError::NotOwnedByWallet));
+
+    // The address is still there.
+    mock.set_now(T0 + 60);
+    let (_, found) = found_wallet(&mut mock, &computer(&store, "e").device, &email(ADDRESS));
+    assert_eq!(found.entries(), with_d.entries());
+}

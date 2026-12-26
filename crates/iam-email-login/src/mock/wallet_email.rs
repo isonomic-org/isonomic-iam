@@ -67,24 +67,26 @@ impl MockService {
 
     /// A computer in a wallet account removes its address, and with it any
     /// code asked for it, so a copy of an earlier request cannot bring it
-    /// back. Removing an address the account has no more answers the same,
-    /// for a computer that did not get the answer.
+    /// back. Removing an address a wallet account has no more answers the
+    /// same, for a computer that did not get the answer.
     pub(super) fn remove_email(
         &mut self,
         log: Vec<Signed>,
         device: &PublicKey,
     ) -> Result<Answer, Refusal> {
-        let state = replay(&log, CHECKS).map_err(|_| Refusal::BadLog)?;
-        let Some(email) = self.wallet_email_of(&state) else {
-            if !state.keys.contains_key(device) {
-                return refuse(Refusal::NotAComputer);
-            }
-            return Ok(Answer::Updated { managed: false });
-        };
-        let old = self.held_continued_by(&email, &log)?;
-        if !state.keys.contains_key(device) && !old.keys.contains_key(device) {
+        let state = owned(&log)?;
+        // The computer must be in the log it sends, not only in an older
+        // one: a computer the account took out removes nothing.
+        if !state.keys.contains_key(device) {
             return refuse(Refusal::NotAComputer);
         }
+        if self.accounts.contains_key(&state.id) {
+            return refuse(Refusal::NoAccount);
+        }
+        let Some(email) = self.wallet_email_of(&state) else {
+            return Ok(Answer::Updated { managed: false });
+        };
+        self.held_continued_by(&email, &log)?;
         self.drop_address(&email);
         Ok(Answer::Updated { managed: false })
     }

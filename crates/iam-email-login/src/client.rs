@@ -399,13 +399,18 @@ impl<'a> Client<'a> {
     ///
     /// # Errors
     ///
-    /// [`LoginError::NotThisAccount`] when this computer is not in it.
+    /// [`LoginError::NotOwnedByWallet`] when no wallet owns the identity:
+    /// an email account keeps its address. [`LoginError::NotThisAccount`]
+    /// when this computer is not in the account.
     pub fn remove_email(
         &self,
         service: &mut dyn Service,
         log: &Log,
         at: Timestamp,
     ) -> Result<(), LoginError> {
+        if owner_address(log.state()).is_none() {
+            return Err(LoginError::NotOwnedByWallet);
+        }
         self.in_log(log)?;
         let call = Call::RemoveEmail {
             log: log.entries().to_vec(),
