@@ -59,7 +59,7 @@ impl MockService {
         // first, so the log held no longer names the one taken out.
         if let Some(old) = self.wallet_email_of(&state) {
             self.held_continued_by(&old, &log)?;
-            self.drop_address(&old, &state);
+            self.drop_address(&old);
         }
         // The challenge stays until it runs out, for a repeat; it lets no
         // computer in, as the address now finds a wallet account.
@@ -98,22 +98,17 @@ impl MockService {
         if ahead(state.at, old.at, self.now) {
             return refuse(Refusal::Clock);
         }
-        self.drop_address(&email, &state);
+        self.drop_address(&email);
         Ok(Answer::Updated { managed: false })
     }
 
-    /// Forgets an address the account had, and the codes open for it by
-    /// any computer the account has or had in the log held, so a copy of
-    /// the request that added it finds no code to add it again. Anyone
-    /// else's code for it stays.
-    fn drop_address(&mut self, email: &str, account: &State) {
-        let held = owned(&self.wallet_emails[email]).ok();
+    /// Forgets an address the account had, and every code open for it,
+    /// whoever asked: a copy of a request that added it, from a computer in
+    /// the account or one taken out, finds no code to add it again. Someone
+    /// else who was about to sign in with the address asks for a new code.
+    fn drop_address(&mut self, email: &str) {
         self.wallet_emails.remove(email);
-        let computer = |key: &PublicKey| {
-            account.keys.contains_key(key)
-                || held.as_ref().is_some_and(|h| h.keys.contains_key(key))
-        };
-        self.forget(|_, pending| pending.email != email || !computer(&pending.device));
+        self.forget(|_, pending| pending.email != email);
     }
 
     /// The log held for `email`, which `log` must be or continue.
@@ -153,7 +148,7 @@ impl MockService {
         // forgotten, and the wallet still lets computers in.
         let large = id_core::to_cbor(&log).map_or(true, |bytes| bytes.len() > MAX_BYTES / 2);
         if owner_address(&state).is_none() || large {
-            self.wallet_emails.remove(&email);
+            self.drop_address(&email);
             return Ok(Answer::Updated { managed: false });
         }
         self.wallet_emails.insert(email, log);

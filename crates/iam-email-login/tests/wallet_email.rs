@@ -313,7 +313,7 @@ fn a_computer_taken_out_and_an_email_account_remove_nothing() {
 }
 
 #[test]
-fn a_removal_names_its_address_and_leaves_others_codes() {
+fn a_removal_names_its_address_and_ends_every_code_for_it() {
     let mut mock = MockService::new(T0);
     let store = store();
     let c = computer(&store, "c");
@@ -335,11 +335,11 @@ fn a_removal_names_its_address_and_leaves_others_codes() {
     assert_eq!(found.entries(), log.entries());
 
     assert_eq!(cl.remove_email(&mut mock, &mail, &log, T0 + 60), Ok(true));
-    // The stranger's code is still open.
+    // Every code for it ended, the stranger's too, who asks again.
     let code = mock.last_code(&mail).expect("code");
     let verified = client(&stranger.device).verify(&mut mock, &theirs, &code, T0 + 60);
-    assert!(!matches!(
-        verified,
-        Err(LoginError::Refused(Refusal::NoChallenge))
-    ));
+    assert_eq!(
+        verified.err(),
+        Some(LoginError::Refused(Refusal::NoChallenge))
+    );
 }
