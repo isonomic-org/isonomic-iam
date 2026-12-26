@@ -351,10 +351,7 @@ impl MockService {
         device: &PublicKey,
     ) -> Result<Answer, Refusal> {
         let email = self.checked(challenge, device)?.email.clone();
-        if self.emails.contains_key(&email)
-            || self.wallet_with(&email).is_some()
-            || self.accounts.contains_key(&id)
-        {
+        if self.taken(&email, &id) {
             return refuse(Refusal::HasAccount);
         }
         let fresh = self.new_key();
@@ -408,10 +405,7 @@ impl MockService {
         if !state.keys.contains_key(device) {
             return refuse(Refusal::NotAComputer);
         }
-        if self.emails.contains_key(&email)
-            || self.wallet_with(&email).is_some()
-            || self.accounts.contains_key(&id)
-        {
+        if self.taken(&email, &id) {
             return refuse(Refusal::HasAccount);
         }
         let Some(pending) = self.pending.remove(&challenge) else {
@@ -421,6 +415,9 @@ impl MockService {
             return refuse(Refusal::NotVerified);
         };
         self.left.remove(&id);
+        // A wallet account it was, with no address now, is an email
+        // account from here on.
+        self.wallets.remove(&id);
         self.emails.insert(pending.email.clone(), id.clone());
         self.accounts.insert(
             id,

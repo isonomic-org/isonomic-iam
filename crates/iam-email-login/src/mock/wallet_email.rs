@@ -15,7 +15,7 @@ use super::{refuse, MockService, Stage};
 use crate::client::{agree, ahead, CHECKS};
 use crate::{Answer, ChallengeId, Refusal, MAX_BYTES};
 use id_core::log::{replay, State};
-use id_core::{PublicKey, Signed};
+use id_core::{PrincipalId, PublicKey, Signed};
 use id_eth::owner_address;
 
 /// A wallet account that added an address: the newest key log its
@@ -35,6 +35,27 @@ impl MockService {
     pub(super) fn wallet_with(&self, email: &str) -> Option<&Wallet> {
         let mut wallets = self.wallets.values();
         wallets.find(|wallet| wallet.email.as_deref() == Some(email))
+    }
+
+    /// Whether `email` or the identity `id` is someone's already: an email
+    /// account's, or a wallet account's address.
+    pub(super) fn taken(&self, email: &str, id: &PrincipalId) -> bool {
+        self.emails.contains_key(email)
+            || self.wallet_with(email).is_some()
+            || self.accounts.contains_key(id)
+            || self
+                .wallets
+                .get(id)
+                .is_some_and(|wallet| wallet.email.is_some())
+    }
+
+    /// The address the account keeps with `log` as its newest: none once
+    /// no wallet owns it, or once the log is too large to hand to a new
+    /// computer.
+    fn kept(&self, state: &State, log: &[Signed]) -> Option<String> {
+        let wallet = self.wallets.get(&state.id)?;
+        let fits = owner_address(state).is_some() && !large(log);
+        wallet.email.clone().filter(|_| fits)
     }
 
     /// The state of the newest log known for the account, which `log` must
@@ -115,8 +136,8 @@ impl MockService {
 
     /// A computer in a wallet account removes its address `email`. When the
     /// account holds no address the answer is `NoAccount`, and when it
-    /// holds another one (or is an email account) `HasAccount`; the newer
-    /// log is kept either way.
+    /// holds another one (or is an email account) `HasAccount`; a wallet
+    /// account's newer log is kept whatever the answer.
     pub(super) fn remove_email(
         &mut self,
         email: &str,
@@ -129,15 +150,16 @@ impl MockService {
         if self.accounts.contains_key(&state.id) {
             return refuse(Refusal::HasAccount);
         }
-        let Some(held) = self.wallets.get(&state.id).and_then(|w| w.email.clone()) else {
-            return refuse(Refusal::NoAccount);
-        };
-        if held != email.to_lowercase() {
-            self.keep(&state, log, Some(held));
-            return refuse(Refusal::HasAccount);
+        let held = self.kept(&state, &log);
+        let named = held.as_deref() == Some(email.to_lowercase().as_str());
+        if self.wallets.contains_key(&state.id) {
+            self.keep(&state, log, held.clone().filter(|_| !named));
         }
-        self.keep(&state, log, None);
-        Ok(Answer::Updated { managed: false })
+        match held {
+            _ if named => Ok(Answer::Updated { managed: false }),
+            Some(_) => refuse(Refusal::HasAccount),
+            None => refuse(Refusal::NoAccount),
+        }
     }
 
     /// A wallet account's newer key log, from one of its computers. Answers
@@ -155,8 +177,7 @@ impl MockService {
         if !state.keys.contains_key(device) && !old.keys.contains_key(device) {
             return refuse(Refusal::NotAComputer);
         }
-        let email = self.wallets[&state.id].email.clone();
-        let email = email.filter(|_| owner_address(&state).is_some() && !large(&log));
+        let email = self.kept(&state, &log);
         let managed = email.is_some();
         self.keep(&state, log, email);
         Ok(Answer::Updated { managed })

@@ -317,8 +317,8 @@ fn a_computer_taken_out_and_an_email_account_remove_nothing() {
     let asked = client(&d.device).add_email(&mut mock, &challenge, &with_d, T0 + 60);
     assert_eq!(asked, refused(Refusal::NotAContinuation));
 
-    // With no address held, `update` still keeps the log current: f joins
-    // and is taken out, and f's log is then refused too.
+    // With no address held, the log is still kept current: f joins and is
+    // taken out, and f's log is then refused too.
     let f = computer(&store, "f");
     let (mut with_f, r5) = (without_d.clone(), key(&store, "r5"));
     with_f
@@ -345,10 +345,9 @@ fn a_computer_taken_out_and_an_email_account_remove_nothing() {
             &[&EthBinding],
         )
         .expect("take f out");
-    assert_eq!(
-        cl.update(&mut mock, &with_f, &without_f, T0 + 60),
-        Ok(false)
-    );
+    // Sent with a removal the account no longer needs, it is kept too.
+    let asked = cl.remove_email(&mut mock, &email(ADDRESS), &without_f, T0 + 60);
+    assert_eq!(asked, Ok(false));
     let theirs = email("f@elsewhere.test");
     let (challenge, _) = sign_in(&mut mock, &f.device, &theirs);
     let asked = client(&f.device).add_email(&mut mock, &challenge, &with_f, T0 + 60);
