@@ -394,8 +394,10 @@ impl<'a> Client<'a> {
 
     /// A wallet account removes the address it added, so a code to it
     /// finds no account any more. Afterwards
-    /// [`iam_account::Account::remove_email`] records it here. If the
-    /// answer was lost, ask again: removing twice changes nothing.
+    /// [`iam_account::Account::remove_email`] records it here, and
+    /// [`Client::update`] is not called for the account, since the email
+    /// login keeps no copy of it. If the answer was lost, ask again:
+    /// removing twice changes nothing.
     ///
     /// # Errors
     ///
@@ -412,6 +414,9 @@ impl<'a> Client<'a> {
             return Err(LoginError::NotOwnedByWallet);
         }
         self.in_log(log)?;
+        if ahead(log.state().at, 0, at) {
+            return Err(LoginError::DatedAhead);
+        }
         let call = Call::RemoveEmail {
             log: log.entries().to_vec(),
         };

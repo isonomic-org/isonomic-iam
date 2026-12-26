@@ -458,7 +458,7 @@ impl Account {
     }
 
     /// Changes the address the email login keeps, after a code to the new
-    /// one. Open to both kinds of account.
+    /// one (an email account: to each). Open to both kinds of account.
     ///
     /// # Errors
     ///
