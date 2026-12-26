@@ -393,8 +393,11 @@ impl<'a> Client<'a> {
     }
 
     /// A wallet account removes `email`, the address it added, so a code
-    /// to it finds no account any more. If the account has another address
-    /// by then, or none, nothing changes. Afterwards
+    /// to it finds no account any more. `Ok` means the email login no
+    /// longer holds `email` for the account: if another computer had
+    /// changed the address since, nothing changes, and reading the account
+    /// shows its address. A computer that takes another out of the account
+    /// sends [`Client::update`] first, as with every change of its log. Afterwards
     /// [`iam_account::Account::remove_email`] records it here, and
     /// [`Client::update`] is not called for the account, since the email
     /// login keeps no copy of it. If the answer was lost, ask again:

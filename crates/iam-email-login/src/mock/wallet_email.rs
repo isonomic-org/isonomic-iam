@@ -77,7 +77,8 @@ impl MockService {
     ) -> Result<Answer, Refusal> {
         let state = owned(&log)?;
         // The computer must be in the log it sends, not only in an older
-        // one: a computer the account took out removes nothing.
+        // one. A computer taken out can still send the log held before; a
+        // computer that takes another out sends `update` first, as always.
         if !state.keys.contains_key(device) {
             return refuse(Refusal::NotAComputer);
         }
@@ -99,15 +100,18 @@ impl MockService {
         Ok(Answer::Updated { managed: false })
     }
 
-    /// Forgets an address the account had, and the codes its computers
-    /// have open for it, so a copy of the request that added it finds no
-    /// code to add it again. Anyone else's code for it stays.
+    /// Forgets an address the account had, and the codes open for it by
+    /// any computer the account has or had in the log held, so a copy of
+    /// the request that added it finds no code to add it again. Anyone
+    /// else's code for it stays.
     fn drop_address(&mut self, email: &str, account: &State) {
+        let held = owned(&self.wallet_emails[email]).ok();
         self.wallet_emails.remove(email);
-        let theirs = |pending: &super::Pending| {
-            pending.email == email && account.keys.contains_key(&pending.device)
+        let computer = |key: &PublicKey| {
+            account.keys.contains_key(key)
+                || held.as_ref().is_some_and(|h| h.keys.contains_key(key))
         };
-        self.forget(|_, pending| !theirs(pending));
+        self.forget(|_, pending| pending.email != email || !computer(&pending.device));
     }
 
     /// The log held for `email`, which `log` must be or continue.
