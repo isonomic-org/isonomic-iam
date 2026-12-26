@@ -2,25 +2,117 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The address of a wallet account: kept so a new computer finds the
-//! account, with no managed key, so the code lets nobody in.
+//! account, with no managed key, so the code lets nobody in. A computer in
+//! the account changes it by adding another, and removes it.
+//!
+//! The email login keeps the newest key log the account's computers sent,
+//! also once no address is held, and every request must be that log or
+//! continue it. A computer taken out in a log sent here can do nothing
+//! more. One taken out in a log not sent yet still can, so a computer that
+//! takes another out sends [`crate::Client::update`] first.
 
 use super::{refuse, MockService, Stage};
 use crate::client::{agree, ahead, CHECKS};
 use crate::{Answer, ChallengeId, Refusal, MAX_BYTES};
 use id_core::log::{replay, State};
-use id_core::{PublicKey, Signed};
+use id_core::{PrincipalId, PublicKey, Signed};
 use id_eth::owner_address;
 
-/// The log as the account's, when a wallet owns it.
-fn owned(log: &[Signed]) -> Result<State, Refusal> {
-    let state = replay(log, CHECKS).map_err(|_| Refusal::BadLog)?;
-    match owner_address(&state) {
-        Some(_) => Ok(state),
-        None => refuse(Refusal::BadLog),
-    }
+/// A wallet account that added an address: the newest key log its
+/// computers sent, and the address, while it has one.
+pub(super) struct Wallet {
+    pub(super) log: Vec<Signed>,
+    pub(super) email: Option<String>,
+}
+
+/// Whether a log is too large to hand to a new computer.
+fn large(log: &[Signed]) -> bool {
+    id_core::to_cbor(&log).map_or(true, |bytes| bytes.len() > MAX_BYTES / 2)
 }
 
 impl MockService {
+    /// The wallet account that holds `email`.
+    pub(super) fn wallet_with(&self, email: &str) -> Option<&Wallet> {
+        let mut wallets = self.wallets.values();
+        wallets.find(|wallet| wallet.email.as_deref() == Some(email))
+    }
+
+    /// Whether `email` or the identity `id` is someone's already: an email
+    /// account's, or a wallet account's address.
+    pub(super) fn taken(&self, email: &str, id: &PrincipalId) -> bool {
+        self.emails.contains_key(email)
+            || self.wallet_with(email).is_some()
+            || self.accounts.contains_key(id)
+    }
+
+    /// A wallet account no wallet owns any more becomes an email account:
+    /// the address it had, and every code for it, go.
+    pub(super) fn release(&mut self, id: &PrincipalId) {
+        let wallet = self.wallets.remove(id);
+        if let Some(gone) = wallet.and_then(|wallet| wallet.email) {
+            self.forget(|_, pending| pending.email != gone);
+        }
+    }
+
+    /// The address the account keeps with `log` as its newest: none once
+    /// no wallet owns it, or once the log is too large to hand to a new
+    /// computer.
+    fn kept(&self, state: &State, log: &[Signed]) -> Option<String> {
+        let wallet = self.wallets.get(&state.id)?;
+        let fits = owner_address(state).is_some() && !large(log);
+        wallet.email.clone().filter(|_| fits)
+    }
+
+    /// The state of the newest log known for the account, which `log` must
+    /// be or continue, and whose clock it must not run ahead of.
+    pub(super) fn continued(
+        &self,
+        state: &State,
+        log: &[Signed],
+    ) -> Result<Option<State>, Refusal> {
+        let Some(wallet) = self.wallets.get(&state.id) else {
+            return Ok(None);
+        };
+        if log.len() < wallet.log.len() || !agree(&wallet.log, log) {
+            return refuse(Refusal::NotAContinuation);
+        }
+        let old = replay(&wallet.log, CHECKS).map_err(|_| Refusal::BadLog)?;
+        if ahead(state.at, old.at, self.now) {
+            return refuse(Refusal::Clock);
+        }
+        Ok(Some(old))
+    }
+
+    /// `log` as the newest of a wallet account `device` is a computer in.
+    fn newest(&self, log: &[Signed], device: &PublicKey) -> Result<State, Refusal> {
+        let state = replay(log, CHECKS).map_err(|_| Refusal::BadLog)?;
+        if owner_address(&state).is_none() {
+            return refuse(Refusal::BadLog);
+        }
+        if !state.keys.contains_key(device) {
+            return refuse(Refusal::NotAComputer);
+        }
+        if ahead(state.at, 0, self.now) {
+            return refuse(Refusal::Clock);
+        }
+        self.continued(&state, log)?;
+        Ok(state)
+    }
+
+    /// Keeps `log` as the account's newest, with `email` its address. Every
+    /// code open for an address it had ends, whoever asked: a copy of the
+    /// request that added it finds no code to add it again, and someone
+    /// else about to sign in with it asks for a new code.
+    fn keep(&mut self, state: &State, log: Vec<Signed>, email: Option<String>) {
+        let wallet = Wallet { log, email };
+        let old = self.wallets.insert(state.id.clone(), wallet);
+        if let Some(gone) = old.and_then(|old| old.email) {
+            if self.wallets[&state.id].email.as_ref() != Some(&gone) {
+                self.forget(|_, pending| pending.email != gone);
+            }
+        }
+    }
+
     pub(super) fn add_email(
         &mut self,
         challenge: ChallengeId,
@@ -32,70 +124,80 @@ impl MockService {
             return refuse(Refusal::NotVerified);
         }
         let email = pending.email.clone();
-        let state = owned(&log)?;
-        if !state.keys.contains_key(device) {
-            return refuse(Refusal::NotAComputer);
-        }
-        if ahead(state.at, 0, self.now) {
-            return refuse(Refusal::Clock);
-        }
-        if id_core::to_cbor(&log).map_or(true, |bytes| bytes.len() > MAX_BYTES / 2) {
-            return refuse(Refusal::TooLarge);
-        }
-        // Sent again, by a computer that did not get the answer.
-        let held = self.wallet_emails.get(&email);
-        if held.is_some_and(|held| replay(held, CHECKS).is_ok_and(|s| s.id == state.id)) {
+        // Sent again, by a computer that did not get the answer, maybe with
+        // a log another computer has sent a longer one of since. It changes
+        // nothing.
+        let state = replay(&log, CHECKS).map_err(|_| Refusal::BadLog)?;
+        let held = self.wallets.get(&state.id).and_then(|w| w.email.as_ref());
+        if held == Some(&email) && state.keys.contains_key(device) {
             return Ok(Answer::Registered);
         }
+        let state = self.newest(&log, device)?;
+        if large(&log) {
+            return refuse(Refusal::TooLarge);
+        }
         let taken = self.emails.contains_key(&email)
-            || self.wallet_emails.contains_key(&email)
-            || self.accounts.contains_key(&state.id)
-            || self.wallet_email_of(&state).is_some();
+            || self.wallet_with(&email).is_some()
+            || self.accounts.contains_key(&state.id);
         if taken {
             return refuse(Refusal::HasAccount);
         }
-        // The challenge stays until it runs out, for a repeat; it lets no
+        // An address the account had already is changed for this one. The
+        // challenge stays until it runs out, for a repeat; it lets no
         // computer in, as the address now finds a wallet account.
-        self.wallet_emails.insert(email, log);
+        self.keep(&state, log, Some(email));
         Ok(Answer::Registered)
     }
 
-    /// The address a wallet account added, if any.
-    fn wallet_email_of(&self, state: &State) -> Option<String> {
-        let mine = |log: &Vec<Signed>| replay(log, CHECKS).is_ok_and(|s| s.id == state.id);
-        let (email, _) = self.wallet_emails.iter().find(|(_, log)| mine(log))?;
-        Some(email.clone())
+    /// A computer in a wallet account removes its address `email`. When the
+    /// account holds no address the answer is `NoAccount`, and when it
+    /// holds another one (or is an email account) `HasAccount`; a wallet
+    /// account's newer log is kept whatever the answer.
+    pub(super) fn remove_email(
+        &mut self,
+        email: &str,
+        log: Vec<Signed>,
+        device: &PublicKey,
+    ) -> Result<Answer, Refusal> {
+        // The log is checked before the address, so an old log is refused
+        // the same whatever address it names.
+        let state = self.newest(&log, device)?;
+        if large(&log) {
+            return refuse(Refusal::TooLarge);
+        }
+        if self.accounts.contains_key(&state.id) {
+            return refuse(Refusal::HasAccount);
+        }
+        let held = self.kept(&state, &log);
+        let named = held.as_deref() == Some(email.to_lowercase().as_str());
+        if self.wallets.contains_key(&state.id) {
+            self.keep(&state, log, held.clone().filter(|_| !named));
+        }
+        match held {
+            _ if named => Ok(Answer::Updated { managed: false }),
+            Some(_) => refuse(Refusal::HasAccount),
+            None => refuse(Refusal::NoAccount),
+        }
     }
 
-    /// A wallet account's newer key log, from one of its computers. When no
-    /// wallet owns it any more, or it is too large to send to a new
-    /// computer, its address is forgotten: `Updated { managed: false }`.
+    /// A wallet account's newer key log, from one of its computers. Answers
+    /// whether it still holds an address: not after a removal, once no
+    /// wallet owns the account, or once its log is too large to send to a
+    /// new computer.
     pub(super) fn update_wallet_email(
         &mut self,
         log: Vec<Signed>,
         device: &PublicKey,
     ) -> Result<Answer, Refusal> {
         let state = replay(&log, CHECKS).map_err(|_| Refusal::BadLog)?;
-        let email = self.wallet_email_of(&state).ok_or(Refusal::NoAccount)?;
-        let held = self.wallet_emails[&email].clone();
-        if log.len() < held.len() || !agree(&held, &log) {
-            return refuse(Refusal::NotAContinuation);
-        }
-        let old = owned(&held)?;
+        let old = self.continued(&state, &log)?.ok_or(Refusal::NoAccount)?;
+        // A computer that signs itself out is in the log before.
         if !state.keys.contains_key(device) && !old.keys.contains_key(device) {
             return refuse(Refusal::NotAComputer);
         }
-        if ahead(state.at, old.at, self.now) {
-            return refuse(Refusal::Clock);
-        }
-        // A log grown too large is not kept stale either: the address is
-        // forgotten, and the wallet still lets computers in.
-        let large = id_core::to_cbor(&log).map_or(true, |bytes| bytes.len() > MAX_BYTES / 2);
-        if owner_address(&state).is_none() || large {
-            self.wallet_emails.remove(&email);
-            return Ok(Answer::Updated { managed: false });
-        }
-        self.wallet_emails.insert(email, log);
-        Ok(Answer::Updated { managed: true })
+        let email = self.kept(&state, &log);
+        let managed = email.is_some();
+        self.keep(&state, log, email);
+        Ok(Answer::Updated { managed })
     }
 }

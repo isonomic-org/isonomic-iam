@@ -8,6 +8,7 @@
 //! may not pass [`crate::MAX_BYTES`] and all the accounts together can. They
 //! hold the managed keys in the clear.
 
+use super::wallet_email::Wallet;
 use super::{MockService, Pending, Row, Stage};
 use crate::client::CHECKS;
 use crate::{AdmissionRecord, ChallengeId, CODE_SECS, CODE_TRIES};
@@ -22,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 /// Version 2 adds the sign-ins under way, version 3 the addresses of
 /// wallet accounts. The earlier versions are still read.
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
 
 #[derive(Serialize, Deserialize)]
 enum Record {
@@ -81,6 +82,11 @@ enum Record {
         email: String,
         entries: usize,
     },
+    /// A wallet account that holds no address now. The entries of the
+    /// newest key log it sent follow, one record each.
+    WalletLog {
+        entries: usize,
+    },
     /// The last record. Without it the bytes were cut short.
     End,
 }
@@ -116,6 +122,40 @@ fn next(bytes: &[u8]) -> Result<Option<(Record, &[u8])>, Error> {
     }
     let (record, rest) = rest.split_at(len);
     Ok(Some((from_cbor(record)?, rest)))
+}
+
+/// A wallet account's newest log, and its address if it has one. One
+/// whose address is held has a wallet owning it, and is no email account.
+fn restore_wallet(
+    mock: &mut MockService,
+    log: Vec<Signed>,
+    email: Option<String>,
+) -> Result<(), Error> {
+    let state = replay(&log, CHECKS).or_else(|_| bad())?;
+    let owned = id_eth::owner_address(&state).is_some();
+    let fits = (owned || email.is_none()) && !mock.accounts.contains_key(&state.id);
+    if !fits
+        || mock
+            .wallets
+            .insert(state.id, Wallet { log, email })
+            .is_some()
+    {
+        return bad();
+    }
+    Ok(())
+}
+
+/// The `count` key log entries that follow, one record each, and the rest.
+fn entries_after(mut bytes: &[u8], count: usize) -> Result<(Vec<Signed>, &[u8]), Error> {
+    let mut log = Vec::new();
+    for _ in 0..count {
+        let Some((Record::Entry(entry), after)) = next(bytes)? else {
+            return bad();
+        };
+        log.push(entry);
+        bytes = after;
+    }
+    Ok((log, bytes))
 }
 
 impl MockService {
@@ -204,12 +244,13 @@ impl MockService {
                 stage,
             })?;
         }
-        for (email, log) in &self.wallet_emails {
-            put(&Record::WalletEmail {
-                email: email.clone(),
-                entries: log.len(),
+        for wallet in self.wallets.values() {
+            let entries = wallet.log.len();
+            put(&match wallet.email.clone() {
+                Some(email) => Record::WalletEmail { email, entries },
+                None => Record::WalletLog { entries },
             })?;
-            for entry in log {
+            for entry in &wallet.log {
                 put(&Record::Entry(entry.clone()))?;
             }
         }
@@ -249,14 +290,8 @@ impl MockService {
                     let_in,
                     entries,
                 } => {
-                    let mut log = Vec::new();
-                    for _ in 0..entries {
-                        let Some((Record::Entry(entry), after)) = next(rest)? else {
-                            return bad();
-                        };
-                        log.push(entry);
-                        rest = after;
-                    }
+                    let log;
+                    (log, rest) = entries_after(rest, entries)?;
                     let handle = mock.store.insert(&label, key).or_else(|_| bad())?;
                     let managed = StoredKey::open(mock.store.clone(), handle).or_else(|_| bad())?;
                     let state = replay(&log, CHECKS).or_else(|_| bad())?;
@@ -335,23 +370,21 @@ impl MockService {
                     }
                 }
                 Record::WalletEmail { email, entries } => {
-                    let mut log = Vec::new();
-                    for _ in 0..entries {
-                        let Some((Record::Entry(entry), after)) = next(rest)? else {
-                            return bad();
-                        };
-                        log.push(entry);
-                        rest = after;
-                    }
-                    let state = replay(&log, CHECKS).or_else(|_| bad())?;
-                    let fits = id_eth::owner_address(&state).is_some()
-                        && email == email.to_lowercase()
+                    let log;
+                    (log, rest) = entries_after(rest, entries)?;
+                    let fits = email == email.to_lowercase()
                         && Email::parse(&email).is_ok_and(|e| e.as_str() == email)
                         && !mock.emails.contains_key(&email)
-                        && !mock.accounts.contains_key(&state.id);
-                    if !fits || mock.wallet_emails.insert(email, log).is_some() {
+                        && mock.wallet_with(&email).is_none();
+                    if !fits {
                         return bad();
                     }
+                    restore_wallet(&mut mock, log, Some(email))?;
+                }
+                Record::WalletLog { entries } => {
+                    let log;
+                    (log, rest) = entries_after(rest, entries)?;
+                    restore_wallet(&mut mock, log, None)?;
                 }
                 Record::Start { .. } | Record::Entry(_) | Record::End => return bad(),
             }

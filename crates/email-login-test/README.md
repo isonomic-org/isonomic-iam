@@ -76,7 +76,9 @@ What comes next depends on `found`:
 A wallet account adds an address with a code to it: `begin`, `verify`
 (`NoAccount`), then `Client::add_email` with the account's key log, and
 `iam_account::Account::add_email` here. After the log changes,
-`Client::update` keeps the copy current.
+`Client::update` keeps the copy current. The same with a code to another
+address changes it (`Account::change_email`), and `Client::remove_email`
+removes it (`Account::remove_email`).
 
 `tests/program.rs` does both from beginning to end.
 

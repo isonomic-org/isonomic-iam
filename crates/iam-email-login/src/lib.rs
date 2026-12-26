@@ -18,8 +18,9 @@
 //!   signed is checked to add this computer and nothing else
 //!   ([`Client::join`]);
 //! - the notice the other computers show ([`Client::fetch`], [`notices`]);
-//! - a wallet account adding an address, so a new computer finds it
-//!   ([`Client::add_email`], [`LoginError::WalletAccount`]);
+//! - a wallet account adding, changing or removing an address, so a new
+//!   computer finds it ([`Client::add_email`], [`Client::remove_email`],
+//!   [`LoginError::WalletAccount`]);
 //! - strict sign-in and the approval one computer gives another
 //!   ([`Client::set_strict`], [`Client::approve`]);
 //! - a stand-in email login that runs in memory, for tests ([`mock`]).
@@ -47,6 +48,7 @@ mod code;
 mod hosted;
 pub mod mock;
 mod notice;
+mod refusal;
 mod wire;
 
 pub use client::{Client, Held, Joined, Verified};

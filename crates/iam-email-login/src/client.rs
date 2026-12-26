@@ -356,9 +356,15 @@ impl<'a> Client<'a> {
     /// later, a new code finds the account ([`LoginError::WalletAccount`])
     /// when it went through.
     ///
-    /// `update` answers false once the email login forgot the address: no
-    /// wallet owns the account any more, or its log grew too large to hand
-    /// to a new computer.
+    /// An account that has an address already changes it for this one,
+    /// and [`iam_account::Account::change_email`] records that.
+    ///
+    /// The email login keeps the newest log the account's computers sent,
+    /// and `log` must be it or newer, so a computer taken out in a log sent
+    /// there can add no address. A computer that takes another out sends
+    /// `update` at once. `update` answers false while it holds no address:
+    /// after [`Client::remove_email`], once no wallet owns the account, or
+    /// once its log grew too large to hand to a new computer.
     ///
     /// # Errors
     ///
@@ -385,6 +391,47 @@ impl<'a> Client<'a> {
         match self.ask(service, call, at)? {
             Answer::Registered => Ok(()),
             _ => Err(LoginError::BadAnswer),
+        }
+    }
+
+    /// A wallet account removes `email`, the address it added, so a code
+    /// to it finds no account any more. Returns true when this removed it,
+    /// and false when the email login holds no address for the account
+    /// (removed already: a lost answer asked again). Either way
+    /// [`iam_account::Account::remove_email`] records it here.
+    /// [`Client::update`] still keeps the email login's copy of the log
+    /// current afterwards.
+    ///
+    /// # Errors
+    ///
+    /// [`LoginError::NotOwnedByWallet`] when no wallet owns the identity,
+    /// and [`LoginError::NotThisAccount`] when this computer is not in the
+    /// account. `Refused(HasAccount)` when the email login holds another
+    /// address for it, which another computer changed it to, or it is an
+    /// email account: nothing was removed.
+    pub fn remove_email(
+        &self,
+        service: &mut dyn Service,
+        email: &Email,
+        log: &Log,
+        at: Timestamp,
+    ) -> Result<bool, LoginError> {
+        if owner_address(log.state()).is_none() {
+            return Err(LoginError::NotOwnedByWallet);
+        }
+        self.in_log(log)?;
+        if ahead(log.state().at, 0, at) {
+            return Err(LoginError::DatedAhead);
+        }
+        let call = Call::RemoveEmail {
+            email: email.as_str().to_string(),
+            log: log.entries().to_vec(),
+        };
+        match self.ask(service, call, at) {
+            Ok(Answer::Updated { managed: false }) => Ok(true),
+            Err(LoginError::Refused(crate::Refusal::NoAccount)) => Ok(false),
+            Ok(_) => Err(LoginError::BadAnswer),
+            Err(other) => Err(other),
         }
     }
 
