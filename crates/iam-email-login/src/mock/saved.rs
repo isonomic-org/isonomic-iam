@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 /// Version 2 adds the sign-ins under way, version 3 the addresses of
 /// wallet accounts. The earlier versions are still read.
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
 
 #[derive(Serialize, Deserialize)]
 enum Record {
@@ -81,6 +81,11 @@ enum Record {
         email: String,
         entries: usize,
     },
+    /// The key log a wallet account had when its address went. Its entries
+    /// follow, one record each.
+    WalletLog {
+        entries: usize,
+    },
     /// The last record. Without it the bytes were cut short.
     End,
 }
@@ -116,6 +121,19 @@ fn next(bytes: &[u8]) -> Result<Option<(Record, &[u8])>, Error> {
     }
     let (record, rest) = rest.split_at(len);
     Ok(Some((from_cbor(record)?, rest)))
+}
+
+/// The `count` key log entries that follow, one record each, and the rest.
+fn entries_after(mut bytes: &[u8], count: usize) -> Result<(Vec<Signed>, &[u8]), Error> {
+    let mut log = Vec::new();
+    for _ in 0..count {
+        let Some((Record::Entry(entry), after)) = next(bytes)? else {
+            return bad();
+        };
+        log.push(entry);
+        bytes = after;
+    }
+    Ok((log, bytes))
 }
 
 impl MockService {
@@ -213,6 +231,12 @@ impl MockService {
                 put(&Record::Entry(entry.clone()))?;
             }
         }
+        for log in self.wallet_logs.values() {
+            put(&Record::WalletLog { entries: log.len() })?;
+            for entry in log {
+                put(&Record::Entry(entry.clone()))?;
+            }
+        }
         put(&Record::End)?;
         Ok(out)
     }
@@ -249,14 +273,8 @@ impl MockService {
                     let_in,
                     entries,
                 } => {
-                    let mut log = Vec::new();
-                    for _ in 0..entries {
-                        let Some((Record::Entry(entry), after)) = next(rest)? else {
-                            return bad();
-                        };
-                        log.push(entry);
-                        rest = after;
-                    }
+                    let log;
+                    (log, rest) = entries_after(rest, entries)?;
                     let handle = mock.store.insert(&label, key).or_else(|_| bad())?;
                     let managed = StoredKey::open(mock.store.clone(), handle).or_else(|_| bad())?;
                     let state = replay(&log, CHECKS).or_else(|_| bad())?;
@@ -335,14 +353,8 @@ impl MockService {
                     }
                 }
                 Record::WalletEmail { email, entries } => {
-                    let mut log = Vec::new();
-                    for _ in 0..entries {
-                        let Some((Record::Entry(entry), after)) = next(rest)? else {
-                            return bad();
-                        };
-                        log.push(entry);
-                        rest = after;
-                    }
+                    let log;
+                    (log, rest) = entries_after(rest, entries)?;
                     let state = replay(&log, CHECKS).or_else(|_| bad())?;
                     let fits = id_eth::owner_address(&state).is_some()
                         && email == email.to_lowercase()
@@ -350,6 +362,19 @@ impl MockService {
                         && !mock.emails.contains_key(&email)
                         && !mock.accounts.contains_key(&state.id);
                     if !fits || mock.wallet_emails.insert(email, log).is_some() {
+                        return bad();
+                    }
+                }
+                Record::WalletLog { entries } => {
+                    let log;
+                    (log, rest) = entries_after(rest, entries)?;
+                    let state = replay(&log, CHECKS).or_else(|_| bad())?;
+                    let held = mock
+                        .wallet_emails
+                        .values()
+                        .any(|held| replay(held, CHECKS).is_ok_and(|s| s.id == state.id));
+                    let fits = id_eth::owner_address(&state).is_some() && !held;
+                    if !fits || mock.wallet_logs.insert(state.id, log).is_some() {
                         return bad();
                     }
                 }

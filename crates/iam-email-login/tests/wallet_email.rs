@@ -310,6 +310,23 @@ fn a_computer_taken_out_and_an_email_account_remove_nothing() {
     mock.set_now(T0 + 60);
     let (_, found) = found_wallet(&mut mock, &computer(&store, "e").device, &email(ADDRESS));
     assert_eq!(found.entries(), with_d.entries());
+
+    // The account sends the log without d, then removes its address. The
+    // log it had stays the one to continue, also after a restart, so d's
+    // old log adds no address of its own.
+    let cl = client(&c.device);
+    assert_eq!(cl.update(&mut mock, &with_d, &without_d, T0 + 60), Ok(true));
+    let removed = cl.remove_email(&mut mock, &email(ADDRESS), &without_d, T0 + 60);
+    assert_eq!(removed, Ok(true));
+    let mut mock = MockService::restore(&mock.save().expect("save"), T0 + 60).expect("restore");
+    let theirs = email("d@elsewhere.test");
+    let (challenge, _) = sign_in(&mut mock, &d.device, &theirs);
+    let asked = client(&d.device).add_email(&mut mock, &challenge, &with_d, T0 + 60);
+    assert_eq!(asked, refused(Refusal::NotAContinuation));
+    // The account itself adds one again.
+    let (challenge, _) = sign_in(&mut mock, &c.device, &email(ADDRESS));
+    cl.add_email(&mut mock, &challenge, &without_d, T0 + 60)
+        .expect("add again");
 }
 
 #[test]

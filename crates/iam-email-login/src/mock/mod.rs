@@ -101,6 +101,9 @@ pub struct MockService {
     seen: BTreeMap<Digest, Timestamp>,
     /// The addresses wallet accounts added, each with its key log.
     wallet_emails: BTreeMap<String, Vec<Signed>>,
+    /// The key log a wallet account had when its address went, which an
+    /// address it adds later must continue.
+    wallet_logs: BTreeMap<PrincipalId, Vec<Signed>>,
 }
 
 /// The room in an account's copy that only entries taking a computer out
@@ -155,6 +158,7 @@ impl MockService {
             outbox: Vec::new(),
             seen: BTreeMap::new(),
             wallet_emails: BTreeMap::new(),
+            wallet_logs: BTreeMap::new(),
         }
     }
 

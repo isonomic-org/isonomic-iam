@@ -56,13 +56,19 @@ impl MockService {
         }
         // An address the account had already is changed for this one. As
         // with every change, a computer that took another out sent `update`
-        // first, so the log held no longer names the one taken out.
+        // first, so the log held no longer names the one taken out. An
+        // account whose address went continues the log it had then.
         if let Some(old) = self.wallet_email_of(&state) {
             self.held_continued_by(&old, &log)?;
             self.drop_address(&old);
+        } else if let Some(last) = self.wallet_logs.get(&state.id) {
+            if log.len() < last.len() || !agree(last, &log) {
+                return refuse(Refusal::NotAContinuation);
+            }
         }
         // The challenge stays until it runs out, for a repeat; it lets no
         // computer in, as the address now finds a wallet account.
+        self.wallet_logs.remove(&state.id);
         self.wallet_emails.insert(email, log);
         Ok(Answer::Registered)
     }
@@ -111,8 +117,13 @@ impl MockService {
     /// whoever asked: a copy of a request that added it, from a computer in
     /// the account or one taken out, finds no code to add it again. Someone
     /// else who was about to sign in with the address asks for a new code.
+    /// The log it had is kept, for an address it adds later to continue.
     fn drop_address(&mut self, email: &str) {
-        self.wallet_emails.remove(email);
+        if let Some(log) = self.wallet_emails.remove(email) {
+            if let Ok(state) = replay(&log, CHECKS) {
+                self.wallet_logs.insert(state.id, log);
+            }
+        }
         self.forget(|_, pending| pending.email != email);
     }
 
