@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The address of a wallet account: kept so a new computer finds the
-//! account, with no managed key, so the code lets nobody in.
+//! account, with no managed key, so the code lets nobody in. A computer in
+//! the account changes it by adding another, and removes it.
 
 use super::{refuse, MockService, Stage};
 use crate::client::{agree, ahead, CHECKS};
@@ -49,15 +50,53 @@ impl MockService {
         }
         let taken = self.emails.contains_key(&email)
             || self.wallet_emails.contains_key(&email)
-            || self.accounts.contains_key(&state.id)
-            || self.wallet_email_of(&state).is_some();
+            || self.accounts.contains_key(&state.id);
         if taken {
             return refuse(Refusal::HasAccount);
+        }
+        // An address the account had already is changed for this one.
+        if let Some(old) = self.wallet_email_of(&state) {
+            self.held_continued_by(&old, &log)?;
+            self.wallet_emails.remove(&old);
         }
         // The challenge stays until it runs out, for a repeat; it lets no
         // computer in, as the address now finds a wallet account.
         self.wallet_emails.insert(email, log);
         Ok(Answer::Registered)
+    }
+
+    /// A computer in a wallet account removes its address, and with it any
+    /// code asked for it, so a copy of an earlier request cannot bring it
+    /// back. Removing an address the account has no more answers the same,
+    /// for a computer that did not get the answer.
+    pub(super) fn remove_email(
+        &mut self,
+        log: Vec<Signed>,
+        device: &PublicKey,
+    ) -> Result<Answer, Refusal> {
+        let state = replay(&log, CHECKS).map_err(|_| Refusal::BadLog)?;
+        let Some(email) = self.wallet_email_of(&state) else {
+            if !state.keys.contains_key(device) {
+                return refuse(Refusal::NotAComputer);
+            }
+            return Ok(Answer::Updated { managed: false });
+        };
+        let old = self.held_continued_by(&email, &log)?;
+        if !state.keys.contains_key(device) && !old.keys.contains_key(device) {
+            return refuse(Refusal::NotAComputer);
+        }
+        self.wallet_emails.remove(&email);
+        self.forget(|_, pending| pending.email != email);
+        Ok(Answer::Updated { managed: false })
+    }
+
+    /// The log held for `email`, which `log` must be or continue.
+    fn held_continued_by(&self, email: &str, log: &[Signed]) -> Result<State, Refusal> {
+        let held = &self.wallet_emails[email];
+        if log.len() < held.len() || !agree(held, log) {
+            return refuse(Refusal::NotAContinuation);
+        }
+        replay(held, CHECKS).map_err(|_| Refusal::BadLog)
     }
 
     /// The address a wallet account added, if any.
@@ -77,11 +116,7 @@ impl MockService {
     ) -> Result<Answer, Refusal> {
         let state = replay(&log, CHECKS).map_err(|_| Refusal::BadLog)?;
         let email = self.wallet_email_of(&state).ok_or(Refusal::NoAccount)?;
-        let held = self.wallet_emails[&email].clone();
-        if log.len() < held.len() || !agree(&held, &log) {
-            return refuse(Refusal::NotAContinuation);
-        }
-        let old = owned(&held)?;
+        let old = self.held_continued_by(&email, &log)?;
         if !state.keys.contains_key(device) && !old.keys.contains_key(device) {
             return refuse(Refusal::NotAComputer);
         }

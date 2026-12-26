@@ -73,6 +73,9 @@ fn calls(log: &Log, approval: &Signed) -> Vec<Call> {
             challenge: c,
             log: log.entries().to_vec(),
         },
+        Call::RemoveEmail {
+            log: log.entries().to_vec(),
+        },
     ];
     for call in &all {
         match call {
@@ -84,7 +87,8 @@ fn calls(log: &Log, approval: &Signed) -> Vec<Call> {
             | Call::Fetch { .. }
             | Call::Update { .. }
             | Call::SetStrict { .. }
-            | Call::AddEmail { .. } => {}
+            | Call::AddEmail { .. }
+            | Call::RemoveEmail { .. } => {}
         }
     }
     all

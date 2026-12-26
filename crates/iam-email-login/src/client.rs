@@ -356,6 +356,10 @@ impl<'a> Client<'a> {
     /// later, a new code finds the account ([`LoginError::WalletAccount`])
     /// when it went through.
     ///
+    /// An account that has an address already changes it for this one,
+    /// and [`iam_account::Account::change_email`] records that. `log` must
+    /// then be the log the email login holds, or newer.
+    ///
     /// `update` answers false once the email login forgot the address: no
     /// wallet owns the account any more, or its log grew too large to hand
     /// to a new computer.
@@ -384,6 +388,30 @@ impl<'a> Client<'a> {
         };
         match self.ask(service, call, at)? {
             Answer::Registered => Ok(()),
+            _ => Err(LoginError::BadAnswer),
+        }
+    }
+
+    /// A wallet account removes the address it added, so a code to it
+    /// finds no account any more. Afterwards
+    /// [`iam_account::Account::remove_email`] records it here. If the
+    /// answer was lost, ask again: removing twice changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`LoginError::NotThisAccount`] when this computer is not in it.
+    pub fn remove_email(
+        &self,
+        service: &mut dyn Service,
+        log: &Log,
+        at: Timestamp,
+    ) -> Result<(), LoginError> {
+        self.in_log(log)?;
+        let call = Call::RemoveEmail {
+            log: log.entries().to_vec(),
+        };
+        match self.ask(service, call, at)? {
+            Answer::Updated { managed: false } => Ok(()),
             _ => Err(LoginError::BadAnswer),
         }
     }

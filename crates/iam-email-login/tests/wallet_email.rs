@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! A wallet account adds an email address: a new computer then finds the
-//! account with a code, and the wallet lets it in.
+//! account with a code, and the wallet lets it in. It can change the
+//! address, and remove it.
 
 mod common;
 
@@ -83,7 +84,7 @@ fn a_new_computer_finds_the_wallet_account_and_is_not_let_in() {
 }
 
 #[test]
-fn only_a_wallet_account_with_no_address_adds_a_free_one() {
+fn only_a_wallet_account_adds_a_free_address() {
     let mut mock = MockService::new(T0);
     let store = store();
     let c = computer(&store, "c");
@@ -116,15 +117,68 @@ fn only_a_wallet_account_with_no_address_adds_a_free_one() {
     first_sign_in(&mut mock, "taken@home.test");
     let (challenge, _) = sign_in(&mut mock, &c.device, &email("taken@home.test"));
     assert!(cl.add_email(&mut mock, &challenge, &log, T0).is_err());
+}
 
-    // A second address for the same account.
-    mock.set_now(T0 + 60);
+#[test]
+fn a_wallet_account_changes_its_address_and_removes_it() {
+    let mut mock = MockService::new(T0);
+    let store = store();
+    let c = computer(&store, "c");
+    let (log, r2) = wallet_account(&store, &c);
+    let cl = client(&c.device);
+    let mail = email(ADDRESS);
     let (challenge, _) = sign_in(&mut mock, &c.device, &mail);
-    cl.add_email(&mut mock, &challenge, &log, T0 + 60)
-        .expect("add");
-    let (challenge, _) = sign_in(&mut mock, &c.device, &email("second@home.test"));
-    let asked = cl.add_email(&mut mock, &challenge, &log, T0 + 60);
-    assert_eq!(asked, refused(Refusal::HasAccount));
+    cl.add_email(&mut mock, &challenge, &log, T0).expect("add");
+
+    // A second address takes the place of the first, once its code is in.
+    mock.set_now(T0 + 60);
+    let second = email("second@home.test");
+    let (for_second, _) = sign_in(&mut mock, &c.device, &second);
+    cl.add_email(&mut mock, &for_second, &log, T0 + 60)
+        .expect("change");
+    let (_, found) = sign_in(&mut mock, &computer(&store, "a").device, &mail);
+    assert!(matches!(found, Verified::NoAccount));
+    let (_, found) = found_wallet(&mut mock, &computer(&store, "b").device, &second);
+    assert_eq!(found.entries(), log.entries());
+
+    // A change needs the log the email login holds, or a newer one.
+    let mut longer = log.clone();
+    longer
+        .append(
+            vec![],
+            vec![dev(&key(&store, "r3"))],
+            T0,
+            &r2,
+            &[&EthBinding],
+        )
+        .expect("rotate");
+    assert_eq!(cl.update(&mut mock, &log, &longer, T0 + 60), Ok(true));
+    mock.set_now(T0 + 120);
+    let third = email("third@home.test");
+    let (challenge, _) = sign_in(&mut mock, &c.device, &third);
+    let asked = cl.add_email(&mut mock, &challenge, &log, T0 + 120);
+    assert_eq!(asked, refused(Refusal::NotAContinuation));
+
+    // Only a computer in the account removes it; twice changes nothing.
+    let other = computer(&store, "other");
+    let asked = client(&other.device).remove_email(&mut mock, &longer, T0 + 120);
+    assert_eq!(asked, Err(LoginError::NotThisAccount));
+    assert_eq!(
+        cl.remove_email(&mut mock, &log, T0 + 120),
+        refused(Refusal::NotAContinuation)
+    );
+    cl.remove_email(&mut mock, &longer, T0 + 120)
+        .expect("remove");
+    cl.remove_email(&mut mock, &longer, T0 + 120)
+        .expect("again");
+    // The code that added the removed address went with it, so it cannot
+    // bring it back, and a code to it finds nothing, after a restart too.
+    let asked = cl.add_email(&mut mock, &for_second, &longer, T0 + 120);
+    assert_eq!(asked, refused(Refusal::NoChallenge));
+    let mut mock = MockService::restore(&mock.save().expect("save"), T0 + 120).expect("restore");
+    mock.set_now(T0 + 180);
+    let (_, found) = sign_in(&mut mock, &computer(&store, "d").device, &second);
+    assert!(matches!(found, Verified::NoAccount));
 }
 
 #[test]

@@ -171,6 +171,7 @@ fn path(request: &[u8]) -> Option<String> {
         Call::Join { .. } => "/v1/signin/admissions".into(),
         Call::SetStrict { .. } => "/v1/signin/settings".into(),
         Call::AddEmail { .. } => "/v1/signin/wallet-emails".into(),
+        Call::RemoveEmail { .. } => "/v1/signin/wallet-emails/removals".into(),
         Call::Fetch { id } => format!("/v1/logs/{}", part(id.as_str())?),
         Call::Update { log } => {
             let state = replay(&log, &[&EthBinding]).ok()?;
