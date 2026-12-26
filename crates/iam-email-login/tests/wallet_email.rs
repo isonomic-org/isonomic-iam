@@ -163,12 +163,16 @@ fn a_wallet_account_changes_its_address_and_removes_it() {
     assert_eq!(asked, Err(LoginError::NotThisAccount));
     assert_eq!(
         cl.remove_email(&mut mock, &second, &log, T0 + 120),
-        refused(Refusal::NotAContinuation)
+        Err(LoginError::Refused(Refusal::NotAContinuation))
     );
-    cl.remove_email(&mut mock, &second, &longer, T0 + 120)
-        .expect("remove");
-    cl.remove_email(&mut mock, &second, &longer, T0 + 120)
-        .expect("again");
+    assert_eq!(
+        cl.remove_email(&mut mock, &second, &longer, T0 + 120),
+        Ok(true)
+    );
+    assert_eq!(
+        cl.remove_email(&mut mock, &second, &longer, T0 + 120),
+        Ok(false)
+    );
     // The email login keeps no copy any more.
     let asked = cl.update(&mut mock, &longer, &longer, T0 + 120);
     assert_eq!(asked, Err(LoginError::Refused(Refusal::NoAccount)));
@@ -324,14 +328,13 @@ fn a_removal_names_its_address_and_leaves_others_codes() {
     let theirs = theirs.expect("begin");
 
     // Removing another address changes nothing.
-    cl.remove_email(&mut mock, &email("old@home.test"), &log, T0)
-        .expect("nothing to remove");
+    let asked = cl.remove_email(&mut mock, &email("old@home.test"), &log, T0);
+    assert_eq!(asked, Ok(false));
     mock.set_now(T0 + 60);
     let (_, found) = found_wallet(&mut mock, &computer(&store, "a").device, &mail);
     assert_eq!(found.entries(), log.entries());
 
-    cl.remove_email(&mut mock, &mail, &log, T0 + 60)
-        .expect("remove");
+    assert_eq!(cl.remove_email(&mut mock, &mail, &log, T0 + 60), Ok(true));
     // The stranger's code is still open.
     let code = mock.last_code(&mail).expect("code");
     let verified = client(&stranger.device).verify(&mut mock, &theirs, &code, T0 + 60);

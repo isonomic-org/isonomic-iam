@@ -54,7 +54,9 @@ impl MockService {
         if taken {
             return refuse(Refusal::HasAccount);
         }
-        // An address the account had already is changed for this one.
+        // An address the account had already is changed for this one. As
+        // with every change, a computer that took another out sent `update`
+        // first, so the log held no longer names the one taken out.
         if let Some(old) = self.wallet_email_of(&state) {
             self.held_continued_by(&old, &log)?;
             self.drop_address(&old, &state);
@@ -67,8 +69,8 @@ impl MockService {
 
     /// A computer in a wallet account removes its address, and with it any
     /// code asked for it, so a copy of an earlier request cannot bring it
-    /// back. Removing an address a wallet account has no more answers the
-    /// same, for a computer that did not get the answer.
+    /// back. An address the account does not have (any more) is answered
+    /// with `NoAccount`, and nothing changes.
     pub(super) fn remove_email(
         &mut self,
         email: &str,
@@ -90,7 +92,7 @@ impl MockService {
         }
         let held = self.wallet_email_of(&state);
         let Some(email) = held.filter(|held| held == &email.to_lowercase()) else {
-            return Ok(Answer::Updated { managed: false });
+            return refuse(Refusal::NoAccount);
         };
         let old = self.held_continued_by(&email, &log)?;
         if ahead(state.at, old.at, self.now) {

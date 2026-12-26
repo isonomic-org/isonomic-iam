@@ -166,9 +166,9 @@ pub enum Call {
     },
     /// A wallet account removes `email` if it is still its address: `log`
     /// is its key log, as held or newer, and a computer in it asks. Once the
-    /// account has another address or none, the answer is the same and
-    /// nothing changes, so asking again after a lost answer never removes
-    /// an address added since.
+    /// account has another address or none, the answer is
+    /// [`Refusal::NoAccount`] and nothing changes, so asking again after a
+    /// lost answer never removes an address added since.
     #[serde(rename = "remove-email")]
     RemoveEmail {
         #[serde(rename = "e")]

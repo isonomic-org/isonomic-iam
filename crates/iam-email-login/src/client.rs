@@ -393,15 +393,16 @@ impl<'a> Client<'a> {
     }
 
     /// A wallet account removes `email`, the address it added, so a code
-    /// to it finds no account any more. `Ok` means the email login no
-    /// longer holds `email` for the account: if another computer had
-    /// changed the address since, nothing changes, and reading the account
-    /// shows its address. A computer that takes another out of the account
-    /// sends [`Client::update`] first, as with every change of its log. Afterwards
-    /// [`iam_account::Account::remove_email`] records it here, and
-    /// [`Client::update`] is not called for the account, since the email
-    /// login keeps no copy of it. If the answer was lost, ask again:
-    /// removing twice changes nothing.
+    /// to it finds no account any more. Returns true when this removed it,
+    /// and false when the email login did not hold it: removed already (a
+    /// lost answer asked again), or changed for another address by another
+    /// computer, which reading the account shows. Either way the email
+    /// login no longer holds `email`, and
+    /// [`iam_account::Account::remove_email`] records that here when the
+    /// account has no other address. [`Client::update`] is then not called
+    /// for the account: the email login keeps no copy of it. A computer
+    /// that takes another out of the account sends `update` first, as with
+    /// every change of its log.
     ///
     /// # Errors
     ///
@@ -414,7 +415,7 @@ impl<'a> Client<'a> {
         email: &Email,
         log: &Log,
         at: Timestamp,
-    ) -> Result<(), LoginError> {
+    ) -> Result<bool, LoginError> {
         if owner_address(log.state()).is_none() {
             return Err(LoginError::NotOwnedByWallet);
         }
@@ -426,9 +427,11 @@ impl<'a> Client<'a> {
             email: email.as_str().to_string(),
             log: log.entries().to_vec(),
         };
-        match self.ask(service, call, at)? {
-            Answer::Updated { managed: false } => Ok(()),
-            _ => Err(LoginError::BadAnswer),
+        match self.ask(service, call, at) {
+            Ok(Answer::Updated { managed: false }) => Ok(true),
+            Err(LoginError::Refused(crate::Refusal::NoAccount)) => Ok(false),
+            Ok(_) => Err(LoginError::BadAnswer),
+            Err(other) => Err(other),
         }
     }
 
