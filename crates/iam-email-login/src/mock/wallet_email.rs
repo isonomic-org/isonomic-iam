@@ -123,7 +123,15 @@ impl MockService {
         device: &PublicKey,
     ) -> Result<Answer, Refusal> {
         let state = replay(&log, CHECKS).map_err(|_| Refusal::BadLog)?;
-        let email = self.wallet_email_of(&state).ok_or(Refusal::NoAccount)?;
+        let Some(email) = self.wallet_email_of(&state) else {
+            // A wallet account whose address was removed or forgotten: the
+            // email login keeps nothing of it, as `update` is told.
+            let wallet = owner_address(&state).is_some();
+            if wallet && state.keys.contains_key(device) {
+                return Ok(Answer::Updated { managed: false });
+            }
+            return refuse(Refusal::NoAccount);
+        };
         let old = self.held_continued_by(&email, &log)?;
         if !state.keys.contains_key(device) && !old.keys.contains_key(device) {
             return refuse(Refusal::NotAComputer);

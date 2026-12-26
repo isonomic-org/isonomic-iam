@@ -146,14 +146,9 @@ fn a_wallet_account_changes_its_address_and_removes_it() {
 
     // A change needs the log the email login holds, or a newer one.
     let mut longer = log.clone();
+    let r3 = key(&store, "r3");
     longer
-        .append(
-            vec![],
-            vec![dev(&key(&store, "r3"))],
-            T0,
-            &r2,
-            &[&EthBinding],
-        )
+        .append(vec![], vec![dev(&r3)], T0, &r2, &[&EthBinding])
         .expect("rotate");
     assert_eq!(cl.update(&mut mock, &log, &longer, T0 + 60), Ok(true));
     mock.set_now(T0 + 120);
@@ -174,6 +169,18 @@ fn a_wallet_account_changes_its_address_and_removes_it() {
         .expect("remove");
     cl.remove_email(&mut mock, &longer, T0 + 120)
         .expect("again");
+    // Keeping the copy current answers that the email login keeps none.
+    let mut newer = longer.clone();
+    newer
+        .append(
+            vec![],
+            vec![dev(&key(&store, "r5"))],
+            T0,
+            &r3,
+            &[&EthBinding],
+        )
+        .expect("rotate");
+    assert_eq!(cl.update(&mut mock, &longer, &newer, T0 + 120), Ok(false));
     // The code that added the removed address went with it, so it cannot
     // bring it back, and a code to it finds nothing, after a restart too.
     let asked = cl.add_email(&mut mock, &for_second, &longer, T0 + 120);
