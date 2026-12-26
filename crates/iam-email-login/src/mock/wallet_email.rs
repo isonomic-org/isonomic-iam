@@ -87,18 +87,23 @@ impl MockService {
         if ahead(state.at, 0, self.now) {
             return refuse(Refusal::Clock);
         }
+        // An email account signs in with its address: it keeps it.
         if self.accounts.contains_key(&state.id) {
-            return refuse(Refusal::NoAccount);
+            return refuse(Refusal::HasAccount);
         }
-        let held = self.wallet_email_of(&state);
-        let Some(email) = held.filter(|held| held == &email.to_lowercase()) else {
+        let Some(held) = self.wallet_email_of(&state) else {
             return refuse(Refusal::NoAccount);
         };
-        let old = self.held_continued_by(&email, &log)?;
+        // The log is checked before the address, so a wrong guess and a
+        // right one with an old log are told apart by nothing.
+        let old = self.held_continued_by(&held, &log)?;
         if ahead(state.at, old.at, self.now) {
             return refuse(Refusal::Clock);
         }
-        self.drop_address(&email);
+        if held != email.to_lowercase() {
+            return refuse(Refusal::NoAccount);
+        }
+        self.drop_address(&held);
         Ok(Answer::Updated { managed: false })
     }
 
