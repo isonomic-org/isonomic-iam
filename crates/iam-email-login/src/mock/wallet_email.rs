@@ -43,10 +43,15 @@ impl MockService {
         self.emails.contains_key(email)
             || self.wallet_with(email).is_some()
             || self.accounts.contains_key(id)
-            || self
-                .wallets
-                .get(id)
-                .is_some_and(|wallet| wallet.email.is_some())
+    }
+
+    /// A wallet account no wallet owns any more becomes an email account:
+    /// the address it had, and every code for it, go.
+    pub(super) fn release(&mut self, id: &PrincipalId) {
+        let wallet = self.wallets.remove(id);
+        if let Some(gone) = wallet.and_then(|wallet| wallet.email) {
+            self.forget(|_, pending| pending.email != gone);
+        }
     }
 
     /// The address the account keeps with `log` as its newest: none once
@@ -119,14 +124,20 @@ impl MockService {
             return refuse(Refusal::NotVerified);
         }
         let email = pending.email.clone();
+        // Sent again, by a computer that did not get the answer, maybe with
+        // a log another computer has sent a longer one of since. It changes
+        // nothing.
+        let state = replay(&log, CHECKS).map_err(|_| Refusal::BadLog)?;
+        let held = self.wallets.get(&state.id).and_then(|w| w.email.as_ref());
+        if held == Some(&email) && state.keys.contains_key(device) {
+            return Ok(Answer::Registered);
+        }
         let state = self.newest(&log, device)?;
         if large(&log) {
             return refuse(Refusal::TooLarge);
         }
-        let holder = self.wallet_with(&email).map(|wallet| &wallet.log);
-        let ours = holder.is_some_and(|held| replay(held, CHECKS).is_ok_and(|s| s.id == state.id));
         let taken = self.emails.contains_key(&email)
-            || (holder.is_some() && !ours)
+            || self.wallet_with(&email).is_some()
             || self.accounts.contains_key(&state.id);
         if taken {
             return refuse(Refusal::HasAccount);

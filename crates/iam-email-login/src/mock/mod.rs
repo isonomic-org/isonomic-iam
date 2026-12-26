@@ -417,9 +417,7 @@ impl MockService {
             return refuse(Refusal::NotVerified);
         };
         self.left.remove(&id);
-        // A wallet account it was, with no address now, is an email
-        // account from here on.
-        self.wallets.remove(&id);
+        self.release(&id);
         self.emails.insert(pending.email.clone(), id.clone());
         self.accounts.insert(
             id,

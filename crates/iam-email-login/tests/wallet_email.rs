@@ -202,6 +202,10 @@ fn the_email_login_keeps_the_wallet_accounts_log_current() {
         .append(vec![], vec![dev(&r3)], T0, &r2, &[&EthBinding])
         .expect("rotate");
     assert_eq!(cl.update(&mut mock, &log, &longer, T0), Ok(true));
+    // A lost answer asked again with the log from before is answered the
+    // same, and changes nothing.
+    cl.add_email(&mut mock, &challenge, &log, T0)
+        .expect("again");
     // An older log does not come back.
     let asked = cl.update(&mut mock, &log, &log, T0);
     assert_eq!(asked, Err(LoginError::Refused(Refusal::NotAContinuation)));
