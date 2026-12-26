@@ -228,7 +228,7 @@ impl MockService {
             Call::Update { log } => self.update(log, &device),
             Call::SetStrict { id, on } => self.set_strict(&id, on, &device),
             Call::AddEmail { challenge, log } => self.add_email(challenge, log, &device),
-            Call::RemoveEmail { log } => self.remove_email(log, &device),
+            Call::RemoveEmail { email, log } => self.remove_email(&email, log, &device),
         }
     }
 

@@ -392,8 +392,9 @@ impl<'a> Client<'a> {
         }
     }
 
-    /// A wallet account removes the address it added, so a code to it
-    /// finds no account any more. Afterwards
+    /// A wallet account removes `email`, the address it added, so a code
+    /// to it finds no account any more. If the account has another address
+    /// by then, or none, nothing changes. Afterwards
     /// [`iam_account::Account::remove_email`] records it here, and
     /// [`Client::update`] is not called for the account, since the email
     /// login keeps no copy of it. If the answer was lost, ask again:
@@ -407,6 +408,7 @@ impl<'a> Client<'a> {
     pub fn remove_email(
         &self,
         service: &mut dyn Service,
+        email: &Email,
         log: &Log,
         at: Timestamp,
     ) -> Result<(), LoginError> {
@@ -418,6 +420,7 @@ impl<'a> Client<'a> {
             return Err(LoginError::DatedAhead);
         }
         let call = Call::RemoveEmail {
+            email: email.as_str().to_string(),
             log: log.entries().to_vec(),
         };
         match self.ask(service, call, at)? {

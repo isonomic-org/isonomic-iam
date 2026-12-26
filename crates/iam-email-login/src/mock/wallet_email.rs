@@ -57,7 +57,7 @@ impl MockService {
         // An address the account had already is changed for this one.
         if let Some(old) = self.wallet_email_of(&state) {
             self.held_continued_by(&old, &log)?;
-            self.drop_address(&old);
+            self.drop_address(&old, &state);
         }
         // The challenge stays until it runs out, for a repeat; it lets no
         // computer in, as the address now finds a wallet account.
@@ -71,6 +71,7 @@ impl MockService {
     /// same, for a computer that did not get the answer.
     pub(super) fn remove_email(
         &mut self,
+        email: &str,
         log: Vec<Signed>,
         device: &PublicKey,
     ) -> Result<Answer, Refusal> {
@@ -86,22 +87,27 @@ impl MockService {
         if self.accounts.contains_key(&state.id) {
             return refuse(Refusal::NoAccount);
         }
-        let Some(email) = self.wallet_email_of(&state) else {
+        let held = self.wallet_email_of(&state);
+        let Some(email) = held.filter(|held| held == &email.to_lowercase()) else {
             return Ok(Answer::Updated { managed: false });
         };
         let old = self.held_continued_by(&email, &log)?;
         if ahead(state.at, old.at, self.now) {
             return refuse(Refusal::Clock);
         }
-        self.drop_address(&email);
+        self.drop_address(&email, &state);
         Ok(Answer::Updated { managed: false })
     }
 
-    /// Forgets an address the account had, and every code open for it, so
-    /// a copy of the request that added it finds no code to add it again.
-    fn drop_address(&mut self, email: &str) {
+    /// Forgets an address the account had, and the codes its computers
+    /// have open for it, so a copy of the request that added it finds no
+    /// code to add it again. Anyone else's code for it stays.
+    fn drop_address(&mut self, email: &str, account: &State) {
         self.wallet_emails.remove(email);
-        self.forget(|_, pending| pending.email != email);
+        let theirs = |pending: &super::Pending| {
+            pending.email == email && account.keys.contains_key(&pending.device)
+        };
+        self.forget(|_, pending| !theirs(pending));
     }
 
     /// The log held for `email`, which `log` must be or continue.
