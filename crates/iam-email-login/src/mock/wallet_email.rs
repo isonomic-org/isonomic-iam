@@ -126,11 +126,15 @@ impl MockService {
         let Some(email) = self.wallet_email_of(&state) else {
             // A wallet account whose address was removed or forgotten: the
             // email login keeps nothing of it, as `update` is told.
+            // `update` then answers false: no managed key is held for it.
             let wallet = owner_address(&state).is_some();
-            if wallet && state.keys.contains_key(device) {
-                return Ok(Answer::Updated { managed: false });
+            if !wallet || !state.keys.contains_key(device) {
+                return refuse(Refusal::NoAccount);
             }
-            return refuse(Refusal::NoAccount);
+            if ahead(state.at, 0, self.now) {
+                return refuse(Refusal::Clock);
+            }
+            return Ok(Answer::Updated { managed: false });
         };
         let old = self.held_continued_by(&email, &log)?;
         if !state.keys.contains_key(device) && !old.keys.contains_key(device) {
