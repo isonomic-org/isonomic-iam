@@ -13,14 +13,17 @@
 //!   brings a log that contains it, or an entry under a recovery key
 //!   follows it. The second is not the one that brought it first, not one
 //!   it takes out, and was current here [`CONFIRM_AFTER_SECS`] before the
-//!   entry was first held, by the reader's clock: a computer the first
-//!   one just added cannot confirm it. Each computer has one held entry at
+//!   entry was first held, by the reader's clock, counted for the first
+//!   log's computers from when it was taken: a computer the first one just
+//!   added cannot confirm it. Each computer has one held entry at
 //!   most, a newer one replacing it; [`MAX_HELD`] at once.
 //! - A log that parts from the applied one is a fork, and so is an entry
 //!   that competes with a held one. The first branch is kept, and nothing
 //!   moves until an entry under a recovery key arrives: on a branch the
 //!   applied log has none on since they parted, the branch replaces it; on
-//!   the applied log, the fork ends.
+//!   the applied log, the fork ends. A branch from before a recovery entry
+//!   the applied log has is refused: that entry settled the place.
+//! - A computer that takes itself out brings nothing after that entry.
 //! - An entry dated further ahead than [`crate::clock`] allows is refused.
 //!
 //! Every entry is verified as [`super::replay`] does.
@@ -28,7 +31,7 @@
 use super::{committed_role, BindingCheck, Entry, LogError, Role, State, DOMAIN, MAX_ENTRIES};
 use crate::{clock, from_cbor, to_cbor, Digest, Error, PublicKey, Signed, Timestamp};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The most entries held at once.
 pub const MAX_HELD: usize = 8;
@@ -90,6 +93,9 @@ pub enum OfferError {
     NotRecovery,
     /// The log is forked: only an entry under a recovery key moves it.
     Frozen,
+    /// They part from the applied log before an entry under a recovery key
+    /// that it has, which settled that place.
+    Superseded,
     /// [`MAX_HELD`] entries are held already.
     TooManyHeld,
     /// The entry at this position is dated too far ahead.
@@ -226,7 +232,7 @@ pub struct HeldLog {
     /// Always the state of `applied`.
     state: State,
     /// When each current signing key became current here, by the reader's
-    /// clock; 0 for those of the first log taken.
+    /// clock; those of the first log taken from when it was taken.
     since: BTreeMap<PublicKey, Timestamp>,
 }
 
@@ -240,7 +246,8 @@ impl HeldLog {
     ) -> Result<Self, OfferError> {
         let (state, steps) = walk(log, checks)?;
         dated(&steps, 0, now)?;
-        let since = state.keys.keys().map(|k| (k.clone(), 0)).collect();
+        // Nothing says how long the first log's computers have been in it.
+        let since = state.keys.keys().map(|k| (k.clone(), now)).collect();
         Ok(HeldLog {
             applied: log.to_vec(),
             held: Vec::new(),
@@ -384,6 +391,10 @@ impl HeldLog {
             self.applied.push(signed.clone());
             self.held.clear();
             self.settle(now);
+            // A computer that took itself out brings nothing after.
+            if !self.state.keys.contains_key(by) {
+                break;
+            }
         }
         Ok(Outcome::Advanced)
     }
@@ -430,7 +441,10 @@ impl HeldLog {
     fn branch(&mut self, offered: &Offered<'_>, at: usize) -> Result<Outcome, OfferError> {
         let (chain, recovery) = (offered.chain, offered.recovery);
         let (_, ours) = walk(&self.applied, offered.checks)?;
-        if recovery.is_some() && past_recovery(&ours, at).is_none() {
+        if past_recovery(&ours, at).is_some() {
+            return Err(OfferError::Superseded);
+        }
+        if recovery.is_some() {
             return match self.follow(offered, at)? {
                 Outcome::Held(id) => Ok(Outcome::Held(id)),
                 _ => Ok(Outcome::Switched),
@@ -487,7 +501,10 @@ impl HeldLog {
         });
         let since: BTreeMap<PublicKey, Timestamp> = stored.since.into_iter().collect();
         let keys_fit = since.keys().eq(held_log.state.keys.keys());
-        if stored.held.len() > MAX_HELD || !fork_fits || !keys_fit {
+        let bringers: BTreeSet<Digest> = stored.held.iter().map(|h| h.by).collect();
+        let current: BTreeSet<Digest> = since.keys().map(PublicKey::fingerprint).collect();
+        let held_fits = bringers.len() == stored.held.len() && bringers.is_subset(&current);
+        if stored.held.len() > MAX_HELD || !fork_fits || !keys_fit || !held_fits {
             return Err(LogError::Malformed(0).into());
         }
         let restored = HeldLog {

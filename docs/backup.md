@@ -66,7 +66,8 @@ what each offer led to (`Outcome`, or `OfferError` with nothing changed):
   computer brings it. The second is not the one that brought it first,
   nor one it takes out, and was current there 48 hours
   (`CONFIRM_AFTER_SECS`) before the entry was first held, by the
-  service's clock, so a computer the first one has just added cannot
+  service's clock (for the first log's computers, from when it was
+  taken), so a computer the first one has just added cannot
   confirm it. A computer that takes out or rekeys only its own key is not
   held. An entry under a recovery key after it settles it. Each computer
   has one held entry at most, a newer one replacing it; at most
@@ -76,8 +77,10 @@ what each offer led to (`Outcome`, or `OfferError` with nothing changed):
   branch is kept and nothing moves until an entry under a recovery key
   arrives. On a branch where the applied log has none since they parted,
   it replaces the log; on the applied log, the fork ends.
-- After a recovery entry that takes it out, a computer brings nothing more:
-  the entries after it are dropped.
+- A branch that parts before a recovery entry the applied log has is
+  refused (`Superseded`): that entry settled the place.
+- After an entry that takes it out, under a recovery key or its own, a
+  computer brings nothing more: the entries after it are dropped.
 - An entry dated too far ahead (`clock::ahead`) is refused.
 
 `to_bytes` and `from_bytes` store it; `from_bytes` verifies everything

@@ -47,6 +47,7 @@ fn written(result: &Result<Outcome, OfferError>) -> String {
         Err(OfferError::Gap) => "gap".into(),
         Err(OfferError::NotRecovery) => "not-recovery".into(),
         Err(OfferError::Frozen) => "frozen".into(),
+        Err(OfferError::Superseded) => "superseded".into(),
         Err(OfferError::TooManyHeld) => "too-many-held".into(),
         Err(OfferError::Ahead(at)) => format!("ahead-{at}"),
         Err(OfferError::Log(e)) => format!("log-{e:?}"),
@@ -132,9 +133,10 @@ fn moving_an_agent_to_another_owner_waits_for_a_second_computer() {
         .append(moved, next(2, 0), T, &key(1), &[])
         .expect("moved");
     let offered = &agent.entries()[1..];
-    let first = held.offer(offered, Some(&a), T, &[]);
+    let later = T + CONFIRM_AFTER_SECS;
+    let first = held.offer(offered, Some(&a), later, &[]);
     assert!(matches!(first, Ok(Outcome::Held(_))), "{first:?}");
-    let second = held.offer(offered, Some(&computer("b").public_key()), T, &[]);
+    let second = held.offer(offered, Some(&computer("b").public_key()), later, &[]);
     assert_eq!(second, Ok(Outcome::Advanced));
 }
 
@@ -181,6 +183,7 @@ fn write_vectors() {
         ("drop4", "wide3", vec![], next(6, 0), 2, 4),
         ("after-recovery4", "recovery3", vec![], next(6, 1), 2, 4),
         ("cut-after-d4", "add-d3", remove("c"), next(6, 0), 2, 4),
+        ("cutb-after-cut4", "cut3", remove("b"), next(6, 0), 2, 4),
     ];
     let mut named: Vec<(&str, Signed)> = ["e0", "e1", "e2"]
         .into_iter()
@@ -205,6 +208,7 @@ fn write_vectors() {
     out += &SCENARIOS
         .replace("LATER", &later)
         .replace("DAYS", &days)
+        .replace("TWICE", &(T + 2 * CONFIRM_AFTER_SECS).to_string())
         .replace("NOW", &T.to_string());
     std::fs::write(path(), out).expect("write");
 }
@@ -223,7 +227,8 @@ const HEADER: &str = "\
 # encryption key (65 bytes of 9), add-d3 adds computer d (103). At 4: plain4 follows plain3, other4
 # follows other3 under the recovery key, after-cut4 follows cut3 under it,
 # drop4 follows wide3 and leaves out seed 9, after-recovery4 follows
-# recovery3, cut-after-d4 follows add-d3 and takes c out.
+# recovery3, cut-after-d4 follows add-d3 and takes c out, cutb-after-cut4
+# follows cut3 and takes b out.
 #
 # open NAMES TIME: a held log takes these entries, the reader's clock at TIME.
 # offer NAMES BY TIME OUTCOME APPLIED: entries offered, brought by computer
@@ -243,12 +248,16 @@ offer plain4 b NOW advanced 5
 # Taking a computer out waits for a second one, not the first. The one
 # taken out may agree to it.
 open e0,e1,e2 NOW
-offer cut3 a NOW held 3
-offer cut3 a NOW held 3
-offer cut3 b NOW advanced 4
+offer cut3 a DAYS held 3
+offer cut3 a DAYS held 3
+offer cut3 b DAYS advanced 4
 open e0,e1,e2 NOW
-offer cut3 a NOW held 3
-offer cut3 c NOW advanced 4
+offer cut3 a DAYS held 3
+offer cut3 c DAYS advanced 4
+
+# A computer that takes itself out brings nothing after it.
+open e0,e1,e2 NOW
+offer cut3,cutb-after-cut4 c NOW advanced 4
 
 # A recovery key after the held entry settles it.
 open e0,e1,e2 NOW
@@ -273,27 +282,27 @@ offer other3,other4 - NOW switched 5
 
 # An entry that competes with a held one is a fork.
 open e0,e1,e2 NOW
-offer cut3 a NOW held 3
-offer plain3 b NOW forked-3 3
-offer cut3 b NOW frozen 3
+offer cut3 a DAYS held 3
+offer plain3 b DAYS forked-3 3
+offer cut3 b DAYS frozen 3
 
 # Each computer has one held entry: a newer one replaces it.
 open e0,e1,e2 NOW
-offer cut3 a NOW held 3
-offer cutb3 a NOW held 3
-offer cut3 b NOW held 3
-offer cut3 a NOW advanced 4
+offer cut3 a DAYS held 3
+offer cutb3 a DAYS held 3
+offer cut3 b DAYS held 3
+offer cut3 a DAYS advanced 4
 
 # Leaving out another computer's rotation key waits too.
 open e0,e1,e2 NOW
-offer wide3 a NOW advanced 4
-offer drop4 a NOW held 4
-offer drop4 b NOW advanced 5
+offer wide3 a DAYS advanced 4
+offer drop4 a DAYS held 4
+offer drop4 b DAYS advanced 5
 
 # So does giving another computer's key another encryption key.
 open e0,e1,e2 NOW
-offer rekey3 a NOW held 3
-offer rekey3 c NOW advanced 4
+offer rekey3 a DAYS held 3
+offer rekey3 c DAYS advanced 4
 
 # A computer may rekey or take out its own key at once, alone.
 open e0,e1,e2 NOW
@@ -301,17 +310,27 @@ offer rekey3 b NOW advanced 4
 open e0,e1,e2 NOW
 offer cut3 c NOW advanced 4
 
-# A computer added since cannot confirm until it was current here for 48
-# hours before the entry was first held.
+# A computer confirms only once it was current here for 48 hours before
+# the entry was first held, those of the first log too: a computer added
+# since cannot confirm at once.
 open e0,e1,e2 NOW
-offer add-d3 a NOW advanced 4
-offer cut-after-d4 a NOW held 4
+offer cut3 a NOW held 3
+offer cut3 b NOW held 3
+open e0,e1,e2 NOW
+offer add-d3 a DAYS advanced 4
+offer cut-after-d4 a DAYS held 4
 offer cut-after-d4 d DAYS held 4
 offer cut-after-d4 b DAYS advanced 5
 open e0,e1,e2 NOW
-offer add-d3 a NOW advanced 4
-offer cut-after-d4 a DAYS held 4
-offer cut-after-d4 d DAYS advanced 5
+offer add-d3 a DAYS advanced 4
+offer cut-after-d4 a TWICE held 4
+offer cut-after-d4 d TWICE advanced 5
+
+# A branch from before a recovery entry the log has is refused.
+open e0,e1,e2 NOW
+offer recovery3 - NOW advanced 4
+offer plain3 a NOW superseded 4
+offer other3,other4 - NOW superseded 4
 
 # A computer a recovery entry takes out brings nothing after it.
 open e0,e1,e2 NOW
