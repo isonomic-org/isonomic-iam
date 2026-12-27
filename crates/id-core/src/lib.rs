@@ -8,6 +8,7 @@
 //! the key log that an identity is rooted in.
 
 pub mod backup;
+pub mod clock;
 mod codec;
 mod envelope;
 mod key;

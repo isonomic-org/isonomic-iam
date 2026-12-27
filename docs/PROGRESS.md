@@ -1,5 +1,15 @@
 # Progress
 
+## 27 Dec 2026, what a backup request signs, and how far ahead a date may be
+
+- `id_core::backup::Request`: a computer's signed request to the backup
+  service (operation, person, backup, machine, counter, body digest, time),
+  under `backup-op`, and `body_digest` under `backup-op-body`. Its bytes,
+  and requests to refuse, are in `crates/id-core/tests/vectors/backup.txt`.
+- `id_core::clock`: a signed date further ahead of the reader's clock than
+  `MAX_AHEAD_SECS` (300) is refused, unless what it follows is as far
+  ahead. The email login uses the same rule.
+
 ## 26 Dec 2026, a wallet account changes or removes its address
 
 - `Client::add_email` with a code to another address now changes a wallet
@@ -318,34 +328,3 @@
 - Left for a breaking release: `#[non_exhaustive]` on `AccountError`,
   clearer names for `Handover`'s fields, and `sign_out_entry` checking
   that its commitments drop only the signer's.
-
-## 14 Dec 2026, every parser and decoder fuzzed
-
-- Six more fuzz targets: `records` (every record decoded
-  and read back, and IDs, action names and email addresses as text),
-  `key_log_logic` (key logs built from input and signed with test keys,
-  so the log rules behind the signature check are fuzzed), `account`,
-  `recovery_kit`, `checkpoint_standing` and `eth`. `fuzz/README.md` lists
-  them.
-- `fuzz/smoke.sh` runs every target for a few seconds, starting from the
-  frozen vectors. CI runs it on every pull request, five seconds a target.
-- Fixed: an email address could be kept longer than its limit, because
-  some letters are longer in lower case than as typed, and was then
-  refused when read again. The limit now holds for the address as kept.
-- All fourteen targets that existed then ran five minutes each with no failure.
-
-## 14 Dec 2026, the account crate under generated cases
-
-- `iam-account` gets tests over generated cases with fixed seeds:
-  `email_props.rs` reads 20,000 generated texts as email addresses;
-  `account_props.rs` holds the join rule, strict sign-in, wallet linking
-  and "Only this device" to plain models over random histories of account
-  changes; `managed_props.rs` mutates the
-  managed key's entries one commitment at a time, on accounts of one to
-  four computers, and checks each change beyond the step is refused with
-  nothing appended.
-- Fixed: an email address is also limited to 254 bytes once its domain is
-  in lower case, which can take more bytes than the domain as typed.
-- Fixed: an email account can unlink its wallet once the key log binds
-  another wallet in its place; only the linked wallet still bound holds the
-  unlink back.

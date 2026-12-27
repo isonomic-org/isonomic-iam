@@ -3,29 +3,21 @@
 
 //! Envelope, codec and ID behaviour, plus the dependency allow-list.
 
+mod common;
+
+use common::Ed;
 use id_core::{
     frame, from_cbor, Digest, Error, KeyAlg, PrincipalId, PublicKey, Signed, Signer,
     MAX_ENCODED_BYTES,
 };
 use ring::rand::SystemRandom;
-use ring::signature::{EcdsaKeyPair, Ed25519KeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-struct Ed(Ed25519KeyPair);
-
 impl Ed {
     fn from_seed(seed: u8) -> Self {
-        Ed(Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).expect("seed"))
-    }
-}
-
-impl Signer for Ed {
-    fn public_key(&self) -> PublicKey {
-        PublicKey::new(KeyAlg::Ed25519, self.0.public_key().as_ref().to_vec()).expect("key")
-    }
-    fn sign(&self, framed: &[u8]) -> Result<Vec<u8>, Error> {
-        Ok(self.0.sign(framed).as_ref().to_vec())
+        Ed::seeded(&[seed; 32])
     }
 }
 

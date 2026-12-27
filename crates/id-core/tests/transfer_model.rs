@@ -6,29 +6,20 @@
 //! carries the new owner's consent and the previous owner's. Leaving any one
 //! consent out never produces verification.
 
+mod common;
+
+use common::Ed;
 use id_core::log::{Commitment, Directory, Entry, Kind, Log, Op, DOMAIN};
 use id_core::transfer::{verify_ownership, Consent, SignedConsent};
-use id_core::{from_cbor, Digest, Error, KeyAlg, PrincipalId, PublicKey, Signed, Signer};
-use ring::signature::{Ed25519KeyPair, KeyPair};
+use id_core::{from_cbor, Digest, PrincipalId, Signed, Signer};
 
 /// An Ed25519 key made from a number, so every run is the same.
-struct Ed(Ed25519KeyPair);
-
 impl Ed {
     fn new(n: u64) -> Self {
         let mut seed = [0u8; 32];
         seed[..8].copy_from_slice(&n.to_be_bytes());
         seed[31] = 0x0c;
-        Ed(Ed25519KeyPair::from_seed_unchecked(&seed).expect("seed"))
-    }
-}
-
-impl Signer for Ed {
-    fn public_key(&self) -> PublicKey {
-        PublicKey::new(KeyAlg::Ed25519, self.0.public_key().as_ref().to_vec()).expect("key")
-    }
-    fn sign(&self, framed: &[u8]) -> Result<Vec<u8>, Error> {
-        Ok(self.0.sign(framed).as_ref().to_vec())
+        Ed::seeded(&seed)
     }
 }
 
