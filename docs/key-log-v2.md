@@ -72,8 +72,9 @@ carried out. Read offline, a request number may be skipped and an admission
 that a removal ended is not seen.
 
 The reader also gives the head the account holds now (`ChainView`). The log
-must hold it at its position: a log behind the chain, or on a branch a
-recovery set back, is refused. An entry past that position is not on the
-chain, whatever the chain once said of an entry with its head.
+must hold that entry: a log behind the chain, or on a branch a recovery set
+back, is refused. What the chain says counts only for that entry and those
+before it. The log may go on past it, also by a recovery the chain has yet
+to take. Any of what the chain says may be left out where it is not known.
 
 `crates/id-eth/tests/vectors/log.txt` pins the digests of a three-entry log.

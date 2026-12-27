@@ -242,7 +242,7 @@ pub enum LogError {
     /// The entry at this index of the log, from 0, is refused.
     Entry(usize, EntryError),
     /// The log does not hold the head the account holds now: it is behind
-    /// the chain, or a recovery set it back.
+    /// the chain, or on a branch a recovery set back.
     NotOnChain,
 }
 
@@ -266,8 +266,8 @@ impl std::error::Error for LogError {}
 /// request a computer objected to uses its number with no entry in the log.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Seen {
-    pub admissions_from: u64,
-    pub requests_from: u64,
+    pub admissions_from: Option<u64>,
+    pub requests_from: Option<u64>,
     pub carried_out: bool,
 }
 
@@ -394,27 +394,59 @@ pub fn replay(
         heads,
         positions: Vec::new(),
     };
+    let heads: Vec<Id> = entries
+        .iter()
+        .map(|entry| entry.body.head(&account.contract))
+        .collect();
+    let branch = branch(log.heads[0], (entries, &heads), chain.head())?;
     for (index, entry) in entries.iter().enumerate() {
-        log.take(entry, (index, chain), &account.admissions)
+        let seen = chain
+            .seen(&heads[index])
+            .filter(|_| branch.contains(&heads[index]));
+        log.take(entry, (index, seen), &account.admissions)
             .map_err(|e| LogError::Entry(index, e))?;
     }
-    if let Some((position, head)) = chain.head() {
-        let at = usize::try_from(position).ok();
-        if at.and_then(|at| log.heads.get(at)) != Some(&head) {
+    Ok(log)
+}
+
+/// The heads of the entries on the chain's branch: the one the account
+/// holds now, `chain`, and those before it, which the log must hold. What
+/// the chain once said of an entry on another branch, one a recovery set
+/// back, does not count; the log may go on past the chain's head, also by
+/// a recovery that the chain has yet to take.
+fn branch(
+    genesis: Id,
+    (entries, heads): (&[Entry], &[Id]),
+    chain: Option<(u64, Id)>,
+) -> Result<BTreeSet<Id>, LogError> {
+    let Some((_, mut head)) = chain else {
+        return Ok(BTreeSet::new());
+    };
+    let prev: BTreeMap<Id, Id> = heads
+        .iter()
+        .zip(entries)
+        .map(|(head, entry)| (*head, entry.body.prev))
+        .collect();
+    let mut branch = BTreeSet::new();
+    while head != genesis {
+        let before = *prev.get(&head).ok_or(LogError::NotOnChain)?;
+        if !branch.insert(head) {
             return Err(LogError::NotOnChain);
         }
+        head = before;
     }
-    Ok(log)
+    Ok(branch)
 }
 
 impl Replayed {
     /// Takes `entry`. A recovery key may set the log back, so an entry
     /// follows the one at the position before its own, which need not be
     /// the last; the account's rules say who may do that.
+    /// `seen` is what the chain says of it, if it is on the chain's branch.
     fn take(
         &mut self,
         entry: &Entry,
-        (index, chain): (usize, &impl OnChain),
+        (index, seen): (usize, Option<Seen>),
         admissions: &Contract,
     ) -> Result<(), EntryError> {
         let body = &entry.body;
@@ -434,18 +466,11 @@ impl Replayed {
             return Err(EntryError::Expired);
         }
         let added = self.state.added(body, &entry.proof)?;
-        // An entry past the chain's head is not on it, whatever the chain
-        // once said of an entry with its head; one at or before it is on
-        // the chain's branch once the log is ([`LogError::NotOnChain`]).
-        let on_chain = chain.head().is_some_and(|(at, _)| body.position <= at);
-        let seen = chain
-            .seen(&body.head(self.state.keys.account()))
-            .filter(|_| on_chain);
         let mut keys = self.state.keys.clone();
-        if let Some(seen) = seen {
-            keys.admissions_from(seen.admissions_from);
+        if let Some(next) = seen.and_then(|seen| seen.admissions_from) {
+            keys.admissions_from(next);
         }
-        let asked = seen.map(|seen| seen.requests_from);
+        let asked = seen.and_then(|seen| seen.requests_from);
         let (timing, keys) = apply(keys, body, &entry.proof, (asked, admissions))?;
         let vouched = match timing {
             Timing::AfterWait => seen.is_some_and(|seen| seen.carried_out),

@@ -94,7 +94,7 @@ fn a_request_number_is_skipped_only_where_the_chain_used_it() {
     assert_eq!(skipped.replay().map(|r| r.unconfirmed), Ok(vec![0]));
     let chain = |requests_from| {
         let seen = Seen {
-            requests_from,
+            requests_from: Some(requests_from),
             ..Seen::default()
         };
         skipped.chain(&[(0, seen)])
@@ -103,6 +103,13 @@ fn a_request_number_is_skipped_only_where_the_chain_used_it() {
     let counter = LogError::Entry(0, EntryError::Change(ChangeError::RequestCounter));
     assert_eq!(skipped.replay_with(&chain(2)).map(|_| ()), Err(counter));
     assert_eq!(skipped.replay_with(&chain(4)).map(|_| ()), Err(counter));
+    // The chain carried it out, with no word on the numbers.
+    let carried_out = Seen {
+        carried_out: true,
+        ..Seen::default()
+    };
+    let replayed = skipped.replay_with(&skipped.chain(&[(0, carried_out)]));
+    assert_eq!(replayed.map(|r| r.unconfirmed), Ok(Vec::new()));
 }
 
 /// A recovery key sets the three-entry log back to position 2, so that
@@ -140,6 +147,10 @@ fn a_recovery_key_sets_the_log_back() {
     let chain = log.chain(&took);
     assert!(log.replay_with(&chain).is_ok());
     assert_eq!(three().replay_with(&chain), Err(LogError::NotOnChain));
+    // Before the chain took it, the log is ahead of the chain by it.
+    let before = log.chain(&took[..3]);
+    let ahead = log.replay_with(&before).expect("a good log");
+    assert_eq!(ahead.state.keys.head().0, 2);
     // What follows follows the recovery, not the entries it replaced.
     let mut on = log.next(&[], None);
     on.at = 5_000;
@@ -218,7 +229,7 @@ fn a_computer_the_wallet_admits_brings_the_encryption_key_it_signed() {
     assert_eq!(admit(encryption(3), offline), other);
     // An admission that the chain says a removal ended.
     let ended = Seen {
-        admissions_from: 1,
+        admissions_from: Some(1),
         ..carried_out
     };
     let spent = Err(LogError::Entry(
