@@ -127,6 +127,10 @@ fn write_vectors() {
     base.append(add("c"), next(3, 0), T, &key(2), &[])
         .expect("c");
     let remove = |name: &str| vec![Op::RemoveKey(computer(name).public_key())];
+    let rekey_b = vec![Op::AddKey {
+        key: computer("b").public_key(),
+        enc: Some(serde_bytes::ByteBuf::from(vec![9; 65])),
+    }];
     let mut wide = next(4, 0);
     wide.insert(1, Commitment::device(&key(9).public_key()));
     // (name, the entry it follows or "" for e2, ops, next, date, signer)
@@ -138,6 +142,7 @@ fn write_vectors() {
         ("recovery3", "", remove("c"), next(4, 1), 1, 200),
         ("ahead3", "", vec![], next(4, 0), 1_000, 3),
         ("wide3", "", vec![], wide, 1, 3),
+        ("rekey3", "", rekey_b, next(4, 0), 1, 3),
         ("plain4", "plain3", vec![], next(6, 0), 2, 4),
         ("other4", "other3", vec![], next(6, 1), 2, 200),
         ("after-cut4", "cut3", vec![], next(6, 1), 2, 200),
@@ -179,7 +184,8 @@ const HEADER: &str = "\
 # n; the recovery keys have seeds 200 and 201. At 3: plain3 and other3 add
 # nothing, cut3 takes c out, cutb3 takes b out, recovery3 takes c out
 # under the recovery key, ahead3 is dated 1000 seconds on, wide3 commits a
-# second device rotation key (seed 9). At 4: plain4 follows plain3, other4
+# second device rotation key (seed 9), rekey3 gives b's key another
+# encryption key (65 bytes of 9). At 4: plain4 follows plain3, other4
 # follows other3 under the recovery key, after-cut4 follows cut3 under it,
 # drop4 follows wide3 and leaves out seed 9, after-recovery4 follows
 # recovery3.
@@ -246,6 +252,11 @@ open e0,e1,e2 NOW
 offer wide3 a NOW advanced 4
 offer drop4 a NOW held 4
 offer drop4 b NOW advanced 5
+
+# So does giving another computer's key another encryption key.
+open e0,e1,e2 NOW
+offer rekey3 a NOW held 3
+offer rekey3 c NOW advanced 4
 
 # A computer a recovery entry takes out brings nothing after it.
 open e0,e1,e2 NOW

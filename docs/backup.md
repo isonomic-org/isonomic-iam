@@ -60,8 +60,8 @@ what each offer led to (`Outcome`, or `OfferError` with nothing changed):
 - A continuation is applied when a current computer brings it (the caller
   checked its request), or when a recovery key signed its last entry.
 - An entry under a device's rotation key that takes something from another
-  computer (a signing key, a device rotation key it does not sign with, or
-  a bound account) is held until a second current computer brings it: not
+  computer (a signing key or its encryption key, a device rotation key it
+  does not sign with, or a bound account or owner) is held until a second current computer brings it: not
   the one that brought it first, nor one it takes out. An entry under a
   recovery key after it settles it. Each computer has one held entry at
   most, a newer one replacing it; at most `MAX_HELD` (8) wait.

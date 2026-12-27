@@ -7,8 +7,8 @@
 //! - A continuation is applied, when a current computer brings it or a
 //!   recovery key signed its last entry.
 //! - An entry under a device's rotation key that takes something from
-//!   another computer (a signing key, a device rotation key it does not
-//!   sign with, or a bound account) is held until a second current
+//!   another computer (a signing key or its encryption key, a device
+//!   rotation key it does not sign with, or a bound account) is held until a second current
 //!   computer, not the one that brought it first and not one it takes
 //!   out, brings a log that contains it, or an entry under a recovery key
 //!   follows it. Each computer has one held entry at most, a newer one
@@ -61,7 +61,9 @@ pub enum Outcome {
     Held(Digest),
     /// The log is forked from this position.
     Forked(u64),
-    /// A branch with an entry under a recovery key replaced the log.
+    /// A branch with an entry under a recovery key replaced the log. When
+    /// an entry after it waits for a second computer, the answer is
+    /// [`Outcome::Held`] instead.
     Switched,
 }
 
@@ -106,8 +108,9 @@ impl Step {
     }
 }
 
-/// Whether `after` drops a device rotation key of `before` other than
-/// `signer`, or a bound account.
+/// Whether `after` takes from another computer what `before` had, other
+/// than a signing key: a device rotation key other than `signer`'s, a
+/// signing key's encryption key, or a bound account or owner.
 fn narrows(before: &State, after: &State, signer: &Digest) -> bool {
     let devices = |s: &State| -> Vec<Digest> {
         let device = s.next.iter().filter(|c| c.role == Role::Device);
@@ -117,11 +120,15 @@ fn narrows(before: &State, after: &State, signer: &Digest) -> bool {
     let dropped = devices(before)
         .into_iter()
         .any(|k| k != *signer && !kept.contains(&k));
-    dropped
-        || before
-            .bindings
-            .keys()
-            .any(|scheme| !after.bindings.contains_key(scheme))
+    let rekeyed = before
+        .keys
+        .iter()
+        .any(|(k, enc)| after.keys.get(k).is_some_and(|e| e != enc));
+    let rebound = before
+        .bindings
+        .iter()
+        .any(|(s, b)| after.bindings.get(s) != Some(b));
+    dropped || rekeyed || rebound || !before.owners.is_subset(&after.owners)
 }
 
 /// Verifies `chain` from its first entry, and says what each entry is.
@@ -382,8 +389,10 @@ impl HeldLog {
     ) -> Result<Outcome, OfferError> {
         let (_, ours) = walk(&self.applied, checks)?;
         if recovery.is_some() && past_recovery(&ours, at).is_none() {
-            self.follow(chain, steps, at, recovery, by, checks)?;
-            return Ok(Outcome::Switched);
+            return match self.follow(chain, steps, at, recovery, by, checks)? {
+                Outcome::Held(id) => Ok(Outcome::Held(id)),
+                _ => Ok(Outcome::Switched),
+            };
         }
         let fork = self.fork.get_or_insert_with(|| Fork {
             at: at as u64,
