@@ -13,6 +13,7 @@
 mod join;
 mod keys;
 mod look;
+mod mark;
 mod members;
 mod saved;
 mod wallet_email;
@@ -94,7 +95,7 @@ pub struct MockService {
     emails: BTreeMap<String, PrincipalId>,
     /// The identities whose managed key the kit took out, each with how
     /// long its key log was then and its head.
-    left: BTreeMap<PrincipalId, (usize, Digest)>,
+    left: BTreeMap<PrincipalId, mark::Mark>,
     outbox: Vec<Mail>,
     /// The calls that may come only once, by digest, with the last time
     /// the clock window takes them.
@@ -320,8 +321,8 @@ impl MockService {
             pending.stage = Stage::Verified;
         }
         let email = pending.email.clone();
-        if let Some(wallet) = self.wallet_with(&email) {
-            let found = Found::Wallet(wallet.log.clone());
+        if let Some((_, log)) = self.wallet_with(&email).and_then(|w| w.address.as_ref()) {
+            let found = Found::Wallet(log.clone());
             self.forget(|other, _| *other != id);
             return Ok(Answer::Verified(found));
         }
@@ -387,11 +388,12 @@ impl MockService {
         }
         // An identity that left comes back with the log it left with or a
         // longer one, so nobody it took out comes back with an older one.
-        if let Some((len, head)) = self.left.get(&id) {
-            let then = log.get(..*len).and_then(|log| replay(log, CHECKS).ok());
-            if then.is_none_or(|state| state.head != *head) {
-                return refuse(Refusal::NotAContinuation);
-            }
+        if self
+            .left
+            .get(&id)
+            .is_some_and(|mark| mark.continued_by(&log).is_none())
+        {
+            return refuse(Refusal::NotAContinuation);
         }
         // So does a wallet account it was, with the newest log it sent.
         self.continued(&state, &log)?;

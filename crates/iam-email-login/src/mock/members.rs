@@ -3,6 +3,7 @@
 
 //! What a computer in an account asks for.
 
+use super::mark::Mark;
 use super::{fits, refuse, MockService, Row, RESERVE};
 use crate::client::{agree, ahead, CHECKS};
 use crate::{AccountCopy, Answer, Refusal, MAX_BYTES};
@@ -114,7 +115,7 @@ impl MockService {
         if !added.iter().any(by_kit) {
             return refuse(Refusal::BadLog);
         }
-        self.left.insert(state.id.clone(), (log.len(), state.head));
+        self.left.insert(state.id.clone(), Mark::of(&log, &state));
         if let Some(row) = self.accounts.remove(&state.id) {
             self.emails.remove(&row.email);
             let _ = row.managed.destroy();
