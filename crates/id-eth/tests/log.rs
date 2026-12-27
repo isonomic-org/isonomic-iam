@@ -10,7 +10,7 @@ mod logs;
 
 use computer::Computer;
 use id_eth::keys::ChangeError;
-use id_eth::log::{first_key_digest, is_encryption_key, Body, EntryError, LogError, Proof, Seen};
+use id_eth::log::{is_encryption_key, Body, EntryError, FirstKey, LogError, Proof, Seen};
 use logs::*;
 
 /// The last entry of `log`, changed by `edit` and signed again as before.
@@ -191,7 +191,11 @@ fn the_vectors_hold() {
             "first-key {} {} {}",
             hex(&genesis),
             hex(&key),
-            hex(&first_key_digest(&genesis, &key))
+            hex(&FirstKey {
+                genesis,
+                encryption_key: &key
+            }
+            .digest(&log.account))
         ),
     ];
     for entry in &log.entries {

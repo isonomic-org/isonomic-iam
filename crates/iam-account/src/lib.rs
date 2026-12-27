@@ -112,6 +112,8 @@ mod reach;
 mod request;
 mod review;
 mod status;
+#[cfg(feature = "format-v2")]
+pub mod v2;
 mod wallet_join;
 
 pub use account::{Account, AccountKind, Email, Method, SignInMethods, SignOutGuard};

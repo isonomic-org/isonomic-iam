@@ -2,8 +2,8 @@
 
 ## 27 Dec 2026, the key log in version 2 (draft)
 
-- `id_eth::log` replays it by the contract's rules, and trusts what the
-  chain must vouch for only once it did. `docs/key-log-v2.md`.
+- `id_eth::log` replays it, trusting what the chain vouched for;
+  `iam_account::v2` (feature `format-v2`). `docs/key-log-v2.md`.
 
 ## 27 Dec 2026, a computer already in use joins an account
 

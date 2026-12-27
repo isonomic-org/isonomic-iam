@@ -6,10 +6,9 @@ offline by the same rules as the account contract (`id_eth::keys`).
 ## Where it starts
 
 An account's log starts from its first record (`GenesisRecord`). A computer
-that signed the record also signs its encryption key, over
-
-    keccak256("isonomic-iam/v2/first-encryption-key\0" ‖ genesis ‖ keccak256(key))
-
+that signed the record also signs its encryption key, as typed data in the
+account's domain (`FirstKey(bytes32 genesis,bytes encryptionKey)`), like
+every other statement, so that a key store never signs a bare digest.
 An account that a wallet opened has no such key.
 
 ## An entry
@@ -77,5 +76,14 @@ back, is refused. What the chain says counts only for that entry and those
 before it. The log may go on past it, also by a recovery the chain has yet
 to take. Any of what the chain says may be left out where it is not known;
 without the head, what it says of each entry counts as given.
+
+## On a computer
+
+`iam_account::v2` (feature `format-v2`, not in use yet) holds an account's
+log (`KeyLog`): it opens one, reads it with what the chain says (how the
+person signs in, and each computer, trusted or waiting), writes the entries
+a computer signs itself (joining on its wallet's admission, signing out),
+and approves or objects to what the login asks for. Every statement is
+typed data in the account's domain (`Signs`).
 
 `crates/id-eth/tests/vectors/log.txt` pins the digests of a three-entry log.

@@ -7,8 +7,8 @@ use super::computer::Computer;
 use id_eth::admission::{Commit, Contract, GenesisRecord, Key, Kind};
 use id_eth::keys::KeySets;
 use id_eth::log::{
-    first_key_digest, replay, Account, Body, ChainView, Entry, Genesis, LogError, OnChain, Proof,
-    Replayed, Request, Seen, Signature,
+    replay, Account, Body, ChainView, Entry, FirstKey, Genesis, LogError, OnChain, Proof, Replayed,
+    Request, Seen, Signature,
 };
 
 pub const CHAIN: u64 = 4242;
@@ -91,7 +91,14 @@ impl Log {
     pub fn opened(record: GenesisRecord, account: Contract, at_wallet: bool) -> Self {
         let keys = KeySets::start(&record, account, at_wallet).expect("a good record");
         let key = encryption(1);
-        let signed = signature(1, &first_key_digest(&keys.genesis(), &key));
+        let signed = signature(
+            1,
+            &FirstKey {
+                genesis: keys.genesis(),
+                encryption_key: &key,
+            }
+            .digest(&account),
+        );
         Log {
             genesis: Genesis {
                 record,
