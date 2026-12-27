@@ -308,8 +308,10 @@ impl KeyLog {
     ///
     /// # Errors
     ///
-    /// [`StepError::NothingToApprove`] for any other entry, and
-    /// [`StepError::Signing`] when the key store does not sign.
+    /// [`StepError::NothingToApprove`] for any other entry,
+    /// [`StepError::Signing`] when the key store does not sign, and
+    /// [`StepError::Log`] when the log would refuse the approved entry, for
+    /// instance as `by` is no computer that stays in the account.
     pub fn approve(&self, mut entry: Entry, by: &dyn Signs) -> Result<Entry, StepError> {
         let change = entry.body.change(&self.account.contract);
         let (struct_hash, approval) = match &mut entry.proof {
@@ -320,7 +322,7 @@ impl KeyLog {
             _ => return Err(StepError::NothingToApprove),
         };
         *approval = Some(signed(&self.account, &struct_hash, by)?);
-        Ok(entry)
+        self.checked(entry)
     }
 
     /// The computer `by`'s no to `entry`, a request that waits, for the

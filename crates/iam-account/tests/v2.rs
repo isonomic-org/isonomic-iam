@@ -160,6 +160,11 @@ fn a_computer_the_wallet_admits_joins_and_is_trusted_once_the_chain_says() {
         .expect("an entry");
     // A computer in the account approves, but it is the chain's word that
     // counts.
+    // Not by itself, nor by a key that is no computer's.
+    for by in [&two, &Seeded::new(9)] {
+        let refused = log.approve(entry.clone(), by);
+        assert!(matches!(refused, Err(StepError::Log(_))), "{refused:?}");
+    }
     let entry = log.approve(entry, &one).expect("approved");
     log.push(entry).expect("taken");
     let mut expected = vec![(one.id(), true), (two.id(), false)];
