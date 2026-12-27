@@ -18,11 +18,13 @@
 //! before the last, and that every signing key it
 //! adds comes with its encryption key.
 //!
-//! An entry that waits on the chain (a request or an admission without an
-//! approval) is taken like the rest; [`Replayed::waits`] names it, and
-//! [`Replayed::settled`] holds the keys from before it, and
-//! [`Replayed::trusted`] the encryption keys to trust until the chain
-//! carried it out. What only the chain knows comes in by [`Counted`].
+//! An entry the chain must vouch for is taken like the rest, but trusted
+//! only once the chain took it ([`OnChain`]): one that waits (a request or
+//! an admission without an approval) until the chain carried it out, and
+//! one that rests on a deadline (any request or admission), as its date is
+//! its author's own. [`Replayed::unconfirmed`] names them,
+//! [`Replayed::settled`] holds the keys from before the first, and
+//! [`Replayed::trusted`] the encryption keys to trust.
 
 use crate::abi::{array, number, right, Word};
 use crate::admission::{Admission, Commit, Contract, GenesisRecord, Key, RecordError};
@@ -34,6 +36,11 @@ use id_core::{PublicKey, Timestamp};
 use p256::ecdsa::VerifyingKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+
+mod chain;
+
+use chain::branch;
+pub use chain::{ChainView, OnChain, Seen};
 
 /// The domain an entry's digest is taken under.
 pub const ENTRY_DOMAIN: &[u8] = b"isonomic-iam/v2/entry\0";
@@ -239,6 +246,9 @@ pub enum LogError {
     Genesis(Option<RecordError>),
     /// The entry at this index of the log, from 0, is refused.
     Entry(usize, EntryError),
+    /// The log does not hold the head the account holds now: it is behind
+    /// the chain, or on a branch a recovery set back.
+    NotOnChain,
 }
 
 impl fmt::Display for LogError {
@@ -248,43 +258,12 @@ impl fmt::Display for LogError {
             LogError::Genesis(None) => write!(f, "the first computer's encryption key"),
             LogError::Entry(n, EntryError::Change(e)) => write!(f, "log entry {n}: {e}"),
             LogError::Entry(n, e) => write!(f, "log entry {n}: {e:?}"),
+            LogError::NotOnChain => write!(f, "the log is not the one the chain holds"),
         }
     }
 }
 
 impl std::error::Error for LogError {}
-
-/// What only the chain knows about the entry at an index of the log, from
-/// 0. An entry is known by its index, as a recovery that sets the log back
-/// puts two entries at one position.
-pub trait Counted {
-    /// The account's next admission number when the chain took the entry.
-    /// A removal or a recovery ends the admissions before it.
-    fn admissions_from(&self, index: usize) -> Option<u64>;
-    /// The account's next request number then. A request a computer
-    /// objected to uses its number with no entry in the log.
-    fn requests_from(&self, index: usize) -> Option<u64>;
-    /// Whether the chain carried out the entry, which waited.
-    fn carried_out(&self, index: usize) -> bool;
-}
-
-/// Nothing the chain knows is known: the log is read offline. A request
-/// number may then be skipped, an admission that a removal ended is not
-/// seen, and nothing that waits is carried out, so the reading is not
-/// final until the chain's is.
-impl Counted for () {
-    fn admissions_from(&self, _: usize) -> Option<u64> {
-        None
-    }
-
-    fn requests_from(&self, _: usize) -> Option<u64> {
-        None
-    }
-
-    fn carried_out(&self, _: usize) -> bool {
-        false
-    }
-}
 
 /// The keys at some point of a log, and each signing key's encryption key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -307,14 +286,14 @@ pub struct Account {
 pub struct Replayed {
     /// The keys at the log's end.
     pub state: State,
-    /// The keys before the first entry that still waits on the chain.
+    /// The keys before the first entry the chain has yet to vouch for.
     pub settled: State,
-    /// The indexes of the entries that still wait.
-    pub waits: Vec<usize>,
+    /// The indexes, from 0, of the entries the chain has yet to vouch for.
+    pub unconfirmed: Vec<usize>,
     /// The date of the last entry.
     pub at: Timestamp,
-    /// The head at each position, from the genesis on.
-    heads: Vec<Id>,
+    /// The state at each position of the log's branch, from the genesis on.
+    branch: Vec<State>,
     /// The position of each entry taken.
     positions: Vec<u64>,
 }
@@ -330,8 +309,8 @@ impl Replayed {
     }
 }
 
-/// Checks the log of `account` from its first record, with what only
-/// `chain` knows (`()` when it is read offline).
+/// Checks the log of `account` from its first record, with what `chain`
+/// says (`()` when it is read offline).
 ///
 /// # Errors
 ///
@@ -340,7 +319,7 @@ pub fn replay(
     genesis: &Genesis,
     account: &Account,
     entries: &[Entry],
-    chain: &impl Counted,
+    chain: &impl OnChain,
 ) -> Result<Replayed, LogError> {
     let keys = KeySets::start(&genesis.record, account.contract, account.at_wallet)
         .map_err(|e| LogError::Genesis(Some(e)))?;
@@ -356,18 +335,25 @@ pub fn replay(
         (Key::Wallet(_), None) => {}
         _ => return Err(LogError::Genesis(None)),
     }
-    let heads = vec![keys.genesis()];
+    let genesis = keys.genesis();
     let state = State { keys, encryption };
     let mut log = Replayed {
         settled: state.clone(),
+        branch: vec![state.clone()],
         state,
-        waits: Vec::new(),
+        unconfirmed: Vec::new(),
         at: 0,
-        heads,
         positions: Vec::new(),
     };
+    let heads: Vec<Id> = entries
+        .iter()
+        .map(|entry| entry.body.head(&account.contract))
+        .collect();
+    let branch = branch(genesis, (entries, &heads), chain.head())?;
     for (index, entry) in entries.iter().enumerate() {
-        log.take(entry, (index, chain), &account.admissions)
+        let on_branch = branch.as_ref().is_none_or(|b| b.contains(&heads[index]));
+        let seen = chain.seen(&heads[index]).filter(|_| on_branch);
+        log.take(entry, (index, seen), &account.admissions)
             .map_err(|e| LogError::Entry(index, e))?;
     }
     Ok(log)
@@ -377,16 +363,18 @@ impl Replayed {
     /// Takes `entry`. A recovery key may set the log back, so an entry
     /// follows the one at the position before its own, which need not be
     /// the last; the account's rules say who may do that.
+    /// `seen` is what the chain says of it, if it is on the chain's branch.
     fn take(
         &mut self,
         entry: &Entry,
-        (index, chain): (usize, &impl Counted),
+        (index, seen): (usize, Option<Seen>),
         admissions: &Contract,
     ) -> Result<(), EntryError> {
         let body = &entry.body;
         let at = usize::try_from(body.position).map_err(|_| EntryError::NotNext)?;
-        let prev = at.checked_sub(1).and_then(|n| self.heads.get(n));
-        if *prev.ok_or(EntryError::NotNext)? != body.prev {
+        let base = at.checked_sub(1).and_then(|n| self.branch.get(n));
+        let base = base.ok_or(EntryError::NotNext)?;
+        if base.keys.head().1 != body.prev {
             return Err(EntryError::WrongPrev);
         }
         if body.at < self.at {
@@ -401,33 +389,37 @@ impl Replayed {
         }
         let added = self.state.added(body, &entry.proof)?;
         let mut keys = self.state.keys.clone();
-        if let Some(next) = chain.admissions_from(index) {
+        if let Some(next) = seen.and_then(|seen| seen.admissions_from) {
             keys.admissions_from(next);
         }
-        let asked = chain.requests_from(index);
+        let asked = seen.and_then(|seen| seen.requests_from);
         let (timing, keys) = apply(keys, body, &entry.proof, (asked, admissions))?;
-        let signers: BTreeSet<Id> = keys.signers().iter().map(Key::id).collect();
-        let before = std::mem::replace(&mut self.state.keys, keys);
-        let before = State {
-            keys: before,
-            encryption: self.state.encryption.clone(),
+        let vouched = match timing {
+            Timing::AfterWait => seen.is_some_and(|seen| seen.carried_out),
+            Timing::AtOnce => seen.is_some() || entry.proof.deadline().is_none(),
         };
+        let signers: BTreeSet<Id> = keys.signers().iter().map(Key::id).collect();
+        // The state the entry builds on: the end of the log, or, for a
+        // recovery that sets it back, the state at the position before.
+        let base = base.clone();
+        self.state.keys = keys;
         self.state.encryption.retain(|id, _| signers.contains(id));
         self.state.encryption.extend(added);
-        // A recovery that sets the log back replaces what waited after it.
-        let replaced = |&i: &usize| self.positions.get(i).is_some_and(|&p| p < body.position);
-        self.waits.retain(replaced);
+        // A recovery that sets the log back replaces what it did not vouch
+        // for after it.
+        let kept = |&i: &usize| self.positions.get(i).is_some_and(|&p| p < body.position);
+        self.unconfirmed.retain(kept);
         self.positions.push(body.position);
-        if timing == Timing::AfterWait && !chain.carried_out(index) {
-            if self.waits.is_empty() {
-                self.settled = before;
+        if !vouched {
+            if self.unconfirmed.is_empty() {
+                self.settled = base;
             }
-            self.waits.push(index);
-        } else if self.waits.is_empty() {
+            self.unconfirmed.push(index);
+        } else if self.unconfirmed.is_empty() {
             self.settled = self.state.clone();
         }
-        self.heads.truncate(at);
-        self.heads.push(self.state.keys.head().1);
+        self.branch.truncate(at);
+        self.branch.push(self.state.clone());
         self.at = body.at;
         Ok(())
     }

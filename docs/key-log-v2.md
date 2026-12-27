@@ -55,18 +55,27 @@ the curve.
 An entry is not dated after the deadline of the admission or the request
 it rests on.
 
-An admission or a request without an approval waits on the chain. The
-replay names it, and keeps the keys from before it apart (`settled`). The
-encryption keys to trust (`trusted`) are those of the computers in both:
-one the chain is sure of, and no later entry took out.
+Some entries are trusted only once the chain took them: an admission or a
+request without an approval, which waits, until the chain carried it out;
+and any admission or request, as the date by which its deadline was met is
+its author's own. The replay names them (`unconfirmed`) and keeps the keys
+from before the first apart (`settled`). The encryption keys to trust
+(`trusted`) are those of the computers in both: one the chain is sure of,
+and no later entry took out.
 
-Some things only the chain knows, and the reader gives them for each entry
-by its index in the log (`Counted`), as a recovery puts two entries at one
-position: whether an entry that waited was carried out, the next request
-number (a request a computer objected to uses its number with no entry in
-the log), and the next admission number (a removal or a recovery ends the
-admissions before it). Read offline, a request number may be skipped, an
-admission that a removal ended is not seen, and nothing that waits is
-carried out, so that reading is not final.
+The reader gives what the chain says of each entry it took, by the entry's
+head (`OnChain`, `Seen`), as a recovery puts two entries at one position:
+the next admission number then (a removal or a recovery ends the admissions
+before it), the next request number (a request a computer objected to uses
+its number with no entry in the log), and whether an entry that waited was
+carried out. Read offline, a request number may be skipped and an admission
+that a removal ended is not seen.
+
+The reader also gives the head the account holds now (`ChainView`). The log
+must hold that entry: a log behind the chain, or on a branch a recovery set
+back, is refused. What the chain says counts only for that entry and those
+before it. The log may go on past it, also by a recovery the chain has yet
+to take. Any of what the chain says may be left out where it is not known;
+without the head, what it says of each entry counts as given.
 
 `crates/id-eth/tests/vectors/log.txt` pins the digests of a three-entry log.
