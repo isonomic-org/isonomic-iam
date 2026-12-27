@@ -14,12 +14,15 @@
 //! admitted, or what the login asked for. [`replay`] checks every entry
 //! through [`KeySets`], so a log the contract would refuse is refused here.
 //! It also checks what the contract does not hold: that each entry follows
-//! the one before it by its digest and date, and that every signing key it
+//! the one at the position before its own by its digest, and is not dated
+//! before the last, and that every signing key it
 //! adds comes with its encryption key.
 //!
-//! An entry that waits on the chain (a request without an approval) is
-//! taken like the rest; [`Replayed::waits`] names it, and the reader takes
-//! it only once the chain carried it out.
+//! An entry that waits on the chain (a request or an admission without an
+//! approval) is taken like the rest; [`Replayed::waits`] names it, and
+//! [`Replayed::settled`] holds the keys from before it, the ones to trust
+//! until the chain carried it out. What only the chain counts comes in by
+//! [`Counted`].
 
 use crate::abi::{array, number, right, Word};
 use crate::admission::{Admission, Commit, Contract, GenesisRecord, Key, RecordError};
@@ -202,7 +205,7 @@ pub struct Entry {
 /// Why an entry is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryError {
-    /// It is not at the next position.
+    /// It is at no position the log has a head before.
     NotNext,
     /// It does not name the digest of the entry before it.
     WrongPrev,
@@ -239,27 +242,63 @@ impl fmt::Display for LogError {
 
 impl std::error::Error for LogError {}
 
-/// A log replayed: the keys at its end, each signing key's encryption key,
-/// the positions of the entries that wait on the chain, and its last date.
+/// What only the chain counts, at the moment it carried out the entry at a
+/// position: the account's next admission and next request numbers. A
+/// removal or a recovery ends the admissions before it, and a request a
+/// computer objected to uses its number without an entry in the log.
+pub trait Counted {
+    fn admissions_from(&self, position: u64) -> Option<u64>;
+    fn requests_from(&self, position: u64) -> Option<u64>;
+}
+
+/// Nothing the chain counted is known: the log is read offline. A request
+/// number may then be skipped, and an admission that a removal ended is
+/// not seen, so the reading is not final until the chain's is.
+impl Counted for () {
+    fn admissions_from(&self, _: u64) -> Option<u64> {
+        None
+    }
+
+    fn requests_from(&self, _: u64) -> Option<u64> {
+        None
+    }
+}
+
+/// The keys at some point of a log, and each signing key's encryption key.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Replayed {
+pub struct State {
     pub keys: KeySets,
     pub encryption: BTreeMap<Id, Vec<u8>>,
+}
+
+/// A log replayed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replayed {
+    /// The keys at the log's end.
+    pub state: State,
+    /// The keys before the first entry that still waits on the chain: the
+    /// ones to trust until the chain carried it out.
+    pub settled: State,
+    /// The positions of the entries that wait.
     pub waits: Vec<u64>,
+    /// The date of the last entry.
     pub at: Timestamp,
+    /// The head at each position, from the genesis on.
+    heads: Vec<Id>,
 }
 
 /// Checks the log of `account` from its first record. `at_wallet` says
-/// that the account is a wallet's own address.
+/// that the account is a wallet's own address, and `chain` gives what only
+/// the chain counts (`()` when it is read offline).
 ///
 /// # Errors
 ///
 /// [`LogError`] for the first record or entry that is refused.
 pub fn replay(
     genesis: &Genesis,
-    account: Contract,
-    at_wallet: bool,
+    (account, at_wallet): (Contract, bool),
     entries: &[Entry],
+    chain: &impl Counted,
 ) -> Result<Replayed, LogError> {
     let keys = KeySets::start(&genesis.record, account, at_wallet)
         .map_err(|e| LogError::Genesis(Some(e)))?;
@@ -275,50 +314,73 @@ pub fn replay(
         (Key::Wallet(_), None) => {}
         _ => return Err(LogError::Genesis(None)),
     }
+    let heads = vec![keys.genesis()];
+    let state = State { keys, encryption };
     let mut log = Replayed {
-        keys,
-        encryption,
+        settled: state.clone(),
+        state,
         waits: Vec::new(),
         at: 0,
+        heads,
     };
     for entry in entries {
         let position = entry.body.position;
-        log = log.take(entry).map_err(|e| LogError::Entry(position, e))?;
+        log.take(entry, chain)
+            .map_err(|e| LogError::Entry(position, e))?;
     }
     Ok(log)
 }
 
 impl Replayed {
-    /// The log with `entry` taken.
-    fn take(mut self, entry: &Entry) -> Result<Self, EntryError> {
+    /// Takes `entry`. A recovery key may set the log back, so an entry
+    /// follows the one at the position before its own, which need not be
+    /// the last; the account's rules say who may do that.
+    fn take(&mut self, entry: &Entry, chain: &impl Counted) -> Result<(), EntryError> {
         let body = &entry.body;
-        let (position, head) = self.keys.head();
-        if body.position != position.saturating_add(1) {
-            return Err(EntryError::NotNext);
-        }
-        if body.prev != head {
+        let at = usize::try_from(body.position).map_err(|_| EntryError::NotNext)?;
+        let prev = at.checked_sub(1).and_then(|n| self.heads.get(n));
+        if *prev.ok_or(EntryError::NotNext)? != body.prev {
             return Err(EntryError::WrongPrev);
         }
         if body.at < self.at {
             return Err(EntryError::Backwards);
         }
-        let added = self.added(body, entry)?;
-        let change = body.change(self.keys.account());
-        let (timing, keys) = self.apply(&change, &entry.proof)?;
+        let added = self.state.added(body, &entry.proof)?;
+        let mut keys = self.state.keys.clone();
+        if let Some(next) = chain.admissions_from(body.position) {
+            keys.admissions_from(next);
+        }
+        let asked = chain.requests_from(body.position);
+        let (timing, keys) = apply(keys, body, &entry.proof, asked)?;
         let signers: BTreeSet<Id> = keys.signers().iter().map(Key::id).collect();
-        self.encryption.retain(|id, _| signers.contains(id));
-        self.encryption.extend(added);
+        let before = std::mem::replace(&mut self.state.keys, keys);
+        let before = State {
+            keys: before,
+            encryption: self.state.encryption.clone(),
+        };
+        self.state.encryption.retain(|id, _| signers.contains(id));
+        self.state.encryption.extend(added);
+        // A recovery that sets the log back replaces what waited after it.
+        self.waits.retain(|&p| p < body.position);
+        match (timing, self.waits.is_empty()) {
+            (Timing::AfterWait, true) => self.settled = before,
+            (Timing::AtOnce, true) => self.settled = self.state.clone(),
+            (_, false) => {}
+        }
         if timing == Timing::AfterWait {
             self.waits.push(body.position);
         }
-        self.keys = keys;
+        self.heads.truncate(at);
+        self.heads.push(self.state.keys.head().1);
         self.at = body.at;
-        Ok(self)
+        Ok(())
     }
+}
 
+impl State {
     /// The encryption keys of the signing keys `body` adds, each good, with
     /// none for a key it does not add.
-    fn added(&self, body: &Body, entry: &Entry) -> Result<BTreeMap<Id, Vec<u8>>, EntryError> {
+    fn added(&self, body: &Body, proof: &Proof) -> Result<BTreeMap<Id, Vec<u8>>, EntryError> {
         let before: BTreeSet<Id> = self.keys.signers().iter().map(Key::id).collect();
         let new: BTreeSet<Id> = body
             .signers
@@ -331,7 +393,7 @@ impl Replayed {
         let fits = named.len() == body.encryption.len()
             && named.keys().eq(new.iter())
             && named.values().all(|k| is_encryption_key(k));
-        let admitted = match &entry.proof {
+        let admitted = match proof {
             Proof::Admission { admission, .. } => {
                 let id = Key::Public(admission.device_key.clone()).id();
                 named.get(&id) == Some(&admission.encryption_key)
@@ -344,34 +406,40 @@ impl Replayed {
             Err(EntryError::Encryption)
         }
     }
+}
 
-    fn apply(&self, change: &KeyChange, proof: &Proof) -> Result<(Timing, KeySets), EntryError> {
-        let keys = &self.keys;
-        let result = match proof {
-            Proof::Rotation(by) => keys.rotate(change, by.by()).map(|k| (Timing::AtOnce, k)),
-            Proof::Admission {
-                admission,
-                wallet_signature,
-                admissions,
-                computer,
-                approval,
-            } => {
-                let wallet = (admission, wallet_signature.as_slice());
-                let approval = approval.as_ref().map(Signature::by);
-                keys.join(change, computer.by(), wallet, admissions, approval)
-            }
-            Proof::Request(asked) => {
-                // A request a computer objected to used its number and is
-                // not in the log, so numbers may be skipped, never reused.
-                let mut keys = keys.clone();
-                keys.requests_from(asked.counter);
-                let login = (&asked.login, asked.signature.as_slice());
-                let approval = asked.approval.as_ref().map(Signature::by);
-                keys.request(&asked.asks(change), login, approval)
-            }
-        };
-        result.map_err(EntryError::Change)
-    }
+/// The keys after `body`, by `proof`, and when they apply. `asked` is the
+/// chain's next request number, if known.
+fn apply(
+    mut keys: KeySets,
+    body: &Body,
+    proof: &Proof,
+    asked: Option<u64>,
+) -> Result<(Timing, KeySets), EntryError> {
+    let change = body.change(keys.account());
+    let result = match proof {
+        Proof::Rotation(by) => keys.rotate(&change, by.by()).map(|k| (Timing::AtOnce, k)),
+        Proof::Admission {
+            admission,
+            wallet_signature,
+            admissions,
+            computer,
+            approval,
+        } => {
+            let wallet = (admission, wallet_signature.as_slice());
+            let approval = approval.as_ref().map(Signature::by);
+            keys.join(&change, computer.by(), wallet, admissions, approval)
+        }
+        Proof::Request(request) => {
+            // Offline, a number may have been used by a request a computer
+            // objected to: skipped, but never used twice.
+            keys.requests_from(asked.unwrap_or(request.counter));
+            let login = (&request.login, request.signature.as_slice());
+            let approval = request.approval.as_ref().map(Signature::by);
+            keys.request(&request.asks(&change), login, approval)
+        }
+    };
+    result.map_err(EntryError::Change)
 }
 
 /// Whether `key` is an encryption key the format takes: 0x02, then an

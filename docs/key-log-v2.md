@@ -16,9 +16,11 @@ An account that a wallet opened has no such key.
 
 Each entry has a body and a proof. The body names:
 
-- its position, from 1, and the digest of the entry before it (the genesis
-  for the first);
-- when it was written, never before the entry before it;
+- its position, from 1, and the digest of the entry at the position before
+  it (the genesis for the first). That is the last entry, but for a
+  recovery key, which may set the log back and replace the entries from
+  its position on;
+- when it was written, never before the last entry;
 - the signing keys and the commitments after it;
 - the encryption key of each signing key it adds, and of no other;
 - the account's new code, if any.
@@ -46,10 +48,16 @@ the curve.
   signs the statement that adds it. The encryption key the entry names for
   it is the one the wallet signed.
 - The account's login asks for it (`LoginChange`), with or without a
-  computer's approval. One without waits on the chain; the replay names it,
-  and a reader takes it only once the chain carried it out.
+  computer's approval.
 
-Request and admission numbers may be skipped, as the chain allows, and are
-never used twice.
+An admission or a request without an approval waits on the chain. The
+replay names it, and keeps the keys from before it apart (`settled`): those
+are the ones to trust until the chain carried it out.
+
+Some things only the chain counts: a request a computer objected to uses
+its number with no entry in the log, and a removal or a recovery ends the
+admissions before it. The reader gives what the chain counted for each
+entry (`Counted`). Read offline, a request number may be skipped, and an
+admission that a removal ended is not seen, so that reading is not final.
 
 `crates/id-eth/tests/vectors/log.txt` pins the digests of a three-entry log.
