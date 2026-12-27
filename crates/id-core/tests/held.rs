@@ -126,52 +126,39 @@ fn write_vectors() {
         .expect("b");
     base.append(add("c"), next(3, 0), T, &key(2), &[])
         .expect("c");
-    let none = Vec::new;
-    let remove_c = vec![Op::RemoveKey(computer("c").public_key())];
-    let named = [
-        ("e0", base.entries()[0].clone()),
-        ("e1", base.entries()[1].clone()),
-        ("e2", base.entries()[2].clone()),
-        ("plain3", entry(&base, none(), next(4, 0), T + 1, &key(3))),
-        ("other3", entry(&base, none(), next(5, 0), T + 1, &key(3))),
-        (
-            "cut3",
-            entry(&base, remove_c.clone(), next(4, 0), T + 1, &key(3)),
-        ),
-        (
-            "recovery3",
-            entry(&base, remove_c, next(4, 1), T + 1, &key(200)),
-        ),
-        (
-            "ahead3",
-            entry(&base, none(), next(4, 0), T + 1_000, &key(3)),
-        ),
+    let remove = |name: &str| vec![Op::RemoveKey(computer(name).public_key())];
+    let mut wide = next(4, 0);
+    wide.insert(1, Commitment::device(&key(9).public_key()));
+    // (name, the entry it follows or "" for e2, ops, next, date, signer)
+    let plan = [
+        ("plain3", "", vec![], next(4, 0), 1, 3),
+        ("other3", "", vec![], next(5, 0), 1, 3),
+        ("cut3", "", remove("c"), next(4, 0), 1, 3),
+        ("cutb3", "", remove("b"), next(4, 0), 1, 3),
+        ("recovery3", "", remove("c"), next(4, 1), 1, 200),
+        ("ahead3", "", vec![], next(4, 0), 1_000, 3),
+        ("wide3", "", vec![], wide, 1, 3),
+        ("plain4", "plain3", vec![], next(6, 0), 2, 4),
+        ("other4", "other3", vec![], next(6, 1), 2, 200),
+        ("after-cut4", "cut3", vec![], next(6, 1), 2, 200),
+        ("drop4", "wide3", vec![], next(6, 0), 2, 4),
+        ("after-recovery4", "recovery3", vec![], next(6, 1), 2, 4),
     ];
-    let after = |name: &str| {
-        let signed = named
-            .iter()
-            .find(|(n, _)| *n == name)
-            .expect("named")
-            .1
-            .clone();
-        let mut all = base.entries().to_vec();
-        all.push(signed);
-        Log::open(all, &[]).expect("open")
-    };
-    let (plain, other, cut) = (after("plain3"), after("other3"), after("cut3"));
-    let more = [
-        ("plain4", entry(&plain, none(), next(6, 0), T + 2, &key(4))),
-        (
-            "other4",
-            entry(&other, none(), next(6, 1), T + 2, &key(200)),
-        ),
-        (
-            "after-cut4",
-            entry(&cut, none(), next(6, 1), T + 2, &key(200)),
-        ),
-    ];
+    let mut named: Vec<(&str, Signed)> = ["e0", "e1", "e2"]
+        .into_iter()
+        .zip(base.entries().iter().cloned())
+        .collect();
+    for (name, follows, ops, commit, after, signer) in plan {
+        let mut log = base.clone();
+        if let Some((_, prior)) = named.iter().find(|(n, _)| *n == follows) {
+            let mut all = log.entries().to_vec();
+            all.push(prior.clone());
+            log = Log::open(all, &[]).expect("open");
+        }
+        named.push((name, entry(&log, ops, commit, T + after, &key(signer))));
+    }
     let mut out = String::from(HEADER);
-    for (name, signed) in named.iter().chain(&more) {
+    for (name, signed) in &named {
         let bytes = signed.to_bytes().expect("bytes");
         out += &format!("entry {name} {}\n", hex(&bytes));
     }
@@ -190,10 +177,12 @@ const HEADER: &str = "\
 # log: computer a (Ed25519 seed of 32 bytes of 100) starts it, b (101) and
 # c (102) are added. Entry n is signed by the device rotation key of seed
 # n; the recovery keys have seeds 200 and 201. At 3: plain3 and other3 add
-# nothing, cut3 takes c out, recovery3 takes c out under the recovery
-# key, ahead3 is dated 1000 seconds on. At 4: plain4 follows plain3,
-# other4 follows other3 under the recovery key, after-cut4 follows cut3
-# under it.
+# nothing, cut3 takes c out, cutb3 takes b out, recovery3 takes c out
+# under the recovery key, ahead3 is dated 1000 seconds on, wide3 commits a
+# second device rotation key (seed 9). At 4: plain4 follows plain3, other4
+# follows other3 under the recovery key, after-cut4 follows cut3 under it,
+# drop4 follows wide3 and leaves out seed 9, after-recovery4 follows
+# recovery3.
 #
 # open NAMES TIME: a held log takes these entries, the reader's clock at TIME.
 # offer NAMES BY TIME OUTCOME APPLIED: entries offered, brought by computer
@@ -238,6 +227,30 @@ open e0,e1,e2 NOW
 offer plain3 a NOW advanced 4
 offer other3 b NOW forked-3 4
 offer other3,other4 - NOW switched 5
+
+# An entry that competes with a held one is a fork.
+open e0,e1,e2 NOW
+offer cut3 a NOW held 3
+offer plain3 b NOW forked-3 3
+offer cut3 b NOW frozen 3
+
+# Each computer has one held entry: a newer one replaces it.
+open e0,e1,e2 NOW
+offer cut3 a NOW held 3
+offer cutb3 a NOW held 3
+offer cut3 b NOW held 3
+offer cut3 a NOW advanced 4
+
+# Leaving out another computer's rotation key waits too.
+open e0,e1,e2 NOW
+offer wide3 a NOW advanced 4
+offer drop4 a NOW held 4
+offer drop4 b NOW advanced 5
+
+# A computer a recovery entry takes out brings nothing after it.
+open e0,e1,e2 NOW
+offer recovery3,after-recovery4 c NOW advanced 4
+offer after-recovery4 a NOW advanced 5
 
 # Too far ahead, and nothing to attach to.
 open e0,e1,e2 NOW

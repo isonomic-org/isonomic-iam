@@ -59,14 +59,19 @@ what each offer led to (`Outcome`, or `OfferError` with nothing changed):
 
 - A continuation is applied when a current computer brings it (the caller
   checked its request), or when a recovery key signed its last entry.
-- An entry under a device's rotation key that takes out a signing key is
-  held until a second current computer brings it: not the one that brought
-  it first, nor one it takes out. An entry under a recovery key after it
-  settles it. At most `MAX_HELD` (8) wait.
-- A log that parts from the applied one is a fork. The first branch is
-  kept and nothing moves until an entry under a recovery key arrives. On a
-  branch where the applied log has none since they parted, it replaces the
-  log; on the applied log, the fork ends.
+- An entry under a device's rotation key that takes something from another
+  computer (a signing key, a device rotation key it does not sign with, or
+  a bound account) is held until a second current computer brings it: not
+  the one that brought it first, nor one it takes out. An entry under a
+  recovery key after it settles it. Each computer has one held entry at
+  most, a newer one replacing it; at most `MAX_HELD` (8) wait.
+- A log that parts from the applied one is a fork, and so is an entry that
+  would be applied at once while another at its place is held. The first
+  branch is kept and nothing moves until an entry under a recovery key
+  arrives. On a branch where the applied log has none since they parted,
+  it replaces the log; on the applied log, the fork ends.
+- After a recovery entry that takes it out, a computer brings nothing more:
+  the entries after it are dropped.
 - An entry dated too far ahead (`clock::ahead`) is refused.
 
 `to_bytes` and `from_bytes` store it; `from_bytes` verifies everything

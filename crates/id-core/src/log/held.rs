@@ -6,15 +6,18 @@
 //!
 //! - A continuation is applied, when a current computer brings it or a
 //!   recovery key signed its last entry.
-//! - An entry under a device's rotation key that takes out a signing key is
-//!   held until a second current computer, not the one that brought it
-//!   first and not one it takes out, brings a log that contains it, or an
-//!   entry under a recovery key follows it. Only one held entry waits at
-//!   each end of the log; [`MAX_HELD`] at once.
-//! - A log that parts from the applied one is a fork. The first branch is
-//!   kept, and nothing moves until an entry under a recovery key arrives:
-//!   on a branch the applied log has none on since they parted, the branch
-//!   replaces it; on the applied log, the fork ends.
+//! - An entry under a device's rotation key that takes something from
+//!   another computer (a signing key, a device rotation key it does not
+//!   sign with, or a bound account) is held until a second current
+//!   computer, not the one that brought it first and not one it takes
+//!   out, brings a log that contains it, or an entry under a recovery key
+//!   follows it. Each computer has one held entry at most, a newer one
+//!   replacing it; [`MAX_HELD`] at once.
+//! - A log that parts from the applied one is a fork, and so is an entry
+//!   that competes with a held one. The first branch is kept, and nothing
+//!   moves until an entry under a recovery key arrives: on a branch the
+//!   applied log has none on since they parted, the branch replaces it; on
+//!   the applied log, the fork ends.
 //! - An entry dated further ahead than [`crate::clock`] allows is refused.
 //!
 //! Every entry is verified as [`super::replay`] does.
@@ -50,7 +53,8 @@ pub struct Fork {
 pub enum Outcome {
     /// Nothing new.
     Unchanged,
-    /// The applied log grew.
+    /// The applied log grew. Entries after a recovery entry that no
+    /// current computer brought were dropped.
     Advanced,
     /// The entry with this ID waits for a second computer; whatever came
     /// before it was applied, whatever came after it was dropped.
@@ -86,11 +90,38 @@ impl From<LogError> for OfferError {
 }
 
 /// What one entry of a verified chain is: whose rotation key signed it,
-/// whether it takes out a signing key, and its date.
+/// the signing keys it takes out, whether it takes anything else from
+/// another computer, and its date.
 struct Step {
     role: Role,
     cuts: Vec<PublicKey>,
+    narrows: bool,
     at: Timestamp,
+}
+
+impl Step {
+    /// Whether it waits for a second computer.
+    fn held(&self) -> bool {
+        self.role == Role::Device && (self.narrows || !self.cuts.is_empty())
+    }
+}
+
+/// Whether `after` drops a device rotation key of `before` other than
+/// `signer`, or a bound account.
+fn narrows(before: &State, after: &State, signer: &Digest) -> bool {
+    let devices = |s: &State| -> Vec<Digest> {
+        let device = s.next.iter().filter(|c| c.role == Role::Device);
+        device.map(|c| c.key).collect()
+    };
+    let kept = devices(after);
+    let dropped = devices(before)
+        .into_iter()
+        .any(|k| k != *signer && !kept.contains(&k));
+    dropped
+        || before
+            .bindings
+            .keys()
+            .any(|scheme| !after.bindings.contains_key(scheme))
 }
 
 /// Verifies `chain` from its first entry, and says what each entry is.
@@ -103,16 +134,19 @@ fn walk(chain: &[Signed], checks: &[&dyn BindingCheck]) -> Result<(State, Vec<St
     let mut steps = vec![Step {
         role: Role::Device,
         cuts: Vec::new(),
+        narrows: false,
         at: state.at,
     }];
     for signed in rest {
-        let role = committed_role(&state.next, &signed.signer().fingerprint());
-        let before = state.keys.clone();
+        let signer = signed.signer().fingerprint();
+        let role = committed_role(&state.next, &signer);
+        let before = state.clone();
         state.step(signed, checks)?;
-        let cuts = before.into_keys().filter(|k| !state.keys.contains_key(k));
+        let cuts = before.keys.keys().filter(|k| !state.keys.contains_key(*k));
         steps.push(Step {
             role: role.unwrap_or(Role::Device),
-            cuts: cuts.collect(),
+            cuts: cuts.cloned().collect(),
+            narrows: narrows(&before, &state, &signer),
             at: state.at,
         });
     }
@@ -278,14 +312,22 @@ impl HeldLog {
         } else if self.fork.is_some() {
             return Err(OfferError::Frozen);
         }
+        // A recovery entry may have taken the computer that brings them out.
+        let by = by.filter(|k| self.state.keys.contains_key(*k));
         let from = recovery.unwrap_or(at);
+        if self.competes(chain.get(from).zip(steps.get(from))) {
+            let fork = self.fork.insert(Fork {
+                at: from as u64,
+                entries: chain[from..].to_vec(),
+            });
+            return Ok(Outcome::Forked(fork.at));
+        }
         for (signed, step) in chain.iter().zip(steps).skip(from) {
-            if step.role == Role::Device && !step.cuts.is_empty() {
-                // Only a computer brings an entry past the last recovery one.
-                let by = by.ok_or(OfferError::NotRecovery)?;
-                if !self.confirms(signed, step, by)? {
-                    return Ok(Outcome::Held(id(signed)));
-                }
+            // Past the last recovery entry only a current computer brings
+            // entries; without one the rest are dropped.
+            let Some(by) = by else { break };
+            if step.held() && !self.confirms(signed, step, by)? {
+                return Ok(Outcome::Held(id(signed)));
             }
             self.state.step(signed, checks)?;
             self.applied.push(signed.clone());
@@ -294,27 +336,38 @@ impl HeldLog {
         Ok(Outcome::Advanced)
     }
 
-    /// Whether `by` is the second computer for an entry that takes out a
-    /// signing key. If not, the entry is held, as first brought by `by`.
+    /// Whether an entry at the end of the applied log competes with the
+    /// entries held there: it would be applied at once, and is none of
+    /// them. One that waits too is held beside them.
+    fn competes(&self, entry: Option<(&Signed, &Step)>) -> bool {
+        let Some((entry, _)) = entry.filter(|(_, step)| !step.held()) else {
+            return false;
+        };
+        !self.held.is_empty() && self.held.iter().all(|h| id(&h.entry) != id(entry))
+    }
+
+    /// Whether `by` is the second computer for an entry that takes from
+    /// another. If not, the entry is held, as first brought by `by`, in
+    /// place of any `by` brought before.
     fn confirms(
         &mut self,
         signed: &Signed,
         step: &Step,
         by: &PublicKey,
     ) -> Result<bool, OfferError> {
-        let held = self.held.iter().find(|h| id(&h.entry) == id(signed));
         let fingerprint = by.fingerprint();
-        match held {
-            Some(h) => Ok(h.by != fingerprint && !step.cuts.contains(by)),
-            None if self.held.len() == MAX_HELD => Err(OfferError::TooManyHeld),
-            None => {
-                self.held.push(Held {
-                    entry: signed.clone(),
-                    by: fingerprint,
-                });
-                Ok(false)
-            }
+        if let Some(h) = self.held.iter().find(|h| id(&h.entry) == id(signed)) {
+            return Ok(h.by != fingerprint && !step.cuts.contains(by));
         }
+        self.held.retain(|h| h.by != fingerprint);
+        if self.held.len() == MAX_HELD {
+            return Err(OfferError::TooManyHeld);
+        }
+        self.held.push(Held {
+            entry: signed.clone(),
+            by: fingerprint,
+        });
+        Ok(false)
     }
 
     /// `chain` parts from the applied log at position `at`.
@@ -362,7 +415,7 @@ impl HeldLog {
         let stored: Stored = from_cbor(bytes).map_err(|_| LogError::Malformed(0))?;
         let held_log = HeldLog::open(&stored.applied, Timestamp::MAX, checks)?;
         let fork_fits = stored.fork.as_ref().is_none_or(|f| {
-            (1..held_log.applied.len() as u64).contains(&f.at) && !f.entries.is_empty()
+            (1..=held_log.applied.len() as u64).contains(&f.at) && !f.entries.is_empty()
         });
         if stored.held.len() > MAX_HELD || !fork_fits {
             return Err(LogError::Malformed(0).into());
