@@ -85,6 +85,22 @@ the recovery kit's stay exactly as they were (`managed::admit_entry`). The
 new computer comes in as a full member: it can later sign itself out or
 approve another computer.
 
+## A computer already in use
+
+A computer that has been used on its own has a local identity, with data
+made under it. It can still join an account that exists, under another
+ID: it makes a new device key and gets in one of the four ways above,
+like any new computer. It then keeps the local identity beside the account,
+as it was (`AccountState::join_from_local`, which gives both). Nothing is
+merged: the local key log and everything made under the local ID stay
+where they are, and moving that data into the account is the apps' to do.
+
+The two share no key. A computer whose device key, rotation key or
+encryption key is in both is refused (`key_shared_with_local`), so that
+no signature speaks for both and the account learns nothing of the
+local identity. A local identity that is to become the account itself,
+keeping its ID, signs in instead (`same_identity` otherwise).
+
 ## Strict sign-in
 
 A switch on an email account, **off by default** (`Account::with_strict_sign_in`).

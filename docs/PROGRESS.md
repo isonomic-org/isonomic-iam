@@ -1,5 +1,15 @@
 # Progress
 
+## 27 Dec 2026, a computer already in use joins an account
+
+- `AccountState::join_from_local`: a computer with a local identity that
+  joined an existing account with a new device key keeps both, the
+  account and the local identity, unchanged and unmerged
+  (`JoinedFromLocal`). Refused when the two share a signing, rotation or
+  encryption key (`AccountError::SharedWithLocal`) or are one identity
+  (`AccountError::SameIdentity`). `docs/accounts.md`, "A computer already
+  in use".
+
 ## 27 Dec 2026, written against the newest contracts
 
 - `CONTRACTS_REF` moves from `9fe3a41` to `ce9995c`. What changed there

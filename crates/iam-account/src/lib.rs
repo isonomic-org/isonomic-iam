@@ -103,6 +103,7 @@ mod account;
 mod approve;
 mod devices;
 mod export;
+mod from_local;
 mod join;
 pub mod managed;
 pub mod notice;
@@ -117,6 +118,7 @@ pub use account::{Account, AccountKind, Email, Method, SignInMethods, SignOutGua
 pub use approve::{approval_entry, approval_next, JoinRefused, Offer, Pending, CODE_TRIES};
 pub use devices::{devices, sign_out_entry, sign_out_next, Device, NEW_COMPUTER_NOTICE};
 pub use export::{AccountState, ExportError, EXPORT_FORMAT, EXPORT_VERSION, MAX_EXPORT_BYTES};
+pub use from_local::JoinedFromLocal;
 pub use join::{Admission, JoinRule, JoinWay, KeyHolder};
 pub use owner::WRONG_OWNER_NOTICE;
 pub use reach::{Gate, Reach, Step};
@@ -160,6 +162,11 @@ pub enum AccountError {
     WalletIsAccount,
     /// The key log belongs to another identity.
     OtherIdentity,
+    /// The account is this local identity itself, which signs in instead
+    /// of joining.
+    SameIdentity,
+    /// The account and the local identity beside it have a key in common.
+    SharedWithLocal,
     /// The key is not one of the account's current device keys.
     NotADevice,
     /// The account asks for the recovery kit or an approval from one of its
@@ -201,6 +208,8 @@ impl AccountError {
             AccountError::StillBound => "wallet_still_bound",
             AccountError::WalletIsAccount => "wallet_is_account",
             AccountError::OtherIdentity => "other_identity",
+            AccountError::SameIdentity => "same_identity",
+            AccountError::SharedWithLocal => "key_shared_with_local",
             AccountError::NotADevice => "not_a_device",
             AccountError::NeedsKitOrApproval => "needs_kit_or_approval",
             AccountError::NotManaged => "not_managed_key",
@@ -242,6 +251,12 @@ impl fmt::Display for AccountError {
                 write!(f, "a wallet account cannot unlink its own wallet")
             }
             AccountError::OtherIdentity => write!(f, "the key log belongs to another identity"),
+            AccountError::SameIdentity => {
+                write!(f, "the account is this identity, which signs in instead")
+            }
+            AccountError::SharedWithLocal => {
+                write!(f, "the account has a key of the local identity beside it")
+            }
             AccountError::NotADevice => write!(f, "not a device key of the account"),
             AccountError::NeedsKitOrApproval => write!(
                 f,
