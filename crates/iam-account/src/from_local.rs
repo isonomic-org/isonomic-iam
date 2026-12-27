@@ -24,16 +24,58 @@
 use crate::{AccountError, AccountState};
 use id_core::log::{Entry, Log, LogError, Op};
 use id_core::{from_cbor, Digest, PublicKey};
+use p256::ecdsa::VerifyingKey;
 use std::collections::BTreeSet;
 
 /// What a computer holds once it joined an account from its local
-/// identity: the account, and the local identity kept beside it.
+/// identity: the account, and the local identity kept beside it. Each
+/// newer state of either goes through [`JoinedFromLocal::with_account`]
+/// or [`JoinedFromLocal::with_kept`], so that the two never come to share
+/// a key later either.
 #[derive(Clone, Debug)]
 pub struct JoinedFromLocal {
+    account: AccountState,
+    kept: AccountState,
+}
+
+impl JoinedFromLocal {
     /// The account the computer is now in.
-    pub account: AccountState,
-    /// The local identity, unchanged, with its key log and settings.
-    pub kept: AccountState,
+    #[must_use]
+    pub fn account(&self) -> &AccountState {
+        &self.account
+    }
+
+    /// The local identity, with its key log and settings.
+    #[must_use]
+    pub fn kept(&self) -> &AccountState {
+        &self.kept
+    }
+
+    /// The account, then the local identity.
+    #[must_use]
+    pub fn into_parts(self) -> (AccountState, AccountState) {
+        (self.account, self.kept)
+    }
+
+    /// Takes a newer state of the account, such as after an entry.
+    ///
+    /// # Errors
+    ///
+    /// As for [`AccountState::join_from_local`], but for the device key.
+    pub fn with_account(self, account: AccountState) -> Result<Self, AccountError> {
+        pair(&self.kept, &account)?;
+        Ok(JoinedFromLocal { account, ..self })
+    }
+
+    /// Takes a newer state of the local identity, such as after an entry.
+    ///
+    /// # Errors
+    ///
+    /// As for [`AccountState::join_from_local`], but for the device key.
+    pub fn with_kept(self, kept: AccountState) -> Result<Self, AccountError> {
+        pair(&kept, &self.account)?;
+        Ok(JoinedFromLocal { kept, ..self })
+    }
 }
 
 impl AccountState {
@@ -56,10 +98,10 @@ impl AccountState {
         account: AccountState,
         device_key: &PublicKey,
     ) -> Result<JoinedFromLocal, AccountError> {
-        if self.account.kind().is_account() {
-            return Err(AccountError::NotLocal);
+        pair(&self, &account)?;
+        if !account.log.state().keys.contains_key(device_key) {
+            return Err(AccountError::NotADevice);
         }
-        check(&self, &account, device_key)?;
         Ok(JoinedFromLocal {
             account,
             kept: self,
@@ -67,11 +109,11 @@ impl AccountState {
     }
 }
 
-fn check(
-    local: &AccountState,
-    account: &AccountState,
-    device_key: &PublicKey,
-) -> Result<(), AccountError> {
+/// Whether `local` and `account` may be held side by side.
+fn pair(local: &AccountState, account: &AccountState) -> Result<(), AccountError> {
+    if local.account.kind().is_account() {
+        return Err(AccountError::NotLocal);
+    }
     if !account.account.kind().is_account() {
         return Err(AccountError::NotSignedIn);
     }
@@ -79,9 +121,6 @@ fn check(
     account.account.same_identity(account.log.state())?;
     if account.account.id() == local.account.id() {
         return Err(AccountError::SameIdentity);
-    }
-    if !account.log.state().keys.contains_key(device_key) {
-        return Err(AccountError::NotADevice);
     }
     if !ever(&local.log)?.is_disjoint(&ever(&account.log)?) {
         return Err(AccountError::SharedWithLocal);
@@ -94,7 +133,7 @@ fn check(
 enum Named {
     /// A signing or rotation key, by fingerprint.
     Key(Digest),
-    /// An encryption key, as written.
+    /// An encryption key, in one encoding ([`canonical`]).
     Encryption(Vec<u8>),
     /// An outside account, such as a wallet, by scheme and as the scheme
     /// writes it: one the log binds, or the chain account a vouch names.
@@ -118,7 +157,7 @@ fn ever(log: &Log) -> Result<BTreeSet<Named>, AccountError> {
                 Op::AddKey { key, enc } => {
                     named.insert(Named::Key(key.fingerprint()));
                     let enc = enc.filter(|e| !e.is_empty());
-                    named.extend(enc.map(|e| Named::Encryption(e.into_vec())));
+                    named.extend(enc.map(|e| Named::Encryption(canonical(&e))));
                 }
                 Op::RemoveKey(key) => {
                     named.insert(Named::Key(key.fingerprint()));
@@ -131,4 +170,20 @@ fn ever(log: &Log) -> Result<BTreeSet<Named>, AccountError> {
         }
     }
     Ok(named)
+}
+
+/// The scheme byte of a P-256 encryption key, before its point.
+const P256_ENCRYPTION: u8 = 0x02;
+
+/// An encryption key in one encoding: a P-256 one's point uncompressed,
+/// however it was written; any other as written.
+fn canonical(enc: &[u8]) -> Vec<u8> {
+    let point = match enc.split_first() {
+        Some((&P256_ENCRYPTION, point)) => VerifyingKey::from_sec1_bytes(point).ok(),
+        _ => None,
+    };
+    point.map_or_else(
+        || enc.to_vec(),
+        |p| [&[P256_ENCRYPTION][..], p.to_encoded_point(false).as_bytes()].concat(),
+    )
 }

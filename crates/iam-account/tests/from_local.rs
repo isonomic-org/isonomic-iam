@@ -31,10 +31,10 @@ fn a_used_computer_joins_and_keeps_its_local_identity() {
     let account = account_with(&mut p, &base, Op::add(device.clone()));
     let joined = local.clone().join_from_local(account.clone(), &device);
     let joined = joined.expect("joins");
-    assert_eq!(joined.account.account, account.account);
-    assert_eq!(joined.account.log.state(), account.log.state());
-    assert_eq!(joined.kept.account, local.account);
-    assert_eq!(joined.kept.log.state(), local.log.state());
+    assert_eq!(joined.account().account, account.account);
+    assert_eq!(joined.account().log.state(), account.log.state());
+    assert_eq!(joined.kept().account, local.account);
+    assert_eq!(joined.kept().log.state(), local.log.state());
 }
 
 #[test]
@@ -161,4 +161,49 @@ fn a_wallet_both_bind_is_refused() {
     let account = account_with(&mut p, &base, bound);
     let refused = kept.join_from_local(account, &device).err();
     assert_eq!(refused, Some(AccountError::SharedWithLocal));
+}
+
+#[test]
+fn one_encryption_key_in_two_encodings_is_shared() {
+    use p256::ecdsa::{SigningKey, VerifyingKey};
+    let secret = SigningKey::from_slice(&[7; 32]).expect("key");
+    let point = VerifyingKey::from(&secret);
+    let written = |compressed: bool| {
+        let bytes = point.to_encoded_point(compressed);
+        [&[2u8][..], bytes.as_bytes()].concat()
+    };
+    let (mut p, base) = email_state();
+    let own = key(&p.store, "local device");
+    let local = local_with(&p, &own, &written(true));
+    let device = new_key(&p, "joined");
+    let other = Op::AddKey {
+        key: device.clone(),
+        enc: Some(ByteBuf::from(written(false))),
+    };
+    let account = account_with(&mut p, &base, other);
+    let refused = local.join_from_local(account, &device).err();
+    assert_eq!(refused, Some(AccountError::SharedWithLocal));
+}
+
+#[test]
+fn a_later_state_that_shares_a_key_is_refused() {
+    let local = local_state();
+    let (mut p, base) = email_state();
+    let device = new_key(&p, "joined");
+    let account = account_with(&mut p, &base, Op::add(device.clone()));
+    let joined = local
+        .clone()
+        .join_from_local(account, &device)
+        .expect("joins");
+    let own = local.log.state().keys.keys().next().expect("a key").clone();
+    let later = account_with(&mut p, &base, Op::add(own));
+    let refused = joined.clone().with_account(later).err();
+    assert_eq!(refused, Some(AccountError::SharedWithLocal));
+    let third = Op::add(new_key(&p, "third"));
+    let fresh = account_with(&mut p, &base, third);
+    let refused_kept = joined.clone().with_kept(fresh.clone()).err();
+    assert_eq!(refused_kept, Some(AccountError::NotLocal));
+    let (account, kept) = joined.into_parts();
+    assert_eq!(kept.account, local.account);
+    assert!(account.log.state().keys.contains_key(&device));
 }

@@ -11,6 +11,7 @@ publish.workspace = true
 ciborium.workspace = true
 id-core.workspace = true
 id-eth.workspace = true
+p256.workspace = true
 serde.workspace = true
 serde_bytes.workspace = true
 
