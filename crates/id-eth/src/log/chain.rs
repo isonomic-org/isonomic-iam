@@ -64,14 +64,15 @@ impl OnChain for ChainView {
 /// holds now, `chain`, and those before it, which the log must hold. What
 /// the chain once said of an entry on another branch, one a recovery set
 /// back, does not count; the log may go on past the chain's head, also by
-/// a recovery that the chain has yet to take.
+/// a recovery that the chain has yet to take. `None` where the chain's head
+/// is not known, so that what it says of each entry counts as given.
 pub(super) fn branch(
     genesis: Id,
     (entries, heads): (&[Entry], &[Id]),
     chain: Option<(u64, Id)>,
-) -> Result<BTreeSet<Id>, LogError> {
+) -> Result<Option<BTreeSet<Id>>, LogError> {
     let Some((_, mut head)) = chain else {
-        return Ok(BTreeSet::new());
+        return Ok(None);
     };
     let prev: BTreeMap<Id, Id> = heads
         .iter()
@@ -86,5 +87,5 @@ pub(super) fn branch(
         }
         head = before;
     }
-    Ok(branch)
+    Ok(Some(branch))
 }

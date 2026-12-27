@@ -292,8 +292,8 @@ pub struct Replayed {
     pub unconfirmed: Vec<usize>,
     /// The date of the last entry.
     pub at: Timestamp,
-    /// The head at each position, from the genesis on.
-    heads: Vec<Id>,
+    /// The state at each position of the log's branch, from the genesis on.
+    branch: Vec<State>,
     /// The position of each entry taken.
     positions: Vec<u64>,
 }
@@ -335,25 +335,24 @@ pub fn replay(
         (Key::Wallet(_), None) => {}
         _ => return Err(LogError::Genesis(None)),
     }
-    let heads = vec![keys.genesis()];
+    let genesis = keys.genesis();
     let state = State { keys, encryption };
     let mut log = Replayed {
         settled: state.clone(),
+        branch: vec![state.clone()],
         state,
         unconfirmed: Vec::new(),
         at: 0,
-        heads,
         positions: Vec::new(),
     };
     let heads: Vec<Id> = entries
         .iter()
         .map(|entry| entry.body.head(&account.contract))
         .collect();
-    let branch = branch(log.heads[0], (entries, &heads), chain.head())?;
+    let branch = branch(genesis, (entries, &heads), chain.head())?;
     for (index, entry) in entries.iter().enumerate() {
-        let seen = chain
-            .seen(&heads[index])
-            .filter(|_| branch.contains(&heads[index]));
+        let on_branch = branch.as_ref().is_none_or(|b| b.contains(&heads[index]));
+        let seen = chain.seen(&heads[index]).filter(|_| on_branch);
         log.take(entry, (index, seen), &account.admissions)
             .map_err(|e| LogError::Entry(index, e))?;
     }
@@ -373,8 +372,9 @@ impl Replayed {
     ) -> Result<(), EntryError> {
         let body = &entry.body;
         let at = usize::try_from(body.position).map_err(|_| EntryError::NotNext)?;
-        let prev = at.checked_sub(1).and_then(|n| self.heads.get(n));
-        if *prev.ok_or(EntryError::NotNext)? != body.prev {
+        let base = at.checked_sub(1).and_then(|n| self.branch.get(n));
+        let base = base.ok_or(EntryError::NotNext)?;
+        if base.keys.head().1 != body.prev {
             return Err(EntryError::WrongPrev);
         }
         if body.at < self.at {
@@ -399,11 +399,10 @@ impl Replayed {
             Timing::AtOnce => seen.is_some() || entry.proof.deadline().is_none(),
         };
         let signers: BTreeSet<Id> = keys.signers().iter().map(Key::id).collect();
-        let before = std::mem::replace(&mut self.state.keys, keys);
-        let before = State {
-            keys: before,
-            encryption: self.state.encryption.clone(),
-        };
+        // The state the entry builds on: the end of the log, or, for a
+        // recovery that sets it back, the state at the position before.
+        let base = base.clone();
+        self.state.keys = keys;
         self.state.encryption.retain(|id, _| signers.contains(id));
         self.state.encryption.extend(added);
         // A recovery that sets the log back replaces what it did not vouch
@@ -413,14 +412,14 @@ impl Replayed {
         self.positions.push(body.position);
         if !vouched {
             if self.unconfirmed.is_empty() {
-                self.settled = before;
+                self.settled = base;
             }
             self.unconfirmed.push(index);
         } else if self.unconfirmed.is_empty() {
             self.settled = self.state.clone();
         }
-        self.heads.truncate(at);
-        self.heads.push(self.state.keys.head().1);
+        self.branch.truncate(at);
+        self.branch.push(self.state.clone());
         self.at = body.at;
         Ok(())
     }

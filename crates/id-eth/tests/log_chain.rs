@@ -11,7 +11,7 @@ mod logs;
 use computer::Computer;
 use id_eth::admission::{Admission, Commit, Contract, GenesisRecord, Key, Kind};
 use id_eth::keys::ChangeError;
-use id_eth::log::{Body, Entry, EntryError, LogError, Proof, Seen};
+use id_eth::log::{Body, ChainView, Entry, EntryError, LogError, OnChain, Proof, Seen};
 use id_eth::EthKey;
 use logs::*;
 
@@ -34,6 +34,19 @@ fn wallets(wallet: &EthKey) -> Log {
         address: wallet.address(),
     };
     Log::opened(record, account, true)
+}
+
+/// A chain whose head is not known.
+struct NoHead(ChainView);
+
+impl OnChain for NoHead {
+    fn head(&self) -> Option<(u64, [u8; 32])> {
+        None
+    }
+
+    fn seen(&self, head: &[u8; 32]) -> Option<Seen> {
+        self.0.seen(head)
+    }
 }
 
 #[test]
@@ -108,7 +121,11 @@ fn a_request_number_is_skipped_only_where_the_chain_used_it() {
         carried_out: true,
         ..Seen::default()
     };
-    let replayed = skipped.replay_with(&skipped.chain(&[(0, carried_out)]));
+    let chain = skipped.chain(&[(0, carried_out)]);
+    let replayed = skipped.replay_with(&chain);
+    assert_eq!(replayed.map(|r| r.unconfirmed), Ok(Vec::new()));
+    // Or with no word on its head.
+    let replayed = skipped.replay_with(&NoHead(chain));
     assert_eq!(replayed.map(|r| r.unconfirmed), Ok(Vec::new()));
 }
 
@@ -138,6 +155,12 @@ fn a_recovery_key_sets_the_log_back() {
     let entry = log.rotation(body, RECOVERY);
     log.push(entry);
     let replayed = log.replay().expect("a good log");
+    // The request it replaced is no longer waited for, and the computer
+    // that request brought is trusted no more.
+    assert!(replayed.unconfirmed.is_empty());
+    assert_eq!(replayed.settled, replayed.state);
+    let one = Computer::new(1).id();
+    assert_eq!(replayed.trusted().into_keys().collect::<Vec<_>>(), [one]);
     assert_eq!(replayed.state.keys.head().0, 2);
     let named: Vec<_> = replayed.state.encryption.keys().copied().collect();
     assert_eq!(named, [Computer::new(1).id()]);
