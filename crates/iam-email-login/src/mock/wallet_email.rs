@@ -155,9 +155,10 @@ impl MockService {
     /// A computer in a wallet account removes its address `email`. When the
     /// account holds no address the answer is `NoAccount`, and when it
     /// holds another one (or is an email account) `HasAccount`; a wallet
-    /// account's newer log is marked whatever the answer. A log too large
-    /// to hand to a new computer is refused (`TooLarge`) and removes
-    /// nothing: `update` with it forgets the address.
+    /// account's newer log is marked whatever the answer. With a log too
+    /// large to hand to a new computer the account keeps no address, as
+    /// with `update`: the one named is removed, and another goes too
+    /// (`NoAccount`).
     pub(super) fn remove_email(
         &mut self,
         email: &str,
@@ -170,20 +171,20 @@ impl MockService {
         if self.accounts.contains_key(&state.id) {
             return refuse(Refusal::HasAccount);
         }
-        let Some(wallet) = self.wallets.get_mut(&state.id) else {
+        let Some(wallet) = self.wallets.get(&state.id) else {
             return refuse(Refusal::NoAccount);
         };
-        if large(&log) {
-            wallet.mark = Mark::of(&log, &state);
-            return refuse(Refusal::TooLarge);
-        }
         let held = held(wallet).map(str::to_string);
         let named = held.as_deref() == Some(email.to_lowercase().as_str());
-        self.keep(&state, log, held.clone().filter(|_| !named));
-        match held {
-            _ if named => Ok(Answer::Updated { managed: false }),
-            Some(_) => refuse(Refusal::HasAccount),
-            None => refuse(Refusal::NoAccount),
+        let other = held.filter(|_| !named);
+        // A log too large keeps no address, as with `update`.
+        let kept = self.keep(&state, log, other);
+        if named {
+            Ok(Answer::Updated { managed: false })
+        } else if kept {
+            refuse(Refusal::HasAccount)
+        } else {
+            refuse(Refusal::NoAccount)
         }
     }
 
