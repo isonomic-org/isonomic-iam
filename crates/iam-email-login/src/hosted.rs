@@ -171,6 +171,7 @@ fn path(request: &[u8]) -> Option<String> {
         Call::Join { .. } => "/v1/signin/admissions".into(),
         Call::SetStrict { .. } => "/v1/signin/settings".into(),
         Call::AddEmail { .. } => "/v1/signin/wallet-emails".into(),
+        Call::RemoveEmail { .. } => "/v1/signin/wallet-emails/removals".into(),
         Call::Fetch { id } => format!("/v1/logs/{}", part(id.as_str())?),
         Call::Update { log } => {
             let state = replay(&log, &[&EthBinding]).ok()?;
@@ -316,6 +317,28 @@ fn only_https_or_this_computer() {
     ] {
         assert!(read_base(bad).is_none(), "{bad}");
     }
+}
+
+#[test]
+fn a_wallet_accounts_address_goes_to_its_path() {
+    let store = id_keys::MemoryKeyStore::new();
+    let handle = id_keys::KeyStore::generate(&store, id_core::KeyAlg::P256, "d").expect("key");
+    let device = id_keys::StoredKey::open(std::sync::Arc::new(store), handle).expect("open");
+    let sealed = |call| Request::seal(call, 0, &device).expect("seal");
+    let add = Call::AddEmail {
+        challenge: crate::ChallengeId([1; 16]),
+        log: Vec::new(),
+    };
+    let remove = Call::RemoveEmail {
+        email: "ana@home.test".into(),
+        log: Vec::new(),
+    };
+    let paths = [path(&sealed(add)), path(&sealed(remove))];
+    let expected = [
+        "/v1/signin/wallet-emails",
+        "/v1/signin/wallet-emails/removals",
+    ];
+    assert_eq!(paths, expected.map(|p| Some(p.to_string())));
 }
 
 #[test]

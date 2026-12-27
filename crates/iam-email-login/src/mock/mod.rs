@@ -13,6 +13,7 @@
 mod join;
 mod keys;
 mod look;
+mod mark;
 mod members;
 mod saved;
 mod wallet_email;
@@ -94,13 +95,13 @@ pub struct MockService {
     emails: BTreeMap<String, PrincipalId>,
     /// The identities whose managed key the kit took out, each with how
     /// long its key log was then and its head.
-    left: BTreeMap<PrincipalId, (usize, Digest)>,
+    left: BTreeMap<PrincipalId, mark::Mark>,
     outbox: Vec<Mail>,
     /// The calls that may come only once, by digest, with the last time
     /// the clock window takes them.
     seen: BTreeMap<Digest, Timestamp>,
-    /// The addresses wallet accounts added, each with its key log.
-    wallet_emails: BTreeMap<String, Vec<Signed>>,
+    /// The wallet accounts that added an address.
+    wallets: BTreeMap<PrincipalId, wallet_email::Wallet>,
 }
 
 /// The room in an account's copy that only entries taking a computer out
@@ -154,7 +155,7 @@ impl MockService {
             left: BTreeMap::new(),
             outbox: Vec::new(),
             seen: BTreeMap::new(),
-            wallet_emails: BTreeMap::new(),
+            wallets: BTreeMap::new(),
         }
     }
 
@@ -228,6 +229,7 @@ impl MockService {
             Call::Update { log } => self.update(log, &device),
             Call::SetStrict { id, on } => self.set_strict(&id, on, &device),
             Call::AddEmail { challenge, log } => self.add_email(challenge, log, &device),
+            Call::RemoveEmail { email, log } => self.remove_email(&email, log, &device),
         }
     }
 
@@ -319,7 +321,7 @@ impl MockService {
             pending.stage = Stage::Verified;
         }
         let email = pending.email.clone();
-        if let Some(log) = self.wallet_emails.get(&email) {
+        if let Some((_, log)) = self.wallet_with(&email).and_then(|w| w.address.as_ref()) {
             let found = Found::Wallet(log.clone());
             self.forget(|other, _| *other != id);
             return Ok(Answer::Verified(found));
@@ -350,10 +352,7 @@ impl MockService {
         device: &PublicKey,
     ) -> Result<Answer, Refusal> {
         let email = self.checked(challenge, device)?.email.clone();
-        if self.emails.contains_key(&email)
-            || self.wallet_emails.contains_key(&email)
-            || self.accounts.contains_key(&id)
-        {
+        if self.taken(&email, &id) {
             return refuse(Refusal::HasAccount);
         }
         let fresh = self.new_key();
@@ -389,12 +388,15 @@ impl MockService {
         }
         // An identity that left comes back with the log it left with or a
         // longer one, so nobody it took out comes back with an older one.
-        if let Some((len, head)) = self.left.get(&id) {
-            let then = log.get(..*len).and_then(|log| replay(log, CHECKS).ok());
-            if then.is_none_or(|state| state.head != *head) {
-                return refuse(Refusal::NotAContinuation);
-            }
+        if self
+            .left
+            .get(&id)
+            .is_some_and(|mark| mark.continued_by(&log).is_none())
+        {
+            return refuse(Refusal::NotAContinuation);
         }
+        // So does a wallet account it was, with the newest log it sent.
+        self.continued(&state, &log)?;
         let copy = AccountCopy {
             log: log.clone(),
             managed: key,
@@ -407,10 +409,7 @@ impl MockService {
         if !state.keys.contains_key(device) {
             return refuse(Refusal::NotAComputer);
         }
-        if self.emails.contains_key(&email)
-            || self.wallet_emails.contains_key(&email)
-            || self.accounts.contains_key(&id)
-        {
+        if self.taken(&email, &id) {
             return refuse(Refusal::HasAccount);
         }
         let Some(pending) = self.pending.remove(&challenge) else {
@@ -420,6 +419,7 @@ impl MockService {
             return refuse(Refusal::NotVerified);
         };
         self.left.remove(&id);
+        self.release(&id);
         self.emails.insert(pending.email.clone(), id.clone());
         self.accounts.insert(
             id,

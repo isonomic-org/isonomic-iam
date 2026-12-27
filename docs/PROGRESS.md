@@ -1,5 +1,14 @@
 # Progress
 
+## 26 Dec 2026, a wallet account changes or removes its address
+
+- `Client::add_email` with a code to another address now changes a wallet
+  account's address; `Client::remove_email` (call `RemoveEmail`, hosted
+  path `/v1/signin/wallet-emails/removals`) removes it. Both need a
+  computer in the account and the log the email login holds, or newer.
+- Removing also drops any code open for that address, so a copy of an
+  earlier request cannot add it back.
+
 ## 25 Dec 2026, a call said in plain words before it is signed
 
 - `id_eth::call`: the calls an account makes, written as its contract's
