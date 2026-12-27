@@ -8,10 +8,10 @@
 mod common;
 
 use common::*;
-use id_core::{hex, Digest, PrincipalId, PublicKey, Signed, Signer};
+use id_core::{hex, to_cbor, Digest, PrincipalId, PublicKey, Signed, Signer};
 use id_stream::{
     chain, row_data, verify_checkpoint, Checkpoint, Expected, Head, SignedCheckpoint, StreamError,
-    StreamId, CHECKPOINT_DOMAIN,
+    StreamId, CHECKPOINT_DOMAIN, ROW_DOMAIN,
 };
 use std::fmt::Write as _;
 use std::time::Instant;
@@ -352,6 +352,17 @@ fn the_vectors_hold() {
     )
     .expect("write");
     writeln!(out, "checkpoint.id {}", cp.id().to_hex()).expect("write");
+    // Two to refuse: version 2, and version 1 signed under the row domain.
+    let mut later = cp.checkpoint().clone();
+    later.version = 2;
+    for (name, domain, body) in [
+        ("bad-version", CHECKPOINT_DOMAIN, &later),
+        ("bad-domain", ROW_DOMAIN, cp.checkpoint()),
+    ] {
+        let sealed = Signed::seal(domain, to_cbor(body).expect("cbor"), &a.first).expect("seal");
+        let bytes = sealed.to_bytes().expect("encode");
+        writeln!(out, "checkpoint.{name} {}", hex(&bytes)).expect("write");
+    }
 
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -387,6 +398,18 @@ fn the_vectors_hold() {
     let checked =
         verify_checkpoint(&back, expected, digests(&rows), &one, NOW, None).expect("verifies");
     assert!(checked.is_verified());
+
+    let refused = unhex(&line("checkpoint.bad-version"));
+    assert!(SignedCheckpoint::from_bytes(&refused).is_err());
+    let wrong =
+        SignedCheckpoint::from_bytes(&unhex(&line("checkpoint.bad-domain"))).expect("shape");
+    let expected = Expected {
+        stream: &STREAM,
+        author: &author,
+        from: None,
+    };
+    let checked = verify_checkpoint(&wrong, expected, digests(&rows), &one, NOW, None);
+    assert_eq!(checked.err(), Some(StreamError::BadSignature));
 }
 
 /// A resolver that knows one key of one principal.

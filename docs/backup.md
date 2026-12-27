@@ -87,6 +87,12 @@ what each offer led to (`Outcome`, or `OfferError` with nothing changed):
 again. `crates/id-core/tests/vectors/held.txt` has entries and offers with
 what each must lead to.
 
+## Streams and checkpoints
+
+The backup service chains rows and checks checkpoints as `id-stream` does
+(`docs/spec.md`, "Streams and checkpoints"). Both formats are frozen at
+version 1; `vectors/stream/vectors.txt` has their bytes.
+
 ## Opening a backup without a computer
 
 A recovery kit derives three values for its backup, each

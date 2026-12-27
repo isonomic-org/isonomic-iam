@@ -7,7 +7,8 @@
 //!
 //! **A draft, and not in use yet**, like [`crate::admission`]. Every value
 //! is checked against examples the contracts gave out
-//! (`tests/vectors/key-changes.txt` and `login-changes.txt`). What a change
+//! (`tests/vectors/key-changes.txt` and `login-changes.txt`), down to a
+//! [`Hold`]. What a change
 //! may do is the contract's to check, and nothing here does.
 
 use crate::abi::{array, number, right, type_hash, Word};
@@ -29,6 +30,7 @@ const KEY_CHANGE_TYPE: &str = "KeyChange(uint64 position,bytes32 head,Key[] sign
 const LOGIN_CHANGE_TYPE: &str = "LoginChange(uint64 counter,uint64 deadline,bool atOnce,\
      bytes32[] removed,bytes32 added,KeyChange change)";
 const OBJECTION_TYPE: &str = "Objection(uint64 counter,bytes32 changeDigest)";
+const HOLD_TYPE: &str = "Hold(uint64 counter,uint64 deadline)";
 
 /// One change of an account's keys: an entry of its log, and both sets of
 /// keys whole, as they are after it.
@@ -127,6 +129,32 @@ impl Objection {
             &type_hash(&[OBJECTION_TYPE]),
             &number(self.counter),
             &self.change_digest,
+        ]);
+        account.typed_data(DOMAIN_NAME, DOMAIN_VERSION, &body)
+    }
+}
+
+/// What the login and a computer that may approve both sign to hold an
+/// account's device keys for an hour, so that a computer about to be
+/// removed cannot change its key first. It takes the next request number
+/// (tell [`crate::keys::KeySets::requests_from`] once the chain has it) and
+/// changes no key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Hold {
+    /// The account's next request number.
+    pub counter: u64,
+    /// The last second, in Unix time, at which the contract takes it.
+    pub deadline: Timestamp,
+}
+
+impl Hold {
+    /// What the login and the computer sign.
+    #[must_use]
+    pub fn digest(&self, account: &Contract) -> [u8; 32] {
+        let body = keccak256(&[
+            &type_hash(&[HOLD_TYPE]),
+            &number(self.counter),
+            &number(self.deadline),
         ]);
         account.typed_data(DOMAIN_NAME, DOMAIN_VERSION, &body)
     }
