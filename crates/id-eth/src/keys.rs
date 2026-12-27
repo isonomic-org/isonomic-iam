@@ -48,7 +48,7 @@ pub struct KeySignature<'a> {
 }
 
 impl KeySignature<'_> {
-    fn signs(&self, digest: &[u8; 32]) -> bool {
+    pub(crate) fn signs(&self, digest: &[u8; 32]) -> bool {
         is_signed_by_key(digest, self.key, self.signature)
     }
 
