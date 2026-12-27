@@ -11,7 +11,7 @@ mod logs;
 use computer::Computer;
 use id_eth::admission::{Admission, Commit, Contract, GenesisRecord, Key, Kind};
 use id_eth::keys::ChangeError;
-use id_eth::log::{Body, Counted, Entry, EntryError, LogError, Proof};
+use id_eth::log::{Body, Entry, EntryError, LogError, Proof, Seen};
 use id_eth::EthKey;
 use logs::*;
 
@@ -36,36 +36,13 @@ fn wallets(wallet: &EthKey) -> Log {
     Log::opened(record, account, true)
 }
 
-/// What the chain knows of the entry at one index.
-#[derive(Clone, Copy, Default)]
-struct Chain {
-    index: usize,
-    admissions: Option<u64>,
-    requests: Option<u64>,
-    carried_out: bool,
-}
-
-impl Counted for Chain {
-    fn admissions_from(&self, index: usize) -> Option<u64> {
-        self.admissions.filter(|_| index == self.index)
-    }
-
-    fn requests_from(&self, index: usize) -> Option<u64> {
-        self.requests.filter(|_| index == self.index)
-    }
-
-    fn carried_out(&self, index: usize) -> bool {
-        self.carried_out && index == self.index
-    }
-}
-
 #[test]
 fn a_request_without_an_approval_waits() {
     let mut log = Log::person();
     let entry = log.request(login_brings(&log, 2), 0, None);
     log.push(entry);
     let replayed = log.replay().expect("a good log");
-    assert_eq!(replayed.waits, [0]);
+    assert_eq!(replayed.unconfirmed, [0]);
     // Until the chain carried it out, the new computer is not trusted.
     let (one, two) = (Computer::new(1).id(), Computer::new(2).id());
     assert!(replayed.state.encryption.contains_key(&two));
@@ -90,8 +67,8 @@ fn a_request_without_an_approval_waits() {
     log.push(entry);
     let after = log.replay().expect("a good log");
     assert_eq!(
-        (after.waits, after.settled),
-        (replayed.waits, replayed.settled)
+        (after.unconfirmed, after.settled),
+        (replayed.unconfirmed, replayed.settled)
     );
 }
 
@@ -114,10 +91,13 @@ fn a_request_number_is_skipped_only_where_the_chain_used_it() {
     let mut skipped = Log::person();
     let entry = skipped.request(login_brings(&skipped, 2), 3, None);
     skipped.push(entry);
-    assert_eq!(skipped.replay().map(|r| r.waits), Ok(vec![0]));
-    let chain = |requests| Chain {
-        requests: Some(requests),
-        ..Chain::default()
+    assert_eq!(skipped.replay().map(|r| r.unconfirmed), Ok(vec![0]));
+    let chain = |requests_from| {
+        let seen = Seen {
+            requests_from,
+            ..Seen::default()
+        };
+        skipped.seen(0, seen)
     };
     assert!(skipped.replay_with(&chain(3)).is_ok());
     let counter = LogError::Entry(0, EntryError::Change(ChangeError::RequestCounter));
@@ -172,7 +152,7 @@ fn a_recovery_key_sets_the_log_back() {
 fn a_computer_the_wallet_admits_brings_the_encryption_key_it_signed() {
     let wallet = EthKey::from_seed(&[7; 32]);
     let start = wallets(&wallet);
-    let admit_by = |key: Vec<u8>, (signed_for, deadline): (Contract, u64), chain: &Chain| {
+    let admit_by = |key: Vec<u8>, (signed_for, deadline): (Contract, u64), seen: Option<Seen>| {
         let mut log = wallets(&wallet);
         let body = log.next(&[], Some((2, 102)));
         let admission = Admission {
@@ -195,10 +175,11 @@ fn a_computer_the_wallet_admits_brings_the_encryption_key_it_signed() {
             body,
         };
         log.push(entry);
-        log.replay_with(chain)
+        let chain = seen.map(|seen| log.seen(0, seen)).unwrap_or_default();
+        log.replay_with(&chain)
     };
-    let admit = |key, chain: &Chain| admit_by(key, (ADMISSIONS, 1 << 40), chain);
-    let offline = Chain::default();
+    let admit = |key, seen| admit_by(key, (ADMISSIONS, 1 << 40), seen);
+    let offline = None;
     // Signed for another contract, or after its deadline.
     let elsewhere = Contract {
         address: [8; 20],
@@ -209,32 +190,32 @@ fn a_computer_the_wallet_admits_brings_the_encryption_key_it_signed() {
         EntryError::Change(ChangeError::NotAdmitted),
     ));
     let by = (elsewhere, 1 << 40);
-    assert_eq!(admit_by(encryption(2), by, &offline), not_admitted);
+    assert_eq!(admit_by(encryption(2), by, offline), not_admitted);
     let expired = Err(LogError::Entry(0, EntryError::Expired));
     let by = (ADMISSIONS, 999);
-    assert_eq!(admit_by(encryption(2), by, &offline), expired);
-    let replayed = admit(encryption(2), &offline).expect("a good log");
-    assert_eq!(replayed.waits, [0]);
+    assert_eq!(admit_by(encryption(2), by, offline), expired);
+    let replayed = admit(encryption(2), offline).expect("a good log");
+    assert_eq!(replayed.unconfirmed, [0]);
     let two = Computer::new(2).id();
     assert_eq!(replayed.state.encryption[&two], encryption(2));
     assert!(!replayed.trusted().contains_key(&two));
-    let carried_out = Chain {
+    let carried_out = Seen {
         carried_out: true,
-        ..offline
+        ..Seen::default()
     };
-    let replayed = admit(encryption(2), &carried_out).expect("a good log");
-    assert!(replayed.waits.is_empty());
+    let replayed = admit(encryption(2), Some(carried_out)).expect("a good log");
+    assert!(replayed.unconfirmed.is_empty());
     assert_eq!(replayed.trusted()[&two], encryption(2));
     let other = Err(LogError::Entry(0, EntryError::Encryption));
-    assert_eq!(admit(encryption(3), &offline), other);
+    assert_eq!(admit(encryption(3), offline), other);
     // An admission that the chain says a removal ended.
-    let ended = Chain {
-        admissions: Some(1),
-        ..offline
+    let ended = Seen {
+        admissions_from: 1,
+        ..carried_out
     };
     let spent = Err(LogError::Entry(
         0,
         EntryError::Change(ChangeError::AdmissionSpent),
     ));
-    assert_eq!(admit(encryption(2), &ended), spent);
+    assert_eq!(admit(encryption(2), Some(ended)), spent);
 }

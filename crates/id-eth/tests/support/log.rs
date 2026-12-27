@@ -7,9 +7,10 @@ use super::computer::Computer;
 use id_eth::admission::{Commit, Contract, GenesisRecord, Key, Kind};
 use id_eth::keys::KeySets;
 use id_eth::log::{
-    first_key_digest, replay, Account, Body, Counted, Entry, Genesis, LogError, Proof, Replayed,
-    Request, Signature,
+    first_key_digest, replay, Account, Body, Entry, Genesis, LogError, OnChain, Proof, Replayed,
+    Request, Seen, Signature,
 };
+use std::collections::BTreeMap;
 
 pub const CHAIN: u64 = 4242;
 pub const ADMISSIONS: Contract = Contract {
@@ -107,7 +108,7 @@ impl Log {
         self.replay_with(&())
     }
 
-    pub fn replay_with(&self, chain: &impl Counted) -> Result<Replayed, LogError> {
+    pub fn replay_with(&self, chain: &impl OnChain) -> Result<Replayed, LogError> {
         let account = Account {
             contract: self.account,
             at_wallet: self.at_wallet,
@@ -178,6 +179,12 @@ impl Log {
             body,
             proof: Proof::Request(request),
         }
+    }
+
+    /// What the chain says of the entry at `index`, and of no other.
+    pub fn seen(&self, index: usize, seen: Seen) -> BTreeMap<[u8; 32], Seen> {
+        let head = self.entries[index].body.head(&self.account);
+        BTreeMap::from([(head, seen)])
     }
 
     pub fn push(&mut self, entry: Entry) -> &mut Self {
