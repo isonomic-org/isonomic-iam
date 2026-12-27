@@ -150,6 +150,7 @@ fn a_computer_the_wallet_admits_joins_and_is_trusted_once_the_chain_says() {
     let mut log = wallets(&wallet);
     let view = log.read(&()).expect("read");
     assert_eq!(view.sign_in, Some(SignIn::Wallet(wallet.address())));
+    assert_eq!(view.sign_in_after, None);
     let (one, two) = (Seeded::new(1), Seeded::new(2));
     assert_eq!(trust(&log, &took_all(&log)), [(one.id(), true)]);
 
@@ -254,6 +255,11 @@ fn a_computer_objects_to_what_the_login_asks_for() {
     };
     let mut taken = log.clone();
     taken.push(entry.clone()).expect("taken");
+    // Until the chain carried it out, the person signs in as before.
+    let view = taken.read(&()).expect("read");
+    assert_eq!(view.sign_in, Some(SignIn::Login(login.id())));
+    let next = Seeded::new(51).id();
+    assert_eq!(view.sign_in_after, Some(Some(SignIn::Login(next))));
     // It waits, so there is nothing to approve, but a computer may object.
     let one = Seeded::new(1);
     assert_eq!(

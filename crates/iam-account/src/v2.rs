@@ -70,8 +70,13 @@ pub struct Computer {
 /// The account as its log and the chain say it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct View {
-    /// How the person signs in, if the account has a login.
+    /// How the person signs in, as the chain vouched for, if the account
+    /// has a login.
     pub sign_in: Option<SignIn>,
+    /// How the person will sign in once the chain vouched for the rest of
+    /// the log, where that differs: a change of the login that still waits,
+    /// and that a computer may yet stop.
+    pub sign_in_after: Option<Option<SignIn>>,
     /// Every computer in the account at the log's end.
     pub computers: Vec<Computer>,
     /// The log as it was read.
@@ -217,8 +222,11 @@ impl KeyLog {
                 trusted: trusted.contains_key(id),
             })
             .collect();
+        let sign_in = self.sign_in(&replayed.settled);
+        let after = self.sign_in(&replayed.state);
         Ok(View {
-            sign_in: self.sign_in(&replayed.state),
+            sign_in,
+            sign_in_after: (after != sign_in).then_some(after),
             computers,
             replayed,
         })
