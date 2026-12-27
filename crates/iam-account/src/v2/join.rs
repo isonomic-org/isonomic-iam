@@ -7,7 +7,8 @@
 use super::{login_of, signed, Id, KeyLog, Signs, StepError};
 use id_core::{PublicKey, Timestamp};
 use id_eth::admission::{Admission, Commit, Key};
-use id_eth::log::{Body, Entry, Proof, Request};
+use id_eth::change::LoginChange;
+use id_eth::log::{Body, Entry, Proof, Request, Signature};
 
 /// A computer that joins: its device key, its encryption key, the ID of
 /// the rotation key it commits to, and the date of the entry that adds it.
@@ -70,52 +71,69 @@ impl KeyLog {
     /// What the email login runs once the person's code was right: its key
     /// `login` asks for the entry that adds `newcomer` and hands the login
     /// on to the key with the ID `next_login`. The request has the number
-    /// `counter`, the chain takes it until `deadline`, and it applies at
-    /// once only with a computer's approval ([`KeyLog::approve`]);
-    /// otherwise it waits.
+    /// `counter`, and the chain takes it until `deadline`. With the
+    /// `approval` of a computer in the account ([`KeyLog::approve_join`]) it
+    /// applies at once; without, it waits.
     ///
     /// # Errors
     ///
     /// [`StepError::NotThisJoin`] when `login` is not the account's login,
     /// [`StepError::NotInAccount`] when the computer is in the account
     /// already, [`StepError::Signing`] when the key store does not sign,
-    /// and [`StepError::Log`] when the log would refuse the entry.
+    /// and [`StepError::Log`] when the log would refuse the entry, for
+    /// instance as the approval is not over it.
     pub fn grant(
         &self,
         newcomer: &Newcomer,
         (login, next_login): (&dyn Signs, Id),
-        (counter, deadline, at_once): (u64, Timestamp, bool),
+        (counter, deadline): (u64, Timestamp),
+        approval: Option<Signature>,
     ) -> Result<Request, StepError> {
         let key = Key::Public(login.public_key());
         if login_of(&self.end()?) != Some(key.id()) {
             return Err(StepError::NotThisJoin);
         }
-        let body = self.body_adding(newcomer, Some(next_login))?;
-        let mut request = Request {
+        let at_once = approval.is_some();
+        let (body, asked) =
+            self.join_request(newcomer, next_login, (counter, deadline, at_once))?;
+        let request = Request {
             counter,
             deadline,
             at_once,
-            removed: Vec::new(),
-            added: Some(newcomer.id()),
+            removed: asked.removed.clone(),
+            added: asked.added,
             login: key,
-            signature: Vec::new(),
-            approval: None,
+            signature: signed(&self.account, &asked.struct_hash(), login)?.signature,
+            approval,
         };
-        let asked = request.asks(&body.change(&self.account.contract));
-        request.signature = signed(&self.account, &asked.struct_hash(), login)?.signature;
-        if !at_once {
-            self.checked(Entry {
-                body,
-                proof: Proof::Request(request.clone()),
-            })?;
-        }
+        self.checked(Entry {
+            body,
+            proof: Proof::Request(request.clone()),
+        })?;
         Ok(request)
+    }
+
+    /// A computer in the account approves, before the email login signs
+    /// it, the request that adds `newcomer` at once, as
+    /// [`KeyLog::grant`] is to ask for it.
+    ///
+    /// # Errors
+    ///
+    /// As for [`KeyLog::grant`], but for the login.
+    pub fn approve_join(
+        &self,
+        newcomer: &Newcomer,
+        next_login: Id,
+        (counter, deadline): (u64, Timestamp),
+        by: &dyn Signs,
+    ) -> Result<Signature, StepError> {
+        let (_, asked) = self.join_request(newcomer, next_login, (counter, deadline, true))?;
+        signed(&self.account, &asked.struct_hash(), by)
     }
 
     /// What the newcomer makes of the email login's `request`: the entry
     /// that adds it, with the login handed on to `next_login`, as it would
-    /// have asked for itself. A request to apply at once needs a computer's
-    /// approval next ([`KeyLog::approve`]).
+    /// have asked for itself.
     ///
     /// # Errors
     ///
@@ -132,14 +150,30 @@ impl KeyLog {
         if request.added != Some(newcomer.id()) || !request.removed.is_empty() {
             return Err(StepError::NotThisJoin);
         }
-        let entry = Entry {
+        self.checked(Entry {
             body: self.body_adding(newcomer, Some(next_login))?,
             proof: Proof::Request(request),
+        })
+    }
+
+    /// The body that adds `newcomer` by the login, and what the login and
+    /// an approving computer sign for it.
+    fn join_request(
+        &self,
+        newcomer: &Newcomer,
+        next_login: Id,
+        (counter, deadline, at_once): (u64, Timestamp, bool),
+    ) -> Result<(Body, LoginChange), StepError> {
+        let body = self.body_adding(newcomer, Some(next_login))?;
+        let asked = LoginChange {
+            counter,
+            deadline,
+            at_once,
+            removed: Vec::new(),
+            added: Some(newcomer.id()),
+            change: body.change(&self.account.contract),
         };
-        match &entry.proof {
-            Proof::Request(r) if r.at_once => Ok(entry),
-            _ => self.checked(entry),
-        }
+        Ok((body, asked))
     }
 
     /// The next body, with `newcomer` added and, where the login asks, the
@@ -153,10 +187,13 @@ impl KeyLog {
         let mut body = self.next(&state, newcomer.at);
         body.signers.push(Key::Public(newcomer.device_key.clone()));
         if let Some(next_login) = next_login {
-            for commit in &mut body.next {
-                if let Commit::Login(fingerprint) = commit {
-                    *fingerprint = next_login;
-                }
+            let mut logins = body.next.iter_mut().filter_map(|c| match c {
+                Commit::Login(fingerprint) => Some(fingerprint),
+                _ => None,
+            });
+            match (logins.next(), logins.next()) {
+                (Some(login), None) => *login = next_login,
+                _ => return Err(StepError::NotThisJoin),
             }
         }
         body.next.push(Commit::Device {

@@ -221,13 +221,18 @@ fn emails() -> KeyLog {
     opened(Commit::Login(Seeded::new(LOGIN).id()), contract, false)
 }
 
-/// What the email login asks for to add the computer `2`, and what that
-/// computer makes of it.
-fn asked_for_two(log: &KeyLog, at_once: bool) -> (Newcomer, Entry) {
+/// What the email login asks for to add the computer `2`, with the
+/// approval of `approver`, and what that computer makes of it.
+fn asked_for_two(log: &KeyLog, approver: Option<u8>) -> (Newcomer, Entry) {
     let joins = newcomer(&Seeded::new(2), 102);
     let next = Seeded::new(NEXT_LOGIN).id();
+    let approval = approver.map(|seed| {
+        let by = Seeded::new(seed);
+        log.approve_join(&joins, next, (0, 1 << 40), &by)
+            .expect("approved")
+    });
     let login: &dyn Signs = &Seeded::new(LOGIN);
-    let granted = log.grant(&joins, (login, next), (0, 1 << 40, at_once));
+    let granted = log.grant(&joins, (login, next), (0, 1 << 40), approval);
     let entry = log.asked(&joins, next, granted.expect("granted"));
     (joins, entry.expect("an entry"))
 }
@@ -238,7 +243,7 @@ fn the_email_login_asks_to_add_a_computer_which_waits() {
     let view = log.read(&()).expect("read");
     let login = Seeded::new(LOGIN).id();
     assert_eq!(view.sign_in, Some(SignIn::Login(login)));
-    let (two, entry) = asked_for_two(&log, false);
+    let (two, entry) = asked_for_two(&log, None);
     log.push(entry).expect("taken");
     // Until the chain carried it out, the person signs in as before and
     // the new computer reads nothing.
@@ -257,10 +262,15 @@ fn only_the_login_asks_and_only_for_the_computer_that_joins() {
     let joins = newcomer(&Seeded::new(2), 102);
     let next = Seeded::new(NEXT_LOGIN).id();
     let other: &dyn Signs = &Seeded::new(52);
-    let refused = log.grant(&joins, (other, next), (0, 1 << 40, false));
+    let refused = log.grant(&joins, (other, next), (0, 1 << 40), None);
     assert_eq!(refused, Err(StepError::NotThisJoin));
     let login: &dyn Signs = &Seeded::new(LOGIN);
-    let request = log.grant(&joins, (login, next), (0, 1 << 40, false));
+    // Nor at once on a stranger's approval.
+    let stranger = Seeded::new(9);
+    let approval = log.approve_join(&joins, next, (0, 1 << 40), &stranger);
+    let forged = log.grant(&joins, (login, next), (0, 1 << 40), approval.ok());
+    assert!(matches!(forged, Err(StepError::Log(_))), "{forged:?}");
+    let request = log.grant(&joins, (login, next), (0, 1 << 40), None);
     let request = request.expect("granted");
     let three = newcomer(&Seeded::new(3), 103);
     let not_three = log.asked(&three, next, request.clone());
@@ -274,10 +284,7 @@ fn only_the_login_asks_and_only_for_the_computer_that_joins() {
 #[test]
 fn a_computer_approves_what_the_login_asks_for_at_once() {
     let mut log = emails();
-    let (_, entry) = asked_for_two(&log, true);
-    // Without an approval the log does not take it.
-    assert!(log.clone().push(entry.clone()).is_err());
-    let entry = log.approve(entry, &Seeded::new(1)).expect("approved");
+    let (_, entry) = asked_for_two(&log, Some(1));
     log.push(entry).expect("taken");
     let view = log.read(&()).expect("read");
     assert_eq!(view.replayed.state.keys.head().0, 1);
@@ -286,7 +293,7 @@ fn a_computer_approves_what_the_login_asks_for_at_once() {
 #[test]
 fn a_computer_objects_to_what_the_login_asks_for() {
     let log = emails();
-    let (_, entry) = asked_for_two(&log, false);
+    let (_, entry) = asked_for_two(&log, None);
     // It waits, so there is nothing to approve, but a computer may object.
     let one = Seeded::new(1);
     let nothing = log.approve(entry.clone(), &one);
