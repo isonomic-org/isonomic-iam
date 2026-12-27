@@ -83,7 +83,11 @@ without the head, what it says of each entry counts as given.
 log (`KeyLog`): it opens one, reads it with what the chain says (how the
 person signs in, and each computer, trusted or waiting), writes the entries
 a computer signs itself (joining on its wallet's admission, signing out),
-and approves or objects to what the login asks for. Every statement is
+and approves or objects to what the login asks for. For a computer that
+signs in by email, the email login asks for the entry that adds it and
+hands the login on to its next key (`grant`); the computer rebuilds that
+entry from what it asked for, so that a login that signed anything else is
+refused (`asked`). It waits on the chain, unless a computer approves it. Every statement is
 typed data in the account's domain (`Signs`).
 
 `crates/id-eth/tests/vectors/log.txt` pins the digests of a three-entry log.
