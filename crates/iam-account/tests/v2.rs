@@ -254,7 +254,12 @@ fn the_email_login_asks_to_add_a_computer_which_waits() {
     assert_eq!(view.sign_in_after, Some(Some(SignIn::Login(next))));
     let waiting = view.computers.iter().find(|c| c.id == two.id());
     assert_eq!(waiting.map(|c| c.trusted), Some(false));
+    // It shows as waiting, for the other computers to object to.
+    let joins: Vec<_> = view.waiting.iter().map(|w| (w.index, w.joins)).collect();
+    assert_eq!(joins, [(0, Some(two.id()))]);
     assert!(trust(&log, &took_all(&log)).iter().all(|(_, t)| *t));
+    let done = log.read(&took_all(&log)).expect("read");
+    assert_eq!(done.waiting, []);
 }
 
 #[test]
@@ -289,20 +294,41 @@ fn a_computer_approves_what_the_login_asks_for_at_once() {
     log.push(entry).expect("taken");
     let view = log.read(&()).expect("read");
     assert_eq!(view.replayed.state.keys.head().0, 1);
+    // Approved, it does not wait.
+    assert_eq!(view.waiting, []);
 }
 
 #[test]
 fn a_computer_objects_to_what_the_login_asks_for() {
-    let log = emails();
+    let mut log = emails();
     let (_, entry) = asked_for_two(&log, None);
     // It waits, so there is nothing to approve, but a computer may object.
     let one = Seeded::new(1);
     let nothing = log.approve(entry.clone(), &one);
     assert_eq!(nothing, Err(StepError::NothingToApprove));
-    let (objection, signature) = log.object(&entry, &one).expect("objected");
+    log.push(entry).expect("taken");
+    let view = log.read(&()).expect("read");
+    let (objection, signature) = log.object(&view.waiting[0], &one).expect("objected");
     assert_eq!(objection.counter, 0);
     let digest = objection.digest(&log.account().contract);
     assert!(is_signed_by_key(&digest, &one.public_key(), &signature));
+}
+
+#[test]
+fn an_admission_no_computer_approved_waits_and_takes_a_request_number() {
+    let wallet = EthKey::from_seed(&[7; 32]);
+    let mut log = wallets(&wallet);
+    let two = Seeded::new(2);
+    let admitted = admission(&log, &wallet, &two, two.encryption());
+    let entry = log.join(admitted, &newcomer(&two, 102), &two);
+    log.push(entry.expect("an entry")).expect("taken");
+    let view = log.read(&()).expect("read");
+    let waiting: Vec<_> = view.waiting.iter().map(|w| (w.counter, w.joins)).collect();
+    assert_eq!(waiting, [(0, Some(two.id()))]);
+    assert_eq!(view.replayed.state.keys.next_request(), 1);
+    let one = Seeded::new(1);
+    let (objection, _) = log.object(&view.waiting[0], &one).expect("objected");
+    assert_eq!(objection.counter, 0);
 }
 
 /// The shape of saved bytes, to make bytes the log would never save.

@@ -243,6 +243,13 @@ impl KeySets {
         self.next_request = self.next_request.max(next);
     }
 
+    /// The number the login's next request takes, or an admission that
+    /// waits: the one a computer objects to it by.
+    #[must_use]
+    pub fn next_request(&self) -> u64 {
+        self.next_request
+    }
+
     /// The keys after a change that a computer's rotation key or a recovery
     /// key signed. The key is used up by it.
     ///
@@ -319,6 +326,10 @@ impl KeySets {
         let timing = self.timing(&digest, approval)?;
         let mut keys = self.with(change, after);
         keys.next_admission = admission.sequence.saturating_add(1);
+        // An admission that waits opens a request, which takes a number.
+        if timing == Timing::AfterWait {
+            keys.next_request = self.next_request.saturating_add(1);
+        }
         Ok((timing, keys))
     }
 

@@ -11,7 +11,8 @@
 //! A computer keeps the account's log ([`KeyLog`]) and reads it with what
 //! the chain says ([`KeyLog::read`]): how the person signs in ([`SignIn`])
 //! and the computers in the account ([`Computer`]), each trusted or still
-//! waiting on the chain. A computer joins on its wallet's admission
+//! waiting on the chain, and what waits 48 hours for a computer to object
+//! to ([`Waiting`]). A computer joins on its wallet's admission
 //! ([`KeyLog::join`]) or on what the email login asks for
 //! ([`KeyLog::grant`], [`KeyLog::asked`]), and signs out
 //! ([`KeyLog::sign_out`]). It approves what the login asks for
@@ -35,8 +36,10 @@ use std::fmt;
 
 mod join;
 mod saved;
+mod waiting;
 
 pub use saved::{LoadError, MAX_SAVED_BYTES, SAVED_VERSION};
+pub use waiting::Waiting;
 
 pub use join::Newcomer;
 
@@ -88,6 +91,8 @@ pub struct View {
     pub sign_in_after: Option<Option<SignIn>>,
     /// Every computer in the account at the log's end.
     pub computers: Vec<Computer>,
+    /// What waits 48 hours on the chain, oldest first.
+    pub waiting: Vec<Waiting>,
     /// The log as it was read.
     pub replayed: Replayed,
 }
@@ -241,6 +246,7 @@ impl KeyLog {
             sign_in,
             sign_in_after: (after != sign_in).then_some(after),
             computers,
+            waiting: Waiting::all(&self.entries, &replayed),
             replayed,
         })
     }
@@ -296,20 +302,23 @@ impl KeyLog {
         self.checked(entry)
     }
 
-    /// The computer `by`'s no to `entry`, a request that waits, for the
-    /// chain: what it signs, and its signature.
+    /// The computer `by`'s no to `waiting`, from [`View::waiting`], for
+    /// the chain: what it signs, and its signature.
     ///
     /// # Errors
     ///
-    /// [`StepError::NothingToApprove`] when the entry is no request, and
+    /// [`StepError::NothingToApprove`] when the log has no such entry, and
     /// [`StepError::Signing`] when the key store does not sign.
-    pub fn object(&self, entry: &Entry, by: &dyn Signs) -> Result<(Objection, Vec<u8>), StepError> {
-        let Proof::Request(request) = &entry.proof else {
-            return Err(StepError::NothingToApprove);
-        };
+    pub fn object(
+        &self,
+        waiting: &Waiting,
+        by: &dyn Signs,
+    ) -> Result<(Objection, Vec<u8>), StepError> {
+        let entry = self.entries.get(waiting.index);
+        let entry = entry.ok_or(StepError::NothingToApprove)?;
         let contract = &self.account.contract;
         let objection = Objection {
-            counter: request.counter,
+            counter: waiting.counter,
             change_digest: entry.body.change(contract).digest(contract),
         };
         let signature = signed(&self.account, &objection.struct_hash(), by)?.signature;
