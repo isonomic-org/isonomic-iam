@@ -51,6 +51,42 @@ what it follows is dated as far ahead already (`clock::ahead`). One entry
 dated years ahead would otherwise stop every later one, as entries never go
 back in time.
 
+## A key log the service holds
+
+A service cannot confirm a key change itself, so `id_core::log::HeldLog`
+keeps what it applied, what it holds and a branch that forked, and says
+what each offer led to (`Outcome`, or `OfferError` with nothing changed):
+
+- A continuation is applied when a current computer brings it (the caller
+  checked its request), or when a recovery key signed its last entry.
+- An entry under a device's rotation key that takes something from a
+  computer other than the one that brings it (a signing key or its
+  encryption key, a device rotation key it does not sign with, a bound
+  account or owner, or the controller) is held until a second current
+  computer brings it. The second is not the one that brought it first,
+  nor one it takes out, and was current there 48 hours
+  (`CONFIRM_AFTER_SECS`) before the entry was first held, by the
+  service's clock (for the first log's computers, from when it was
+  taken), so a computer the first one has just added cannot
+  confirm it. A computer that takes out or rekeys only its own key is not
+  held. An entry under a recovery key after it settles it. Each computer
+  has one held entry at most, a newer one replacing it; at most
+  `MAX_HELD` (8) wait.
+- A log that parts from the applied one is a fork, and so is an entry that
+  would be applied at once while another at its place is held. The first
+  branch is kept and nothing moves until an entry under a recovery key
+  arrives. On a branch where the applied log has none since they parted,
+  it replaces the log; on the applied log, the fork ends.
+- A branch that parts before a recovery entry the applied log has is
+  refused (`Superseded`): that entry settled the place.
+- After an entry that takes it out, under a recovery key or its own, a
+  computer brings nothing more: the entries after it are dropped.
+- An entry dated too far ahead (`clock::ahead`) is refused.
+
+`to_bytes` and `from_bytes` store it; `from_bytes` verifies everything
+again. `crates/id-core/tests/vectors/held.txt` has entries and offers with
+what each must lead to.
+
 ## Streams and checkpoints
 
 The backup service chains rows and checks checkpoints as `id-stream` does

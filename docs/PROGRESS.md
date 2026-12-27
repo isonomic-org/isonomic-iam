@@ -27,6 +27,15 @@
   checkpoints to refuse: one at version 2, one signed under the row
   domain. `vectors/crosscheck.py` checks both without the crates' code.
 
+## 27 Dec 2026, a key log as a backup service holds it
+
+- `id_core::log::HeldLog`: applies what a current computer brings, holds an
+  entry that takes from another computer until a second one, current
+  there for 48 hours before, brings it, keeps
+  a fork frozen until a recovery key settles it, and refuses entries dated
+  too far ahead. Offers and outcomes are in
+  `crates/id-core/tests/vectors/held.txt`.
+
 ## 27 Dec 2026, what a backup request signs, and how far ahead a date may be
 
 - `id_core::backup::Request`: a computer's signed request to the backup
