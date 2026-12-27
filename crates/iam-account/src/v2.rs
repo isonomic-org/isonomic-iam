@@ -36,7 +36,7 @@ use std::fmt;
 mod join;
 mod saved;
 
-pub use saved::{LoadError, SAVED_VERSION};
+pub use saved::{LoadError, MAX_SAVED_BYTES, SAVED_VERSION};
 
 pub use join::Newcomer;
 
@@ -127,6 +127,8 @@ impl std::error::Error for StepError {}
 /// An account's log in version 2, from its first record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyLog {
+    /// The ID of the genesis.
+    id: [u8; 32],
     genesis: Genesis,
     account: Account,
     entries: Vec<Entry>,
@@ -166,7 +168,9 @@ impl KeyLog {
     ///
     /// When the log is refused.
     pub fn new(genesis: Genesis, account: Account, entries: Vec<Entry>) -> Result<Self, LogError> {
+        let keys = KeySets::start(&genesis.record, account.contract, account.at_wallet);
         let log = KeyLog {
+            id: keys.map_err(|e| LogError::Genesis(Some(e)))?.genesis(),
             genesis,
             account,
             entries,
@@ -179,6 +183,12 @@ impl KeyLog {
     #[must_use]
     pub fn genesis(&self) -> &Genesis {
         &self.genesis
+    }
+
+    /// The ID of the account's genesis, which no entry changes.
+    #[must_use]
+    pub fn id(&self) -> [u8; 32] {
+        self.id
     }
 
     /// The entries, from the first.

@@ -325,32 +325,53 @@ fn resaved(log: &KeyLog, change: impl FnOnce(&mut Saved)) -> Vec<u8> {
     to_cbor(&saved).expect("encoded")
 }
 
-#[test]
-fn a_saved_log_reads_back_the_same() {
+/// A log with a request in it, and what names its account.
+fn requested() -> KeyLog {
     let mut log = emails();
     let (_, entry) = asked_for_two(&log, None);
     log.push(entry).expect("taken");
+    log
+}
+
+#[test]
+fn a_saved_log_reads_back_the_same() {
+    let log = requested();
     let bytes = log.save().expect("saved");
-    assert_eq!(KeyLog::load(&bytes).expect("loaded"), log);
+    let mine = (log.account(), &log.id());
+    assert_eq!(KeyLog::load(&bytes, mine).expect("loaded"), log);
     assert!(from_cbor::<Saved>(&bytes).is_ok());
     assert_eq!(resaved(&log, |_| ()), bytes);
 }
 
 #[test]
 fn saved_bytes_are_checked_as_a_log() {
-    let mut log = emails();
-    let (_, entry) = asked_for_two(&log, None);
-    log.push(entry).expect("taken");
+    let log = requested();
+    let mine = (log.account(), &log.id());
     let later = resaved(&log, |s| s.v = SAVED_VERSION + 1);
-    assert_eq!(
-        KeyLog::load(&later),
-        Err(LoadError::Version(SAVED_VERSION + 1))
-    );
+    let later = KeyLog::load(&later, mine);
+    assert_eq!(later, Err(LoadError::Version(SAVED_VERSION + 1)));
     let forged = resaved(&log, |s| {
         if let Proof::Request(request) = &mut s.entries[0].proof {
             request.signature[0] ^= 1;
         }
     });
-    assert!(matches!(KeyLog::load(&forged), Err(LoadError::Log(_))));
-    assert_eq!(KeyLog::load(b"not a log"), Err(LoadError::Malformed));
+    assert!(matches!(
+        KeyLog::load(&forged, mine),
+        Err(LoadError::Log(_))
+    ));
+    assert_eq!(KeyLog::load(b"not a log", mine), Err(LoadError::Malformed));
+}
+
+#[test]
+fn a_saved_log_of_another_account_is_refused() {
+    let log = requested();
+    let bytes = log.save().expect("saved");
+    let mine = (log.account(), &log.id());
+    // Another account's log, valid on its own, in place of this one's.
+    let theirs = wallets(&EthKey::from_seed(&[7; 32]));
+    let swapped = theirs.save().expect("saved");
+    assert_eq!(KeyLog::load(&swapped, mine), Err(LoadError::OtherAccount));
+    // The same contract, but another genesis.
+    let other = (log.account(), &theirs.id());
+    assert_eq!(KeyLog::load(&bytes, other), Err(LoadError::OtherAccount));
 }

@@ -38,6 +38,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+mod bytes;
 mod chain;
 
 use chain::branch;
@@ -63,6 +64,7 @@ type Id = [u8; 32];
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Genesis {
     pub record: GenesisRecord,
+    #[serde(with = "bytes::pair")]
     pub encryption: Option<(Vec<u8>, Vec<u8>)>,
 }
 
@@ -108,8 +110,10 @@ pub struct Body {
     /// The commitments after it.
     pub next: Vec<Commit>,
     /// The encryption key of each signing key it adds, by key ID.
+    #[serde(with = "bytes::pairs")]
     pub encryption: Vec<(Id, Vec<u8>)>,
     /// The account's new code, which only a recovery key may name.
+    #[serde(with = "serde_bytes")]
     pub new_implementation: Option<Address>,
 }
 
@@ -180,7 +184,9 @@ pub struct Request {
     pub counter: u64,
     pub deadline: Timestamp,
     pub at_once: bool,
+    #[serde(with = "bytes::each")]
     pub removed: Vec<Id>,
+    #[serde(with = "serde_bytes")]
     pub added: Option<Id>,
     /// The email login's key or the wallet.
     pub login: Key,
