@@ -6,13 +6,16 @@
 //!
 //! - A continuation is applied, when a current computer brings it or a
 //!   recovery key signed its last entry.
-//! - An entry under a device's rotation key that takes something from
-//!   another computer (a signing key or its encryption key, a device
-//!   rotation key it does not sign with, or a bound account) is held until a second current
-//!   computer, not the one that brought it first and not one it takes
-//!   out, brings a log that contains it, or an entry under a recovery key
-//!   follows it. Each computer has one held entry at most, a newer one
-//!   replacing it; [`MAX_HELD`] at once.
+//! - An entry under a device's rotation key that takes something from a
+//!   computer other than the one that brings it (a signing key or its
+//!   encryption key, a device rotation key it does not sign with, a bound
+//!   account, or the controller) is held until a second current computer
+//!   brings a log that contains it, or an entry under a recovery key
+//!   follows it. The second is not the one that brought it first, not one
+//!   it takes out, and was current here [`CONFIRM_AFTER_SECS`] before the
+//!   entry was first held, by the reader's clock: a computer the first
+//!   one just added cannot confirm it. Each computer has one held entry at
+//!   most, a newer one replacing it; [`MAX_HELD`] at once.
 //! - A log that parts from the applied one is a fork, and so is an entry
 //!   that competes with a held one. The first branch is kept, and nothing
 //!   moves until an entry under a recovery key arrives: on a branch the
@@ -25,9 +28,14 @@
 use super::{committed_role, BindingCheck, Entry, LogError, Role, State, DOMAIN, MAX_ENTRIES};
 use crate::{clock, from_cbor, to_cbor, Digest, Error, PublicKey, Signed, Timestamp};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The most entries held at once.
 pub const MAX_HELD: usize = 8;
+
+/// How long a computer is current here before it may confirm an entry
+/// held: 48 hours.
+pub const CONFIRM_AFTER_SECS: u64 = 48 * 3600;
 
 /// An entry held, and the fingerprint of the computer that brought it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +44,9 @@ pub struct Held {
     pub entry: Signed,
     #[serde(rename = "by")]
     pub by: Digest,
+    /// When it was first held, by the reader's clock.
+    #[serde(rename = "t")]
+    pub since: Timestamp,
 }
 
 /// The branch that did not become the log: where it parts, and its
@@ -92,25 +103,28 @@ impl From<LogError> for OfferError {
 }
 
 /// What one entry of a verified chain is: whose rotation key signed it,
-/// the signing keys it takes out, whether it takes anything else from
-/// another computer, and its date.
+/// the signing keys it takes out or gives another encryption key, whether
+/// it takes anything else that is no signing key's, and its date.
 struct Step {
     role: Role,
     cuts: Vec<PublicKey>,
+    rekeys: Vec<PublicKey>,
     narrows: bool,
     at: Timestamp,
 }
 
 impl Step {
-    /// Whether it waits for a second computer.
-    fn held(&self) -> bool {
-        self.role == Role::Device && (self.narrows || !self.cuts.is_empty())
+    /// Whether it waits for a second computer when `by` brings it: a
+    /// computer may take out or rekey its own signing key at once.
+    fn held(&self, by: Option<&PublicKey>) -> bool {
+        let others = self.cuts.iter().chain(&self.rekeys).any(|k| Some(k) != by);
+        self.role == Role::Device && (self.narrows || others)
     }
 }
 
-/// Whether `after` takes from another computer what `before` had, other
-/// than a signing key: a device rotation key other than `signer`'s, a
-/// signing key's encryption key, or a bound account or owner.
+/// Whether `after` takes what `before` had, other than from a signing
+/// key: a device rotation key other than `signer`'s, a bound account or
+/// owner, or the controller.
 fn narrows(before: &State, after: &State, signer: &Digest) -> bool {
     let devices = |s: &State| -> Vec<Digest> {
         let device = s.next.iter().filter(|c| c.role == Role::Device);
@@ -120,15 +134,12 @@ fn narrows(before: &State, after: &State, signer: &Digest) -> bool {
     let dropped = devices(before)
         .into_iter()
         .any(|k| k != *signer && !kept.contains(&k));
-    let rekeyed = before
-        .keys
-        .iter()
-        .any(|(k, enc)| after.keys.get(k).is_some_and(|e| e != enc));
     let rebound = before
         .bindings
         .iter()
         .any(|(s, b)| after.bindings.get(s) != Some(b));
-    dropped || rekeyed || rebound || !before.owners.is_subset(&after.owners)
+    let owners = !before.owners.is_subset(&after.owners);
+    dropped || rebound || owners || before.controller != after.controller
 }
 
 /// Verifies `chain` from its first entry, and says what each entry is.
@@ -141,6 +152,7 @@ fn walk(chain: &[Signed], checks: &[&dyn BindingCheck]) -> Result<(State, Vec<St
     let mut steps = vec![Step {
         role: Role::Device,
         cuts: Vec::new(),
+        rekeys: Vec::new(),
         narrows: false,
         at: state.at,
     }];
@@ -150,9 +162,14 @@ fn walk(chain: &[Signed], checks: &[&dyn BindingCheck]) -> Result<(State, Vec<St
         let before = state.clone();
         state.step(signed, checks)?;
         let cuts = before.keys.keys().filter(|k| !state.keys.contains_key(*k));
+        let rekeys = before
+            .keys
+            .iter()
+            .filter(|(k, enc)| state.keys.get(*k).is_some_and(|e| e != *enc));
         steps.push(Step {
             role: role.unwrap_or(Role::Device),
             cuts: cuts.cloned().collect(),
+            rekeys: rekeys.map(|(k, _)| k.clone()).collect(),
             narrows: narrows(&before, &state, &signer),
             at: state.at,
         });
@@ -175,6 +192,18 @@ fn past_recovery(steps: &[Step], from: usize) -> Option<usize> {
     last.map(|i| from + i + 1)
 }
 
+/// An offer once verified: the whole chain and its steps, where its last
+/// recovery entry ends, the current computer that brings it, and when.
+#[derive(Clone, Copy)]
+struct Offered<'a> {
+    chain: &'a [Signed],
+    steps: &'a [Step],
+    recovery: Option<usize>,
+    by: Option<&'a PublicKey>,
+    now: Timestamp,
+    checks: &'a [&'a dyn BindingCheck],
+}
+
 /// The stored form: what is applied, held and forked.
 #[derive(Serialize, Deserialize)]
 struct Stored {
@@ -184,6 +213,8 @@ struct Stored {
     held: Vec<Held>,
     #[serde(rename = "fork", default, skip_serializing_if = "Option::is_none")]
     fork: Option<Fork>,
+    #[serde(rename = "since")]
+    since: Vec<(PublicKey, Timestamp)>,
 }
 
 /// A key log as a service holds it.
@@ -194,6 +225,9 @@ pub struct HeldLog {
     fork: Option<Fork>,
     /// Always the state of `applied`.
     state: State,
+    /// When each current signing key became current here, by the reader's
+    /// clock; 0 for those of the first log taken.
+    since: BTreeMap<PublicKey, Timestamp>,
 }
 
 impl HeldLog {
@@ -206,11 +240,13 @@ impl HeldLog {
     ) -> Result<Self, OfferError> {
         let (state, steps) = walk(log, checks)?;
         dated(&steps, 0, now)?;
+        let since = state.keys.keys().map(|k| (k.clone(), 0)).collect();
         Ok(HeldLog {
             applied: log.to_vec(),
             held: Vec::new(),
             fork: None,
             state,
+            since,
         })
     }
 
@@ -294,35 +330,43 @@ impl HeldLog {
         if by.is_none() && recovery != Some(chain.len()) {
             return Err(OfferError::NotRecovery);
         }
+        let offered = Offered {
+            chain: &chain,
+            steps: &steps,
+            recovery,
+            by,
+            now,
+            checks,
+        };
         let mut next = self.clone();
         let outcome = if common == self.applied.len() {
-            next.follow(&chain, &steps, common, recovery, by, checks)?
+            next.follow(&offered, common)?
         } else {
-            next.branch(&chain, &steps, common, recovery, by, checks)?
+            next.branch(&offered, common)?
         };
         *self = next;
         Ok(outcome)
     }
 
     /// `chain` continues the applied log from position `at`.
-    fn follow(
-        &mut self,
-        chain: &[Signed],
-        steps: &[Step],
-        at: usize,
-        recovery: Option<usize>,
-        by: Option<&PublicKey>,
-        checks: &[&dyn BindingCheck],
-    ) -> Result<Outcome, OfferError> {
+    fn follow(&mut self, offered: &Offered<'_>, at: usize) -> Result<Outcome, OfferError> {
+        let Offered {
+            chain,
+            steps,
+            recovery,
+            by,
+            now,
+            checks,
+        } = *offered;
         if let Some(end) = recovery {
-            self.adopt(&chain[..end], checks)?;
+            self.adopt(&chain[..end], now, checks)?;
         } else if self.fork.is_some() {
             return Err(OfferError::Frozen);
         }
         // A recovery entry may have taken the computer that brings them out.
         let by = by.filter(|k| self.state.keys.contains_key(*k));
         let from = recovery.unwrap_or(at);
-        if self.competes(chain.get(from).zip(steps.get(from))) {
+        if self.competes(chain.get(from).zip(steps.get(from)), by) {
             let fork = self.fork.insert(Fork {
                 at: from as u64,
                 entries: chain[from..].to_vec(),
@@ -333,12 +377,13 @@ impl HeldLog {
             // Past the last recovery entry only a current computer brings
             // entries; without one the rest are dropped.
             let Some(by) = by else { break };
-            if step.held() && !self.confirms(signed, step, by)? {
+            if step.held(Some(by)) && !self.confirms(signed, step, by, now)? {
                 return Ok(Outcome::Held(id(signed)));
             }
             self.state.step(signed, checks)?;
             self.applied.push(signed.clone());
             self.held.clear();
+            self.settle(now);
         }
         Ok(Outcome::Advanced)
     }
@@ -346,25 +391,28 @@ impl HeldLog {
     /// Whether an entry at the end of the applied log competes with the
     /// entries held there: it would be applied at once, and is none of
     /// them. One that waits too is held beside them.
-    fn competes(&self, entry: Option<(&Signed, &Step)>) -> bool {
-        let Some((entry, _)) = entry.filter(|(_, step)| !step.held()) else {
+    fn competes(&self, entry: Option<(&Signed, &Step)>, by: Option<&PublicKey>) -> bool {
+        let Some((entry, _)) = entry.filter(|(_, step)| !step.held(by)) else {
             return false;
         };
         !self.held.is_empty() && self.held.iter().all(|h| id(&h.entry) != id(entry))
     }
 
     /// Whether `by` is the second computer for an entry that takes from
-    /// another. If not, the entry is held, as first brought by `by`, in
-    /// place of any `by` brought before.
+    /// another. If not, and nobody brought it before, the entry is held,
+    /// as first brought by `by` at `now`, in place of any `by` brought.
     fn confirms(
         &mut self,
         signed: &Signed,
         step: &Step,
         by: &PublicKey,
+        now: Timestamp,
     ) -> Result<bool, OfferError> {
         let fingerprint = by.fingerprint();
         if let Some(h) = self.held.iter().find(|h| id(&h.entry) == id(signed)) {
-            return Ok(h.by != fingerprint && !step.cuts.contains(by));
+            let joined = self.since.get(by).copied().unwrap_or(Timestamp::MAX);
+            let senior = joined.saturating_add(CONFIRM_AFTER_SECS) <= h.since;
+            return Ok(h.by != fingerprint && !step.cuts.contains(by) && senior);
         }
         self.held.retain(|h| h.by != fingerprint);
         if self.held.len() == MAX_HELD {
@@ -373,23 +421,17 @@ impl HeldLog {
         self.held.push(Held {
             entry: signed.clone(),
             by: fingerprint,
+            since: now,
         });
         Ok(false)
     }
 
     /// `chain` parts from the applied log at position `at`.
-    fn branch(
-        &mut self,
-        chain: &[Signed],
-        steps: &[Step],
-        at: usize,
-        recovery: Option<usize>,
-        by: Option<&PublicKey>,
-        checks: &[&dyn BindingCheck],
-    ) -> Result<Outcome, OfferError> {
-        let (_, ours) = walk(&self.applied, checks)?;
+    fn branch(&mut self, offered: &Offered<'_>, at: usize) -> Result<Outcome, OfferError> {
+        let (chain, recovery) = (offered.chain, offered.recovery);
+        let (_, ours) = walk(&self.applied, offered.checks)?;
         if recovery.is_some() && past_recovery(&ours, at).is_none() {
-            return match self.follow(chain, steps, at, recovery, by, checks)? {
+            return match self.follow(offered, at)? {
                 Outcome::Held(id) => Ok(Outcome::Held(id)),
                 _ => Ok(Outcome::Switched),
             };
@@ -401,12 +443,28 @@ impl HeldLog {
         Ok(Outcome::Forked(fork.at))
     }
 
-    fn adopt(&mut self, chain: &[Signed], checks: &[&dyn BindingCheck]) -> Result<(), LogError> {
+    fn adopt(
+        &mut self,
+        chain: &[Signed],
+        now: Timestamp,
+        checks: &[&dyn BindingCheck],
+    ) -> Result<(), LogError> {
         self.state = walk(chain, checks)?.0;
         self.applied = chain.to_vec();
         self.held.clear();
         self.fork = None;
+        self.settle(now);
         Ok(())
+    }
+
+    /// Keeps `since` to the current signing keys, a new one current from
+    /// `now`.
+    fn settle(&mut self, now: Timestamp) {
+        let keys = &self.state.keys;
+        self.since.retain(|k, _| keys.contains_key(k));
+        for key in keys.keys() {
+            self.since.entry(key.clone()).or_insert(now);
+        }
     }
 
     /// The bytes to store.
@@ -415,6 +473,7 @@ impl HeldLog {
             applied: self.applied.clone(),
             held: self.held.clone(),
             fork: self.fork.clone(),
+            since: self.since.clone().into_iter().collect(),
         })
     }
 
@@ -426,12 +485,15 @@ impl HeldLog {
         let fork_fits = stored.fork.as_ref().is_none_or(|f| {
             (1..=held_log.applied.len() as u64).contains(&f.at) && !f.entries.is_empty()
         });
-        if stored.held.len() > MAX_HELD || !fork_fits {
+        let since: BTreeMap<PublicKey, Timestamp> = stored.since.into_iter().collect();
+        let keys_fit = since.keys().eq(held_log.state.keys.keys());
+        if stored.held.len() > MAX_HELD || !fork_fits || !keys_fit {
             return Err(LogError::Malformed(0).into());
         }
         let restored = HeldLog {
             held: stored.held,
             fork: stored.fork,
+            since,
             ..held_log
         };
         for chain in restored.chains() {

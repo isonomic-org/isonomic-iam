@@ -36,7 +36,7 @@ mod directory;
 pub use directory::Directory;
 
 mod held;
-pub use held::{Fork, Held, HeldLog, OfferError, Outcome, MAX_HELD};
+pub use held::*;
 
 /// The signing and hashing domain of log entries.
 pub const DOMAIN: &str = "log";

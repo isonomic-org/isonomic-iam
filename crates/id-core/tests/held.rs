@@ -8,7 +8,7 @@
 mod common;
 
 use common::Ed;
-use id_core::log::{Commitment, HeldLog, Kind, Log, OfferError, Op, Outcome};
+use id_core::log::{Commitment, HeldLog, Kind, Log, OfferError, Op, Outcome, CONFIRM_AFTER_SECS};
 use id_core::{hex, Signed, Signer};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -17,12 +17,13 @@ fn key(n: u8) -> Ed {
     Ed::seeded(&[n; 32])
 }
 
-/// The computers: a, b and c.
+/// The computers: a, b, c and d.
 fn computer(name: &str) -> Ed {
     key(match name {
         "a" => 100,
         "b" => 101,
-        _ => 102,
+        "c" => 102,
+        _ => 103,
     })
 }
 
@@ -108,6 +109,36 @@ fn entry(log: &Log, ops: Vec<Op>, next: Vec<Commitment>, at: u64, signer: &Ed) -
 }
 
 #[test]
+fn moving_an_agent_to_another_owner_waits_for_a_second_computer() {
+    const T: u64 = 1_767_000_000;
+    let owner = |n: u8| {
+        let ops = vec![Op::add(key(n).public_key())];
+        let log = Log::create(Kind::Person, None, ops, next(n, 0), T, &key(n)).expect("owner");
+        log.id().clone()
+    };
+    let (a, b) = (computer("a").public_key(), computer("b").public_key());
+    let mut agent = Log::create(
+        Kind::Agent,
+        Some(owner(50)),
+        vec![Op::add(a.clone()), Op::add(b)],
+        next(1, 0),
+        T,
+        &computer("a"),
+    )
+    .expect("agent");
+    let mut held = HeldLog::open(agent.entries(), T, &[]).expect("open");
+    let moved = vec![Op::SetController(owner(51))];
+    agent
+        .append(moved, next(2, 0), T, &key(1), &[])
+        .expect("moved");
+    let offered = &agent.entries()[1..];
+    let first = held.offer(offered, Some(&a), T, &[]);
+    assert!(matches!(first, Ok(Outcome::Held(_))), "{first:?}");
+    let second = held.offer(offered, Some(&computer("b").public_key()), T, &[]);
+    assert_eq!(second, Ok(Outcome::Advanced));
+}
+
+#[test]
 #[ignore = "writes new vectors"]
 fn write_vectors() {
     const T: u64 = 1_767_000_000;
@@ -143,11 +174,13 @@ fn write_vectors() {
         ("ahead3", "", vec![], next(4, 0), 1_000, 3),
         ("wide3", "", vec![], wide, 1, 3),
         ("rekey3", "", rekey_b, next(4, 0), 1, 3),
+        ("add-d3", "", add("d"), next(4, 0), 1, 3),
         ("plain4", "plain3", vec![], next(6, 0), 2, 4),
         ("other4", "other3", vec![], next(6, 1), 2, 200),
         ("after-cut4", "cut3", vec![], next(6, 1), 2, 200),
         ("drop4", "wide3", vec![], next(6, 0), 2, 4),
         ("after-recovery4", "recovery3", vec![], next(6, 1), 2, 4),
+        ("cut-after-d4", "add-d3", remove("c"), next(6, 0), 2, 4),
     ];
     let mut named: Vec<(&str, Signed)> = ["e0", "e1", "e2"]
         .into_iter()
@@ -168,8 +201,10 @@ fn write_vectors() {
         out += &format!("entry {name} {}\n", hex(&bytes));
     }
     let later = (T + 700).to_string();
+    let days = (T + CONFIRM_AFTER_SECS).to_string();
     out += &SCENARIOS
         .replace("LATER", &later)
+        .replace("DAYS", &days)
         .replace("NOW", &T.to_string());
     std::fs::write(path(), out).expect("write");
 }
@@ -185,10 +220,10 @@ const HEADER: &str = "\
 # nothing, cut3 takes c out, cutb3 takes b out, recovery3 takes c out
 # under the recovery key, ahead3 is dated 1000 seconds on, wide3 commits a
 # second device rotation key (seed 9), rekey3 gives b's key another
-# encryption key (65 bytes of 9). At 4: plain4 follows plain3, other4
+# encryption key (65 bytes of 9), add-d3 adds computer d (103). At 4: plain4 follows plain3, other4
 # follows other3 under the recovery key, after-cut4 follows cut3 under it,
 # drop4 follows wide3 and leaves out seed 9, after-recovery4 follows
-# recovery3.
+# recovery3, cut-after-d4 follows add-d3 and takes c out.
 #
 # open NAMES TIME: a held log takes these entries, the reader's clock at TIME.
 # offer NAMES BY TIME OUTCOME APPLIED: entries offered, brought by computer
@@ -205,13 +240,15 @@ offer plain3 a NOW advanced 4
 offer e0,e1,e2,plain3 - NOW unchanged 4
 offer plain4 b NOW advanced 5
 
-# Taking a computer out waits for a second one, not the first and not the
-# one taken out.
+# Taking a computer out waits for a second one, not the first. The one
+# taken out may agree to it.
 open e0,e1,e2 NOW
 offer cut3 a NOW held 3
 offer cut3 a NOW held 3
-offer cut3 c NOW held 3
 offer cut3 b NOW advanced 4
+open e0,e1,e2 NOW
+offer cut3 a NOW held 3
+offer cut3 c NOW advanced 4
 
 # A recovery key after the held entry settles it.
 open e0,e1,e2 NOW
@@ -257,6 +294,24 @@ offer drop4 b NOW advanced 5
 open e0,e1,e2 NOW
 offer rekey3 a NOW held 3
 offer rekey3 c NOW advanced 4
+
+# A computer may rekey or take out its own key at once, alone.
+open e0,e1,e2 NOW
+offer rekey3 b NOW advanced 4
+open e0,e1,e2 NOW
+offer cut3 c NOW advanced 4
+
+# A computer added since cannot confirm until it was current here for 48
+# hours before the entry was first held.
+open e0,e1,e2 NOW
+offer add-d3 a NOW advanced 4
+offer cut-after-d4 a NOW held 4
+offer cut-after-d4 d DAYS held 4
+offer cut-after-d4 b DAYS advanced 5
+open e0,e1,e2 NOW
+offer add-d3 a NOW advanced 4
+offer cut-after-d4 a DAYS held 4
+offer cut-after-d4 d DAYS advanced 5
 
 # A computer a recovery entry takes out brings nothing after it.
 open e0,e1,e2 NOW
