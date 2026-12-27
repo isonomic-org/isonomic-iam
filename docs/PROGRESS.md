@@ -1,5 +1,15 @@
 # Progress
 
+## 27 Dec 2026, written against the newest contracts
+
+- `CONTRACTS_REF` moves from `9fe3a41` to `ce9995c`. What changed there
+  for IAM since the last match (`6f0920b`): a hold (`id_eth::change::Hold`,
+  signed by the login and a computer, so that a computer about to be
+  removed cannot change its key first) and a wallet's move of its account
+  to a new key log (`id_eth::admission::Move`). Both match the contracts'
+  own examples, now in `tests/vectors/login-changes.txt` and
+  `admissions.txt`.
+
 ## 27 Dec 2026, streams and checkpoints frozen
 
 - The row chain and the checkpoint are frozen at version 1, with their

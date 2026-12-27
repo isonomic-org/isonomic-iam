@@ -12,7 +12,8 @@
 //! the contracts gave out (`tests/vectors/admissions.txt`).
 
 use crate::abi::{number, right, Word, DOMAIN_TYPE};
-use crate::{keccak256, recover_hash_strict, Address, EthKey};
+use crate::change::is_signed_by_wallet;
+use crate::{keccak256, Address, EthKey};
 use id_core::{KeyAlg, PublicKey, Timestamp};
 use ring::rand::SystemRandom;
 use ring::{agreement, digest};
@@ -25,6 +26,9 @@ pub const DOMAIN_VERSION: &str = "2";
 /// The typed-data type a wallet signs.
 pub const ADMISSION_TYPE: &str = "Admission(address account,address wallet,bytes32 genesis,\
      bytes key,bytes encryptionKey,uint64 sequence,uint64 deadline)";
+/// The typed-data type a wallet signs to move its account to a new key log.
+pub const MOVE_TYPE: &str = "Move(address account,address wallet,bytes32 genesis,\
+     bytes32 newGenesis,uint64 sequence,uint64 deadline)";
 /// The most commitments a contract takes.
 pub(crate) const MAX_COMMITS: usize = 16;
 /// The longest encryption key a contract takes.
@@ -179,8 +183,55 @@ impl Admission {
     #[must_use]
     pub fn is_signed(&self, contract: &Contract, signature: &[u8]) -> bool {
         self.is_well_formed()
-            && matches!(signature.last(), Some(27 | 28))
-            && recover_hash_strict(&self.digest(contract), signature) == Ok(self.wallet)
+            && is_signed_by_wallet(&self.digest(contract), &self.wallet, signature)
+    }
+}
+
+/// What a wallet signs to move its account to a new key log: the account's
+/// genesis becomes `new_genesis`, and every admission before it ends. It
+/// takes the account's next admission number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Move {
+    /// The account's address.
+    pub account: Address,
+    /// The wallet that signs.
+    pub wallet: Address,
+    /// The account's genesis now.
+    pub genesis: [u8; 32],
+    /// The genesis it moves to.
+    pub new_genesis: [u8; 32],
+    /// The account's next admission number.
+    pub sequence: u64,
+    /// The last second, in Unix time, at which the contract takes it.
+    pub deadline: Timestamp,
+}
+
+impl Move {
+    /// The 32 bytes the wallet signs, by EIP-712.
+    #[must_use]
+    pub fn digest(&self, contract: &Contract) -> [u8; 32] {
+        let body = keccak256(&[
+            &keccak256(&[MOVE_TYPE.as_bytes()]),
+            &right(&self.account),
+            &right(&self.wallet),
+            &self.genesis,
+            &self.new_genesis,
+            &number(self.sequence),
+            &number(self.deadline),
+        ]);
+        contract.typed_data(DOMAIN_NAME, DOMAIN_VERSION, &body)
+    }
+
+    /// Whether the contract can take the move with `signature`, as for
+    /// [`Admission::is_signed`]: a wallet, two genesis values that are not
+    /// zero and differ, and the wallet's own signature. The number, the
+    /// deadline and the account's genesis now are the chain's to check.
+    #[must_use]
+    pub fn is_signed(&self, contract: &Contract, signature: &[u8]) -> bool {
+        self.wallet != [0; 20]
+            && ![self.genesis, self.new_genesis].contains(&[0; 32])
+            && self.genesis != self.new_genesis
+            && is_signed_by_wallet(&self.digest(contract), &self.wallet, signature)
     }
 }
 
@@ -189,6 +240,12 @@ impl EthKey {
     #[must_use]
     pub fn sign_admission(&self, admission: &Admission, contract: &Contract) -> Vec<u8> {
         self.sign_hash(&admission.digest(contract))
+    }
+
+    /// Signs a move to a new key log as a wallet does.
+    #[must_use]
+    pub fn sign_move(&self, to: &Move, contract: &Contract) -> Vec<u8> {
+        self.sign_hash(&to.digest(contract))
     }
 }
 

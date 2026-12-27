@@ -69,7 +69,7 @@ are in `docs/accounts.md` and `docs/security-model.md`.
   in frozen wire values, listed in `crates/id-core/tests/names.rs`, which
   fails on any other occurrence and on a listed value that is gone.
 - **`CONTRACTS_REF`** pins the commit of `isonomic-contracts` this
-  repository is written against (`9fe3a41`). Move it by hand, with the
+  repository is written against (`ce9995c`). Move it by hand, with the
   reason in the pull request.
 - **CI.** `main` is protected by org rulesets: pull requests only, merged
   once green. Pull requests and pushes to `main` run on Linux only; macOS

@@ -55,6 +55,7 @@ fn change(example: &Example) -> &KeyChange {
         Signed::Change(change) => change,
         Signed::Login(request) => &request.change,
         Signed::Objection(o) => panic!("the no to request {} changes no key", o.counter),
+        Signed::Hold(h) => panic!("the hold of request {} changes no key", h.counter),
     }
 }
 

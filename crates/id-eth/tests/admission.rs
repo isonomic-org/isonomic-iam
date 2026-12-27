@@ -4,7 +4,7 @@
 //! Version 2 of what a wallet signs, against the contracts' own examples.
 
 use id_core::{KeyAlg, PublicKey};
-use id_eth::admission::{Admission, Commit, Contract, GenesisRecord, Key, Kind, RecordError};
+use id_eth::admission::{Admission, Commit, Contract, GenesisRecord, Key, Kind, Move, RecordError};
 use id_eth::EthKey;
 
 const EXAMPLES: &str = include_str!("vectors/admissions.txt");
@@ -227,6 +227,61 @@ fn an_accounts_identity_is_its_first_record() {
     assert_eq!(names, [named(4), named(4), named(4), named(0)]);
     let login = Commit::Login(Key::Wallet(all[0].admission.wallet).id());
     assert!(records[4].0.next.contains(&login));
+}
+
+/// The contracts' move, and the move it was signed for.
+fn the_move() -> (Contract, Move, [u8; 32], Vec<u8>) {
+    let l = lines("move").pop().expect("a move");
+    let contract = Contract {
+        chain_id: number(l[1]),
+        address: fixed(l[2]),
+    };
+    let to = Move {
+        account: fixed(l[3]),
+        wallet: fixed(l[4]),
+        genesis: fixed(l[5]),
+        new_genesis: fixed(l[6]),
+        sequence: number(l[7]),
+        deadline: number(l[8]),
+    };
+    (contract, to, fixed(l[9]), bytes(l[10]))
+}
+
+#[test]
+fn a_move_is_signed_by_the_wallet_and_names_a_new_record() {
+    let (contract, to, digest, signature) = the_move();
+    assert_eq!(to.digest(&contract), digest);
+    assert!(to.is_signed(&contract, &signature));
+    let records = records();
+    assert_eq!((to.genesis, to.new_genesis), (records[4].1, records[3].1));
+    let mut changed = vec![to; 6];
+    changed[0].account[0] ^= 1;
+    changed[1].wallet[0] ^= 1;
+    changed[2].genesis[0] ^= 1;
+    changed[3].new_genesis[0] ^= 1;
+    changed[4].sequence += 1;
+    changed[5].deadline += 1;
+    for other in &changed {
+        assert!(!other.is_signed(&contract, &signature), "{other:?}");
+    }
+    let unchanged = Move {
+        new_genesis: to.genesis,
+        ..to
+    };
+    let zero = Move {
+        new_genesis: [0; 32],
+        ..to
+    };
+    let wallet = EthKey::from_seed(&[7; 32]);
+    for (other, good) in [(to, true), (unchanged, false), (zero, false)] {
+        let by_wallet = Move {
+            wallet: wallet.address(),
+            account: wallet.address(),
+            ..other
+        };
+        let signature = wallet.sign_move(&by_wallet, &contract);
+        assert_eq!(by_wallet.is_signed(&contract, &signature), good);
+    }
 }
 
 /// A wallet that signed for such a record could never have an account.
