@@ -5,25 +5,16 @@
 //! verifying only the new entries and the known bindings, and still refuses
 //! anything changed.
 
-use id_core::log::{replay, Binding, BindingCheck, Commitment, Directory, Kind, Log, LogError, Op};
-use id_core::{Error, KeyAlg, PrincipalId, PublicKey, Signed, Signer};
-use ring::signature::{Ed25519KeyPair, KeyPair};
-use std::cell::Cell;
+mod common;
 
-struct Ed(Ed25519KeyPair);
+use common::Ed;
+use id_core::log::{replay, Binding, BindingCheck, Commitment, Directory, Kind, Log, LogError, Op};
+use id_core::{PrincipalId, Signed, Signer};
+use std::cell::Cell;
 
 impl Ed {
     fn new(n: u8) -> Self {
-        Ed(Ed25519KeyPair::from_seed_unchecked(&[n; 32]).expect("seed"))
-    }
-}
-
-impl Signer for Ed {
-    fn public_key(&self) -> PublicKey {
-        PublicKey::new(KeyAlg::Ed25519, self.0.public_key().as_ref().to_vec()).expect("key")
-    }
-    fn sign(&self, framed: &[u8]) -> Result<Vec<u8>, Error> {
-        Ok(self.0.sign(framed).as_ref().to_vec())
+        Ed::seeded(&[n; 32])
     }
 }
 

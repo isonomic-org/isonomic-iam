@@ -23,8 +23,8 @@ pub const CODES_PER_DAY: usize = 10;
 /// The most computers let into one account in a day on the code alone.
 pub const ADMISSIONS_PER_DAY: usize = 3;
 /// How far a request's time may be from the email login's clock, in
-/// seconds, either way.
-pub const CLOCK_SKEW_SECS: u64 = 300;
+/// seconds, either way: [`id_core::clock::MAX_AHEAD_SECS`].
+pub const CLOCK_SKEW_SECS: u64 = id_core::clock::MAX_AHEAD_SECS;
 /// How long an approval from another computer is good for, in seconds.
 pub const APPROVAL_SECS: u64 = 600;
 

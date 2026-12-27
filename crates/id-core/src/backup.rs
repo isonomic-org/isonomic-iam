@@ -1,13 +1,13 @@
 // Copyright 2026 Anud Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The domains of what a backup service and a computer sign and hash for a
-//! backup. Each is framed like everything else ([`crate::frame`]), so a
-//! signature or digest for one of them is valid for nothing else.
-//!
-//! The names are the backup design's. What is signed under each, and its
-//! encoding, is the backup service's to fix; this crate names them so that
-//! no other purpose takes them. See `docs/backup.md`.
+//! What a backup service and a computer sign and hash for a backup: the
+//! domains, each framed like everything else ([`crate::frame`]) so that a
+//! signature or digest for one of them is valid for nothing else, and the
+//! signed [`Request`]. See `docs/backup.md`.
+
+mod request;
+pub use request::{body_digest, Request, MAX_OP_LEN, VERSION};
 
 /// A computer's signed request to the backup service.
 pub const OP: &str = "backup-op";

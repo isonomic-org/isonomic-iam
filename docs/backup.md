@@ -19,6 +19,38 @@ domain (`docs/spec.md`, "Everything signed or hashed is framed first"):
 | `POINTER` | `backup-pointer` | The name of the pointer to a backup |
 | `WRAPS` | `backup-wraps` | The list of a backup's key wraps |
 
+## The signed request
+
+`id_core::backup::Request`, version 1, is in the envelope under
+`backup-op`. The envelope's key is the one that asks: a computer's signing
+key, or the key that opens a backup when no computer is left.
+
+| Field | Meaning |
+| --- | --- |
+| `v` | Version, 1 |
+| `op` | The operation: 1 to 32 bytes of `a` to `z` and `-` |
+| `iss` | The person whose backup it is |
+| `leaf` | The backup's name (`backup-leaf-name`) |
+| `to` | The fingerprint of the machine key it is for |
+| `ctr` | Counts up from 1 for each machine and signing key |
+| `body` | The digest of the arguments and payload |
+| `iat` | When the signer says it asked |
+
+`body = digest("backup-op-body", len(args) ‖ args ‖ payload_len ‖
+payload_sha256)`, lengths 8 bytes big-endian, so a payload can be checked
+as it streams. `Request::open` checks the signature, the version and the
+operation; whether the key may ask, the counter and the time are the
+service's to check. `crates/id-core/tests/vectors/backup.txt` has a request,
+its digests, and requests to refuse.
+
+## Dates ahead of the clock
+
+A request, key log entry or checkpoint dated further ahead of the reader's
+clock than `id_core::clock::MAX_AHEAD_SECS` (300 seconds) is refused, unless
+what it follows is dated as far ahead already (`clock::ahead`). One entry
+dated years ahead would otherwise stop every later one, as entries never go
+back in time.
+
 ## Opening a backup without a computer
 
 A recovery kit derives three values for its backup, each
@@ -34,6 +66,7 @@ HKDF-SHA256 of the seed, with the salt of the kit's other keys
 For a seed of 32 bytes of 99, `backup_find` is
 `7ae983eca856360d18162e0bcea47a71bbc02a60a6ca75c04d5fa7eb30c6d308`.
 
-Kits are set aside for now, and recovery is to be by wallet or email. How
-either of those opens a backup is not decided yet; when it is, it gets the
-same three values from somewhere else, and this section changes.
+When no computer is left, the account's wallet or email sign-in opens the
+backup, with the recovery kit as the fallback. How the wallet and the email
+sign-in get these three values is not written yet; until it is, only the
+kit has them.

@@ -6,7 +6,7 @@
 use crate::wire::entry_of;
 use crate::{
     AccountCopy, AdmissionRecord, Answer, Approval, Call, Challenge, Code, Found, LoginError,
-    Reply, Request, Service, CLOCK_SKEW_SECS,
+    Reply, Request, Service,
 };
 use iam_account::managed::{admission_next, has_managed, Handover};
 use iam_account::{Email, Reach};
@@ -483,12 +483,7 @@ impl<'a> Client<'a> {
     }
 }
 
-/// Whether an entry's date is further ahead than two clocks may differ,
-/// and than the entry before it. Nothing can be written after it until
-/// then, by any computer.
-pub(crate) fn ahead(date: Timestamp, before: Timestamp, now: Timestamp) -> bool {
-    date > before.max(now.saturating_add(CLOCK_SKEW_SECS))
-}
+pub(crate) use id_core::clock::ahead;
 
 /// Whether two logs hold the same entries as far as both go. An entry is
 /// what was signed: the same one signed twice has two signatures.
