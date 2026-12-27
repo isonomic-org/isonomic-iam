@@ -5,7 +5,8 @@
 # key-change: chain, account, position, head, new code, digest. The keys and
 # commitments after it follow. login-change, of the key-change above it:
 # counter, deadline, whether at once, the key added, the keys removed, digest.
-# objection: chain, account, counter, the change's digest, the digest.
+# objection: chain, account, counter, the change's digest, the digest. hold:
+# chain, account, counter, deadline, the digest.
 # signature, key, r and s: a computer's or an email login's over the digest
 # above it. wallet-signature, wallet: the same by a wallet.
 
@@ -49,3 +50,7 @@ commit 1 1b9cb95bbb9ee2b7f2fa31c6c303236a8bb720e9679c1a183b4db4da293e3110 c36f2f
 commit 3 874ce2cc6c9aaa2babfd99ec1274def4e98199ac6f628670ec8eda4b03b6d17e 0000000000000000000000000000000000000000000000000000000000000000
 login-change 0 1800003600 false c36f2fcee3d71f0ce2f5969987a9697e40a47bd4f1bc38ed905692441933a1a2 d9650020a862b026867f0e5294d8c19cfd07b29af7930ea7964d82a22803aaf5 3f0361c11513c7c370541e8a2a683b6d10faaf79ae3edc78543d4cf7575e04b2
 wallet-signature f39fd6e51aad88f6f4ce6ab8827279cfffb92266 36e60eae1a77c7075bff7c67c83bc68b205c3a1fe8a5ea77cce904d040134b2869f87fad355e46e98bd881a1675f51c41d0471ace40ee13de5705ab689a55b3a1b
+# the wallet and that computer hold device keys
+hold 4242 9c86843630ae48cc37e24f2e4ffd9dec4e02942e 1 1800003600 50d424f104aba201f574df4a5a0e75b2a76302a60503736a3731ce927b2416b2
+wallet-signature f39fd6e51aad88f6f4ce6ab8827279cfffb92266 9bab2fc14fcb38c976caf0dc21ff7121b804825bba16667e44e451391ee1c07b518583250223fb941d322c647ef17c5ee6df0cdf2a15a7280ee1e76776a1eb7c1b
+signature 0433722147e2b1ac751bcda5630b9799c3323a5d85dfe902183bce4640e52ae12503d7566a889ae6b64bcebd5e74c61458ce9cd27a640e4fc7df67cbacfb5eebf4 ddfd01a0cdba2c5decd032642da0da38f4b508e5bb085931a2796fa9f8470b9b5b74878fb72eb8aed433895e62c1f897c2e1ae00938c1bfb57277fc7f8bc295e

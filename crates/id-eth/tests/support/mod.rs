@@ -5,7 +5,7 @@
 
 use id_core::{KeyAlg, PublicKey};
 use id_eth::admission::{Commit, Contract, Key};
-use id_eth::change::{KeyChange, LoginChange, Objection};
+use id_eth::change::{Hold, KeyChange, LoginChange, Objection};
 
 mod hex;
 
@@ -32,6 +32,7 @@ pub enum Signed {
     Change(KeyChange),
     Login(LoginChange),
     Objection(Objection),
+    Hold(Hold),
 }
 
 impl Signed {
@@ -40,6 +41,7 @@ impl Signed {
             Signed::Change(change) => change.digest(account),
             Signed::Login(request) => request.digest(account),
             Signed::Objection(objection) => objection.digest(account),
+            Signed::Hold(hold) => hold.digest(account),
         }
     }
 }
@@ -82,6 +84,14 @@ pub fn examples(text: &str) -> Vec<Example> {
                 Signed::Objection(Objection {
                     counter: number(l[3]),
                     change_digest: fixed(l[4]),
+                }),
+                l[5],
+            )),
+            "hold" => Some((
+                account(),
+                Signed::Hold(Hold {
+                    counter: number(l[3]),
+                    deadline: number(l[4]),
                 }),
                 l[5],
             )),
