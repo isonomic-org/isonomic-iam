@@ -302,20 +302,26 @@ impl KeyLog {
         self.checked(entry)
     }
 
-    /// The computer `by`'s no to `waiting`, from [`View::waiting`], for
-    /// the chain: what it signs, and its signature.
+    /// The computer `by`'s no to `waiting`, for the chain: what it signs,
+    /// and its signature. `waiting` must still wait as the log and `chain`
+    /// say now ([`View::waiting`]).
     ///
     /// # Errors
     ///
-    /// [`StepError::NothingToApprove`] when the log has no such entry, and
-    /// [`StepError::Signing`] when the key store does not sign.
+    /// [`StepError::NothingToApprove`] when it does not, [`StepError::Log`]
+    /// when the log is refused, and [`StepError::Signing`] when the key
+    /// store does not sign.
     pub fn object(
         &self,
         waiting: &Waiting,
+        chain: &impl OnChain,
         by: &dyn Signs,
     ) -> Result<(Objection, Vec<u8>), StepError> {
+        let now = self.read(chain).map_err(StepError::Log)?.waiting;
         let entry = self.entries.get(waiting.index);
-        let entry = entry.ok_or(StepError::NothingToApprove)?;
+        let entry = entry
+            .filter(|_| now.contains(waiting))
+            .ok_or(StepError::NothingToApprove)?;
         let contract = &self.account.contract;
         let objection = Objection {
             counter: waiting.counter,

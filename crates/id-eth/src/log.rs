@@ -321,7 +321,8 @@ pub struct Replayed {
     /// The indexes, from 0, of the entries the chain has yet to vouch for.
     pub unconfirmed: Vec<usize>,
     /// Those of them that wait 48 hours, during which a computer may
-    /// object, each with the number of the request it opens.
+    /// object, each with the number of the request it opens; not those
+    /// the chain closed.
     pub waiting: Vec<(usize, u64)>,
     /// The date of the last entry.
     pub at: Timestamp,
@@ -390,9 +391,18 @@ pub fn replay(
     let branch = branch(genesis, (entries, &heads), chain.head())?;
     for (index, entry) in entries.iter().enumerate() {
         let on_branch = branch.as_ref().is_none_or(|b| b.contains(&heads[index]));
-        let seen = chain.seen(&heads[index]).filter(|_| on_branch);
-        log.take(entry, (index, seen), &account.admissions)
-            .map_err(|e| LogError::Entry(index, e))?;
+        let seen = chain.seen(&heads[index]);
+        log.take(
+            entry,
+            (index, seen.filter(|_| on_branch)),
+            &account.admissions,
+        )
+        .map_err(|e| LogError::Entry(index, e))?;
+        // A request the chain closed unapplied is off its branch, and waits
+        // no more.
+        if seen.is_some_and(|seen| seen.closed) {
+            log.waiting.retain(|&(i, _)| i != index);
+        }
     }
     Ok(log)
 }
@@ -517,6 +527,10 @@ fn apply(
             computer,
             approval,
         } => {
+            // A join that waits takes the login's next request number.
+            if let Some(next) = asked {
+                keys.requests_from(next);
+            }
             let wallet = (admission, wallet_signature.as_slice());
             let approval = approval.as_ref().map(Signature::by);
             keys.join(&change, computer.by(), wallet, admissions, approval)

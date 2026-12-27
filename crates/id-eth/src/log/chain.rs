@@ -8,13 +8,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// What the chain says of an entry it took: the account's next admission
 /// and request numbers then, and, for one that waited, whether it carried
-/// it out. A removal or a recovery ends the admissions before it, and a
-/// request a computer objected to uses its number with no entry in the log.
+/// it out or closed it unapplied, as a computer objected or it lapsed. A
+/// removal or a recovery ends the admissions before it, and a request a
+/// computer objected to uses its number with no entry in the log.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Seen {
     pub admissions_from: Option<u64>,
     pub requests_from: Option<u64>,
     pub carried_out: bool,
+    pub closed: bool,
 }
 
 /// What the chain says of the account.

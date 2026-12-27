@@ -4,7 +4,9 @@
 //! An account in version 2 of the format, as a computer holds it.
 #![cfg(feature = "format-v2")]
 
-use iam_account::v2::{KeyLog, LoadError, Newcomer, SignIn, Signs, StepError, SAVED_VERSION};
+use iam_account::v2::{
+    KeyLog, LoadError, Newcomer, SignIn, Signs, StepError, Waiting, SAVED_VERSION,
+};
 use id_core::{from_cbor, to_cbor, KeyAlg, PublicKey};
 use id_eth::admission::{Admission, Commit, Contract, GenesisRecord, Key, Kind};
 use id_eth::change::is_signed_by_key;
@@ -308,7 +310,7 @@ fn a_computer_objects_to_what_the_login_asks_for() {
     assert_eq!(nothing, Err(StepError::NothingToApprove));
     log.push(entry).expect("taken");
     let view = log.read(&()).expect("read");
-    let (objection, signature) = log.object(&view.waiting[0], &one).expect("objected");
+    let (objection, signature) = log.object(&view.waiting[0], &(), &one).expect("objected");
     assert_eq!(objection.counter, 0);
     let digest = objection.digest(&log.account().contract);
     assert!(is_signed_by_key(&digest, &one.public_key(), &signature));
@@ -327,8 +329,31 @@ fn an_admission_no_computer_approved_waits_and_takes_a_request_number() {
     assert_eq!(waiting, [(0, Some(two.id()))]);
     assert_eq!(view.replayed.state.keys.next_request(), 1);
     let one = Seeded::new(1);
-    let (objection, _) = log.object(&view.waiting[0], &one).expect("objected");
+    let waits = &view.waiting[0];
+    let (objection, _) = log.object(waits, &(), &one).expect("objected");
     assert_eq!(objection.counter, 0);
+    // Not to what does not wait, nor under another number.
+    let wrong = Waiting {
+        counter: 1,
+        ..waits.clone()
+    };
+    let refused = log.object(&wrong, &(), &one);
+    assert_eq!(refused, Err(StepError::NothingToApprove));
+    // Nor once the chain closed it, when it no longer shows.
+    let closed = Seen {
+        closed: true,
+        ..Seen::default()
+    };
+    // The chain is where it was before it took the request.
+    let genesis = view.replayed.state.keys.genesis();
+    let head = log.entries()[0].body.head(&log.account().contract);
+    let chain = ChainView {
+        head: (0, genesis),
+        seen: [(head, closed)].into(),
+    };
+    assert_eq!(log.read(&chain).expect("read").waiting, []);
+    let refused = log.object(waits, &chain, &one);
+    assert_eq!(refused, Err(StepError::NothingToApprove));
 }
 
 /// The shape of saved bytes, to make bytes the log would never save.
