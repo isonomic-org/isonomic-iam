@@ -4,15 +4,15 @@
 //! Who may change which keys of an account, in version 2, against what the
 //! account contract did with the contracts' own examples.
 
+#[path = "support/computer.rs"]
+mod computer;
 mod support;
 
-use id_core::{KeyAlg, PublicKey};
+use computer::Computer;
 use id_eth::admission::{Admission, Commit, Contract, GenesisRecord, Key, Kind};
 use id_eth::change::{KeyChange, LoginChange};
 use id_eth::keys::{factory_address, ChangeError, KeySets, KeySignature, Timing};
 use id_eth::EthKey;
-use p256::ecdsa::signature::hazmat::PrehashSigner;
-use p256::ecdsa::{Signature, SigningKey};
 use support::{commit, examples, fixed, p256, Example, Signed, KEY_CHANGES, LOGIN_CHANGES};
 
 const ACCOUNTS: &str = include_str!("vectors/accounts.txt");
@@ -180,30 +180,6 @@ fn a_login_changes_what_the_contract_lets_it() {
     assert_eq!(carry_out(&mut keys, result), Ok(Timing::AfterWait));
     assert_holds(&keys, &request.change);
     assert!(keys.next().contains(&Commit::Login(key.id())));
-}
-
-/// A computer's key, whose signatures are over a digest as it is.
-struct Computer(SigningKey);
-
-impl Computer {
-    fn new(seed: u8) -> Self {
-        Computer(SigningKey::from_slice(&[seed; 32]).expect("a key"))
-    }
-
-    fn key(&self) -> PublicKey {
-        let point = self.0.verifying_key().to_encoded_point(false);
-        PublicKey::new(KeyAlg::P256, point.as_bytes().to_vec()).expect("a P-256 key")
-    }
-
-    fn id(&self) -> [u8; 32] {
-        Key::Public(self.key()).id()
-    }
-
-    fn sign(&self, digest: &[u8; 32]) -> Vec<u8> {
-        let signature: Signature = self.0.sign_prehash(digest).expect("a signature");
-        let low = signature.normalize_s().unwrap_or(signature);
-        low.to_bytes().to_vec()
-    }
 }
 
 const ADMISSIONS: Contract = Contract {
