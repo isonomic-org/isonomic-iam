@@ -420,7 +420,7 @@ every check. The cache holds at most 4096 chains and empties when full.
 
 Session logs and document changes are streams of rows, chained by digest; an
 author signs a checkpoint over a stream's head instead of every row. Frozen
-at version 1 (bytes: `crates/id-stream/tests/vectors/streams.txt`). On
+at version 1 (bytes: `vectors/stream/vectors.txt`). On
 removed keys: `docs/streams.md`.
 
 A stream's ID is 16 opaque bytes, typically a resource ID. Rows count from 0.

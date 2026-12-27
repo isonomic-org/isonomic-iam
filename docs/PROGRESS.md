@@ -3,9 +3,9 @@
 ## 27 Dec 2026, streams and checkpoints frozen
 
 - The row chain and the checkpoint are frozen at version 1, with their
-  bytes in `crates/id-stream/tests/vectors/streams.txt`: three rows' data
-  digests and heads, a signed checkpoint and its ID, and two checkpoints
-  to refuse.
+  bytes in `vectors/stream/vectors.txt`, which now also holds two
+  checkpoints to refuse: one at version 2, one signed under the row
+  domain. `vectors/crosscheck.py` checks both without the crates' code.
 
 ## 27 Dec 2026, what a backup request signs, and how far ahead a date may be
 

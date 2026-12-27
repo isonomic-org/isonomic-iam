@@ -55,7 +55,7 @@ back in time.
 
 The backup service chains rows and checks checkpoints as `id-stream` does
 (`docs/spec.md`, "Streams and checkpoints"). Both formats are frozen at
-version 1; `crates/id-stream/tests/vectors/streams.txt` has their bytes.
+version 1; `vectors/stream/vectors.txt` has their bytes.
 
 ## Opening a backup without a computer
 
