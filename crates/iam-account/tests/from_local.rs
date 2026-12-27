@@ -10,6 +10,7 @@ use common::{email_state, key, local_state, Person};
 use iam_account::{AccountError, AccountState};
 use id_core::log::{Commitment, Kind, Log, Op};
 use id_core::{PublicKey, Signer};
+use id_eth::EthKey;
 use serde_bytes::ByteBuf;
 
 /// The account, after it let in a computer whose new key is `joined`.
@@ -143,6 +144,21 @@ fn a_key_the_local_identity_once_had_is_refused_too() {
     let device = new_key(&p, "joined");
     p.append(vec![Op::add(device.clone())]);
     let account = account_with(&mut p, &base, Op::add(old));
+    let refused = kept.join_from_local(account, &device).err();
+    assert_eq!(refused, Some(AccountError::SharedWithLocal));
+}
+
+#[test]
+fn a_wallet_both_bind_is_refused() {
+    let wallet = EthKey::generate();
+    let (mut p, base) = email_state();
+    let mut local = Person::new();
+    local.bind(&wallet);
+    let kept = local.state(local.local());
+    let device = new_key(&p, "joined");
+    p.append(vec![Op::add(device.clone())]);
+    let bound = Op::Bind(wallet.bind(p.log.id()));
+    let account = account_with(&mut p, &base, bound);
     let refused = kept.join_from_local(account, &device).err();
     assert_eq!(refused, Some(AccountError::SharedWithLocal));
 }

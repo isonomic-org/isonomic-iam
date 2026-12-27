@@ -96,7 +96,8 @@ merged: the local key log and everything made under the local ID stay
 where they are, and moving that data into the account is the apps' to do.
 
 The two share no key. When any signing, rotation or encryption key that
-either log ever named is in the other, the join is refused (`key_shared_with_local`), so that
+either log ever named, or a wallet it bound, is in the other, the join is
+refused (`key_shared_with_local`), so that
 no signature speaks for both and the account learns nothing of the
 local identity. A local identity that is to become the account itself,
 keeping its ID, signs in instead (`same_identity` otherwise).

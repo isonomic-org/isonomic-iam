@@ -14,7 +14,8 @@
 //! The two identities share no key. Were the computer's key in both, one
 //! signature would speak for either, and the account would learn which
 //! local identity the computer had. So every key either log has ever
-//! named, signing, rotation or encryption, is checked against the other's.
+//! named, signing, rotation or encryption, and every outside account it
+//! bound, such as a wallet, is checked against the other's.
 //!
 //! A local identity that is to *become* the account, with its own ID,
 //! signs in instead ([`crate::Account::sign_in_with_email`],
@@ -95,11 +96,15 @@ enum Named {
     Key(Digest),
     /// An encryption key, as written.
     Encryption(Vec<u8>),
+    /// An outside account, such as a wallet, by scheme and as the scheme
+    /// writes it: one the log binds, or the chain account a vouch names.
+    Outside(String, Vec<u8>),
 }
 
 /// Every key `log` has named in any entry: the keys that signed, those
-/// added or removed with their encryption keys, and the rotation keys
-/// committed to. A key long gone from one log still links the two.
+/// added or removed with their encryption keys, the rotation keys
+/// committed to, and the outside accounts bound or vouching. One long gone
+/// from one log still links the two.
 fn ever(log: &Log) -> Result<BTreeSet<Named>, AccountError> {
     let mut named = BTreeSet::new();
     for (n, signed) in (0u64..).zip(log.entries()) {
@@ -107,14 +112,19 @@ fn ever(log: &Log) -> Result<BTreeSet<Named>, AccountError> {
             from_cbor(signed.payload()).map_err(|_| AccountError::Log(LogError::Malformed(n)))?;
         named.insert(Named::Key(signed.signer().fingerprint()));
         named.extend(entry.next.iter().map(|c| Named::Key(c.key)));
+        named.extend(entry.vouch.map(|v| Named::Outside(v.scheme, v.account)));
         for op in entry.ops {
             match op {
                 Op::AddKey { key, enc } => {
                     named.insert(Named::Key(key.fingerprint()));
+                    let enc = enc.filter(|e| !e.is_empty());
                     named.extend(enc.map(|e| Named::Encryption(e.into_vec())));
                 }
                 Op::RemoveKey(key) => {
                     named.insert(Named::Key(key.fingerprint()));
+                }
+                Op::Bind(binding) => {
+                    named.insert(Named::Outside(binding.scheme, binding.subject));
                 }
                 _ => {}
             }
