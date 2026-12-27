@@ -4,14 +4,15 @@
 //! An account in version 2 of the format, as a computer holds it.
 #![cfg(feature = "format-v2")]
 
-use iam_account::v2::{KeyLog, Newcomer, SignIn, Signs, StepError};
-use id_core::{KeyAlg, PublicKey};
+use iam_account::v2::{KeyLog, LoadError, Newcomer, SignIn, Signs, StepError, SAVED_VERSION};
+use id_core::{from_cbor, to_cbor, KeyAlg, PublicKey};
 use id_eth::admission::{Admission, Commit, Contract, GenesisRecord, Key, Kind};
 use id_eth::change::is_signed_by_key;
-use id_eth::log::{Account, ChainView, Entry, LogError, Seen};
+use id_eth::log::{Account, ChainView, Entry, Genesis, LogError, Proof, Seen};
 use id_eth::{keccak256, EthKey};
 use p256::ecdsa::signature::hazmat::PrehashSigner;
 use p256::ecdsa::{Signature, SigningKey};
+use serde::{Deserialize, Serialize};
 
 const ADMISSIONS: Contract = Contract {
     chain_id: 4242,
@@ -302,4 +303,75 @@ fn a_computer_objects_to_what_the_login_asks_for() {
     assert_eq!(objection.counter, 0);
     let digest = objection.digest(&log.account().contract);
     assert!(is_signed_by_key(&digest, &one.public_key(), &signature));
+}
+
+/// The shape of saved bytes, to make bytes the log would never save.
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    v: u64,
+    genesis: Genesis,
+    account: Account,
+    entries: Vec<Entry>,
+}
+
+fn resaved(log: &KeyLog, change: impl FnOnce(&mut Saved)) -> Vec<u8> {
+    let mut saved = Saved {
+        v: SAVED_VERSION,
+        genesis: log.genesis().clone(),
+        account: *log.account(),
+        entries: log.entries().to_vec(),
+    };
+    change(&mut saved);
+    to_cbor(&saved).expect("encoded")
+}
+
+/// A log with a request in it, and what names its account.
+fn requested() -> KeyLog {
+    let mut log = emails();
+    let (_, entry) = asked_for_two(&log, None);
+    log.push(entry).expect("taken");
+    log
+}
+
+#[test]
+fn a_saved_log_reads_back_the_same() {
+    let log = requested();
+    let bytes = log.save().expect("saved");
+    let mine = (log.account(), &log.id());
+    assert_eq!(KeyLog::load(&bytes, mine).expect("loaded"), log);
+    assert!(from_cbor::<Saved>(&bytes).is_ok());
+    assert_eq!(resaved(&log, |_| ()), bytes);
+}
+
+#[test]
+fn saved_bytes_are_checked_as_a_log() {
+    let log = requested();
+    let mine = (log.account(), &log.id());
+    let later = resaved(&log, |s| s.v = SAVED_VERSION + 1);
+    let later = KeyLog::load(&later, mine);
+    assert_eq!(later, Err(LoadError::Version(SAVED_VERSION + 1)));
+    let forged = resaved(&log, |s| {
+        if let Proof::Request(request) = &mut s.entries[0].proof {
+            request.signature[0] ^= 1;
+        }
+    });
+    assert!(matches!(
+        KeyLog::load(&forged, mine),
+        Err(LoadError::Log(_))
+    ));
+    assert_eq!(KeyLog::load(b"not a log", mine), Err(LoadError::Malformed));
+}
+
+#[test]
+fn a_saved_log_of_another_account_is_refused() {
+    let log = requested();
+    let bytes = log.save().expect("saved");
+    let mine = (log.account(), &log.id());
+    // Another account's log, valid on its own, in place of this one's.
+    let theirs = wallets(&EthKey::from_seed(&[7; 32]));
+    let swapped = theirs.save().expect("saved");
+    assert_eq!(KeyLog::load(&swapped, mine), Err(LoadError::OtherAccount));
+    // The same contract, but another genesis.
+    let other = (log.account(), &theirs.id());
+    assert_eq!(KeyLog::load(&bytes, other), Err(LoadError::OtherAccount));
 }

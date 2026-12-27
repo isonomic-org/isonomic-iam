@@ -15,9 +15,14 @@ pub const MAX_ENCODED_BYTES: usize = 64 * 1024;
 
 /// Encodes a value.
 pub fn to_cbor<T: Serialize>(value: &T) -> Result<Vec<u8>, Error> {
+    to_cbor_within(value, MAX_ENCODED_BYTES)
+}
+
+/// Encodes a value of at most `max` bytes.
+pub fn to_cbor_within<T: Serialize>(value: &T, max: usize) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
     ciborium::ser::into_writer(value, &mut out).map_err(|_| Error::Malformed("value to encode"))?;
-    if out.len() > MAX_ENCODED_BYTES {
+    if out.len() > max {
         return Err(Error::TooLarge);
     }
     Ok(out)
@@ -25,7 +30,12 @@ pub fn to_cbor<T: Serialize>(value: &T) -> Result<Vec<u8>, Error> {
 
 /// Decodes a value. Refuses oversized input and input with bytes left over.
 pub fn from_cbor<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
-    if bytes.len() > MAX_ENCODED_BYTES {
+    from_cbor_within(bytes, MAX_ENCODED_BYTES)
+}
+
+/// Decodes a value of at most `max` bytes, with nothing left over.
+pub fn from_cbor_within<T: DeserializeOwned>(bytes: &[u8], max: usize) -> Result<T, Error> {
+    if bytes.len() > max {
         return Err(Error::TooLarge);
     }
     let mut rest = bytes;

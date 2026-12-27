@@ -473,6 +473,8 @@ dependencies = [
  "k256",
  "p256",
  "ring",
+ "serde",
+ "serde_bytes",
  "sha3",
 ]
 

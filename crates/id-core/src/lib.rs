@@ -21,7 +21,7 @@ pub mod transfer;
 /// normal build refuses every such entry.
 pub const WALLET_JOIN_DRAFT: bool = cfg!(feature = "wallet-join-draft");
 
-pub use codec::{from_cbor, to_cbor, MAX_ENCODED_BYTES};
+pub use codec::{from_cbor, from_cbor_within, to_cbor, to_cbor_within, MAX_ENCODED_BYTES};
 pub use envelope::Signed;
 pub use key::{frame, KeyAlg, PublicKey, Signer};
 pub use principal::PrincipalId;
