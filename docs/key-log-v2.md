@@ -45,19 +45,28 @@ the curve.
 - A rotation key or a recovery key signs the entry's statement
   (`KeyChange`).
 - The account's wallet admits a computer (`Admission`), and the computer
-  signs the statement that adds it. The encryption key the entry names for
-  it is the one the wallet signed.
+  signs the statement that adds it. The admission is for the contract the
+  reader names as the one that takes the account's admissions, and the
+  encryption key the entry names for the computer is the one the wallet
+  signed.
 - The account's login asks for it (`LoginChange`), with or without a
   computer's approval.
 
-An admission or a request without an approval waits on the chain. The
-replay names it, and keeps the keys from before it apart (`settled`): those
-are the ones to trust until the chain carried it out.
+An entry is not dated after the deadline of the admission or the request
+it rests on.
 
-Some things only the chain counts: a request a computer objected to uses
-its number with no entry in the log, and a removal or a recovery ends the
-admissions before it. The reader gives what the chain counted for each
-entry (`Counted`). Read offline, a request number may be skipped, and an
-admission that a removal ended is not seen, so that reading is not final.
+An admission or a request without an approval waits on the chain. The
+replay names it, and keeps the keys from before it apart (`settled`). The
+encryption keys to trust (`trusted`) are those of the computers in both:
+one the chain is sure of, and no later entry took out.
+
+Some things only the chain knows, and the reader gives them for each entry
+by its index in the log (`Counted`), as a recovery puts two entries at one
+position: whether an entry that waited was carried out, the next request
+number (a request a computer objected to uses its number with no entry in
+the log), and the next admission number (a removal or a recovery ends the
+admissions before it). Read offline, a request number may be skipped, an
+admission that a removal ended is not seen, and nothing that waits is
+carried out, so that reading is not final.
 
 `crates/id-eth/tests/vectors/log.txt` pins the digests of a three-entry log.
