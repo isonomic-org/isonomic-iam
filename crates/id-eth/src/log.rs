@@ -37,6 +37,11 @@ use p256::ecdsa::VerifyingKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+mod chain;
+
+use chain::branch;
+pub use chain::{ChainView, OnChain, Seen};
+
 /// The domain an entry's digest is taken under.
 pub const ENTRY_DOMAIN: &[u8] = b"isonomic-iam/v2/entry\0";
 
@@ -260,60 +265,6 @@ impl fmt::Display for LogError {
 
 impl std::error::Error for LogError {}
 
-/// What the chain says of an entry it took: the account's next admission
-/// and request numbers then, and, for one that waited, whether it carried
-/// it out. A removal or a recovery ends the admissions before it, and a
-/// request a computer objected to uses its number with no entry in the log.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Seen {
-    pub admissions_from: Option<u64>,
-    pub requests_from: Option<u64>,
-    pub carried_out: bool,
-}
-
-/// What the chain says of the account.
-pub trait OnChain {
-    /// The position and the head the account holds now, or `None` where it
-    /// is not known.
-    fn head(&self) -> Option<(u64, Id)>;
-    /// What the chain says of the entry with `head`, or `None` where it did
-    /// not take it. An entry is known by its head, as a recovery that sets
-    /// the log back puts two entries at one position.
-    fn seen(&self, head: &Id) -> Option<Seen>;
-}
-
-/// The log read offline: the chain took nothing that is known. A request
-/// number may then be skipped, an admission that a removal ended is not
-/// seen, and no entry the chain must vouch for is trusted.
-impl OnChain for () {
-    fn head(&self) -> Option<(u64, Id)> {
-        None
-    }
-
-    fn seen(&self, _: &Id) -> Option<Seen> {
-        None
-    }
-}
-
-/// What a reader of the account contract gathered: the head it holds now,
-/// and what it said of each entry it took, by head, also of entries a
-/// recovery has since set back.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ChainView {
-    pub head: (u64, Id),
-    pub seen: BTreeMap<Id, Seen>,
-}
-
-impl OnChain for ChainView {
-    fn head(&self) -> Option<(u64, Id)> {
-        Some(self.head)
-    }
-
-    fn seen(&self, head: &Id) -> Option<Seen> {
-        self.seen.get(head).copied()
-    }
-}
-
 /// The keys at some point of a log, and each signing key's encryption key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
@@ -407,35 +358,6 @@ pub fn replay(
             .map_err(|e| LogError::Entry(index, e))?;
     }
     Ok(log)
-}
-
-/// The heads of the entries on the chain's branch: the one the account
-/// holds now, `chain`, and those before it, which the log must hold. What
-/// the chain once said of an entry on another branch, one a recovery set
-/// back, does not count; the log may go on past the chain's head, also by
-/// a recovery that the chain has yet to take.
-fn branch(
-    genesis: Id,
-    (entries, heads): (&[Entry], &[Id]),
-    chain: Option<(u64, Id)>,
-) -> Result<BTreeSet<Id>, LogError> {
-    let Some((_, mut head)) = chain else {
-        return Ok(BTreeSet::new());
-    };
-    let prev: BTreeMap<Id, Id> = heads
-        .iter()
-        .zip(entries)
-        .map(|(head, entry)| (*head, entry.body.prev))
-        .collect();
-    let mut branch = BTreeSet::new();
-    while head != genesis {
-        let before = *prev.get(&head).ok_or(LogError::NotOnChain)?;
-        if !branch.insert(head) {
-            return Err(LogError::NotOnChain);
-        }
-        head = before;
-    }
-    Ok(branch)
 }
 
 impl Replayed {
