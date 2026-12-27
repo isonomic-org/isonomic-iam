@@ -51,6 +51,12 @@ what it follows is dated as far ahead already (`clock::ahead`). One entry
 dated years ahead would otherwise stop every later one, as entries never go
 back in time.
 
+## Streams and checkpoints
+
+The backup service chains rows and checks checkpoints as `id-stream` does
+(`docs/spec.md`, "Streams and checkpoints"). Both formats are frozen at
+version 1; `vectors/stream/vectors.txt` has their bytes.
+
 ## Opening a backup without a computer
 
 A recovery kit derives three values for its backup, each

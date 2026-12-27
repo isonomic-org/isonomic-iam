@@ -4,8 +4,8 @@ Session logs and document changes are stored as streams of rows. Each row's
 digest covers the one before it, so the latest digest commits to the whole
 stream, and an author signs a checkpoint over that digest now and then
 instead of signing every row. Stored rows can later be synced and verified
-without being rewritten. The crate is `id-stream`. None of this is part of
-the frozen version 1 formats, and it changes none of them.
+without being rewritten. The crate is `id-stream`. The formats are frozen at
+version 1; `vectors/stream/vectors.txt` has their bytes.
 
 A checkpoint says: the author holds this stream, up to this row, with this
 digest. It does not say who wrote each row; who may write is a question for

@@ -419,9 +419,9 @@ every check. The cache holds at most 4096 chains and empties when full.
 ## Streams and checkpoints
 
 Session logs and document changes are streams of rows, chained by digest; an
-author signs a checkpoint over a stream's head instead of every row. Not
-part of the frozen version 1 formats. Why removed keys are only reported is
-in `docs/streams.md`.
+author signs a checkpoint over a stream's head instead of every row. Frozen
+at version 1 (bytes: `vectors/stream/vectors.txt`). On
+removed keys: `docs/streams.md`.
 
 A stream's ID is 16 opaque bytes, typically a resource ID. Rows count from 0.
 

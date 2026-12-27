@@ -127,6 +127,15 @@ class Lines:
         need(not self.unread, f"lines with no check: {sorted(self.unread)}")
 
 
+def refused(read, what):
+    """`read` must fail."""
+    try:
+        read()
+    except Bad:
+        return
+    raise Bad(what)
+
+
 # --- vectors/v1: key logs and grants ---------------------------------------
 
 class Log:
@@ -325,6 +334,11 @@ def check_stream(lines):
         prev = digest("row", cp["str"] + seq.to_bytes(8, "big") + prev + data)
         need(lines.hex(f"row.{seq}.digest") == prev, "row digest")
     need((cp["seq"], cp["head"]) == (2, prev), "the checkpoint covers the last row")
+    later = Envelope(lines.hex("checkpoint.bad-version"), "checkpoint")
+    need(later.body == {**cp, "v": 2}, "bad-version is the checkpoint at version 2, not read")
+    wrong = lines.hex("checkpoint.bad-domain")
+    need(Envelope(wrong, "row").body == env.body, "bad-domain is the checkpoint under row")
+    refused(lambda: Envelope(wrong, "checkpoint"), "bad-domain verifies as a checkpoint")
 
 
 # --- Running ---------------------------------------------------------------
