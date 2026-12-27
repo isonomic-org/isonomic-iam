@@ -11,17 +11,18 @@
 //! A computer keeps the account's log ([`KeyLog`]) and reads it with what
 //! the chain says ([`KeyLog::read`]): how the person signs in ([`SignIn`])
 //! and the computers in the account ([`Computer`]), each trusted or still
-//! waiting on the chain. It writes the entries a computer signs itself:
-//! joining on its wallet's admission ([`KeyLog::join`]) and signing out
+//! waiting on the chain. A computer joins on its wallet's admission
+//! ([`KeyLog::join`]) or on what the email login asks for
+//! ([`KeyLog::grant`], [`KeyLog::asked`]), and signs out
 //! ([`KeyLog::sign_out`]). It approves what the login asks for
 //! ([`KeyLog::approve`]) and objects to it ([`KeyLog::object`]).
 //!
 //! Every statement is typed data, which a key store signs without seeing a
-//! bare digest ([`Signs`]). Not here yet: storing the log, and the email
-//! login's own requests.
+//! bare digest ([`Signs`]). Not here yet: storing the log, and the calls
+//! to the email login.
 
 use id_core::{PublicKey, Timestamp};
-use id_eth::admission::{Admission, Commit, GenesisRecord, Key};
+use id_eth::admission::{Commit, GenesisRecord, Key};
 use id_eth::change::{Objection, DOMAIN_NAME, DOMAIN_VERSION};
 use id_eth::keys::KeySets;
 use id_eth::log::{
@@ -30,6 +31,10 @@ use id_eth::log::{
 };
 use id_eth::Address;
 use std::fmt;
+
+mod join;
+
+pub use join::Newcomer;
 
 type Id = [u8; 32];
 
@@ -92,8 +97,9 @@ pub enum StepError {
     Signing(String),
     /// The computer is not in the account, or is already.
     NotInAccount,
-    /// The admission is for another account, computer or encryption key.
-    NotThisAdmission,
+    /// The admission or the request is for another computer, encryption
+    /// key or login.
+    NotThisJoin,
     /// There is nothing to approve, or to object to, in the entry: it is
     /// no request or admission, or a request that does not ask to apply at
     /// once.
@@ -106,26 +112,13 @@ impl fmt::Display for StepError {
             StepError::Log(e) => write!(f, "{e}"),
             StepError::Signing(why) => write!(f, "signing failed: {why}"),
             StepError::NotInAccount => write!(f, "the computer is not as the account needs"),
-            StepError::NotThisAdmission => write!(f, "the admission is not for this computer"),
+            StepError::NotThisJoin => write!(f, "the join is not this computer's"),
             StepError::NothingToApprove => write!(f, "nothing in the entry to approve"),
         }
     }
 }
 
 impl std::error::Error for StepError {}
-
-/// A computer joining: its device key, its encryption key, the ID of its
-/// next rotation key, and the entry's date.
-pub struct Joining<'a> {
-    /// The computer's device key, which signs the entry.
-    pub device: &'a dyn Signs,
-    /// The encryption key its wallet admitted.
-    pub encryption_key: Vec<u8>,
-    /// The ID of the rotation key it commits to.
-    pub rotation: Id,
-    /// When the entry is written.
-    pub at: Timestamp,
-}
 
 /// An account's log in version 2, from its first record.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -229,48 +222,6 @@ impl KeyLog {
             sign_in_after: (after != sign_in).then_some(after),
             computers,
             replayed,
-        })
-    }
-
-    /// The entry by which a computer the account's wallet admitted adds
-    /// itself and its next rotation key, signed by its device key.
-    ///
-    /// # Errors
-    ///
-    /// [`StepError::NotThisAdmission`] when the admission names another
-    /// computer or encryption key, [`StepError::NotInAccount`] when the
-    /// computer is in it already, and [`StepError::Log`] when the log would
-    /// refuse the entry.
-    pub fn join(
-        &self,
-        (admission, wallet_signature): (Admission, Vec<u8>),
-        joining: &Joining<'_>,
-    ) -> Result<Entry, StepError> {
-        let key = joining.device.public_key();
-        let id = Key::Public(key.clone()).id();
-        if admission.device_key != key || admission.encryption_key != joining.encryption_key {
-            return Err(StepError::NotThisAdmission);
-        }
-        let state = self.end()?;
-        if state.encryption.contains_key(&id) {
-            return Err(StepError::NotInAccount);
-        }
-        let mut body = self.next(&state, joining.at);
-        body.signers.push(Key::Public(key));
-        body.next.push(Commit::Device {
-            fingerprint: joining.rotation,
-            device: id,
-        });
-        body.encryption.push((id, joining.encryption_key.clone()));
-        let computer = self.sign_change(&body, joining.device)?;
-        self.checked(Entry {
-            body,
-            proof: Proof::Admission {
-                admission,
-                wallet_signature,
-                computer,
-                approval: None,
-            },
         })
     }
 
@@ -381,10 +332,7 @@ impl KeyLog {
     }
 
     fn sign_in(&self, state: &State) -> Option<SignIn> {
-        let login = state.keys.next().iter().find_map(|c| match c {
-            Commit::Login(id) => Some(*id),
-            _ => None,
-        })?;
+        let login = login_of(state)?;
         let wallet = self.account.contract.address;
         let at_wallet = self.account.at_wallet && Key::Wallet(wallet).id() == login;
         Some(if at_wallet {
@@ -404,5 +352,13 @@ fn signed(account: &Account, struct_hash: &Id, by: &dyn Signs) -> Result<Signatu
     Ok(Signature {
         key: by.public_key(),
         signature,
+    })
+}
+
+/// The ID of the login that `state` commits to.
+fn login_of(state: &State) -> Option<Id> {
+    state.keys.next().iter().find_map(|c| match c {
+        Commit::Login(id) => Some(*id),
+        _ => None,
     })
 }

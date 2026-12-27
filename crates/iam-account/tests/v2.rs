@@ -4,11 +4,11 @@
 //! An account in version 2 of the format, as a computer holds it.
 #![cfg(feature = "format-v2")]
 
-use iam_account::v2::{Joining, KeyLog, SignIn, Signs, StepError};
+use iam_account::v2::{KeyLog, Newcomer, SignIn, Signs, StepError};
 use id_core::{KeyAlg, PublicKey};
 use id_eth::admission::{Admission, Commit, Contract, GenesisRecord, Key, Kind};
-use id_eth::change::{is_signed_by_key, LoginChange, DOMAIN_NAME, DOMAIN_VERSION};
-use id_eth::log::{Account, ChainView, Entry, LogError, Proof, Request, Seen};
+use id_eth::change::is_signed_by_key;
+use id_eth::log::{Account, ChainView, Entry, LogError, Seen};
 use id_eth::{keccak256, EthKey};
 use p256::ecdsa::signature::hazmat::PrehashSigner;
 use p256::ecdsa::{Signature, SigningKey};
@@ -110,9 +110,9 @@ fn admission(
     (admission, signature)
 }
 
-fn joining(computer: &Seeded, rotation: u8) -> Joining<'_> {
-    Joining {
-        device: computer,
+fn newcomer(computer: &Seeded, rotation: u8) -> Newcomer {
+    Newcomer {
+        device_key: computer.public_key(),
         encryption_key: computer.encryption(),
         rotation: Seeded::new(rotation).id(),
         at: 1_000,
@@ -156,7 +156,7 @@ fn a_computer_the_wallet_admits_joins_and_is_trusted_once_the_chain_says() {
 
     let admitted = admission(&log, &wallet, &two, two.encryption());
     let entry = log
-        .join(admitted.clone(), &joining(&two, 102))
+        .join(admitted.clone(), &newcomer(&two, 102), &two)
         .expect("an entry");
     // A computer in the account approves, but it is the chain's word that
     // counts.
@@ -181,9 +181,9 @@ fn a_computer_the_wallet_admits_joins_and_is_trusted_once_the_chain_says() {
 
     // Not for another encryption key, nor for a computer already in.
     let other = admission(&log, &wallet, &two, one.encryption());
-    let refused = log.join(other, &joining(&two, 102));
-    assert_eq!(refused, Err(StepError::NotThisAdmission));
-    let again = log.join(admitted, &joining(&two, 103));
+    let refused = log.join(other, &newcomer(&two, 102), &two);
+    assert_eq!(refused, Err(StepError::NotThisJoin));
+    let again = log.join(admitted, &newcomer(&two, 103), &two);
     assert_eq!(again, Err(StepError::NotInAccount));
 }
 
@@ -193,7 +193,9 @@ fn a_computer_signs_out_by_its_rotation_key() {
     let mut log = wallets(&wallet);
     let two = Seeded::new(2);
     let admitted = admission(&log, &wallet, &two, two.encryption());
-    let entry = log.join(admitted, &joining(&two, 102)).expect("an entry");
+    let entry = log
+        .join(admitted, &newcomer(&two, 102), &two)
+        .expect("an entry");
     log.push(entry).expect("taken");
     let wrong = log.sign_out(&two.id(), &Seeded::new(103), 2_000);
     assert!(matches!(wrong, Err(StepError::Log(LogError::Entry(1, _)))));
@@ -207,72 +209,97 @@ fn a_computer_signs_out_by_its_rotation_key() {
     assert_eq!(gone, Err(StepError::NotInAccount));
 }
 
-/// The email login, `50`, asks to add the computer `2`, and the computer
-/// `1` objects.
-#[test]
-fn a_computer_objects_to_what_the_login_asks_for() {
-    let login = Seeded::new(50);
+const LOGIN: u8 = 50;
+const NEXT_LOGIN: u8 = 51;
+
+/// A person's account with the email login `50`.
+fn emails() -> KeyLog {
     let contract = Contract {
         chain_id: 4242,
         address: [6; 20],
     };
-    let log = opened(Commit::Login(login.id()), contract, false);
-    assert_eq!(
-        log.read(&()).expect("read").sign_in,
-        Some(SignIn::Login(login.id()))
-    );
-    let two = Seeded::new(2);
-    let state = log.read(&()).expect("read").replayed.state;
-    let (position, prev) = state.keys.head();
-    let mut next = state.keys.next().to_vec();
-    next.retain(|c| !matches!(c, Commit::Login(_)));
-    next.extend([
-        Commit::Login(Seeded::new(51).id()),
-        device(&two, &Seeded::new(102)),
-    ]);
-    let body = id_eth::log::Body {
-        position: position + 1,
-        prev,
-        at: 1_000,
-        signers: [state.keys.signers(), &[Key::Public(two.public_key())]].concat(),
-        next,
-        encryption: vec![(two.id(), two.encryption())],
-        new_implementation: None,
-    };
-    let mut request = Request {
-        counter: 0,
-        deadline: 1 << 40,
-        at_once: false,
-        removed: Vec::new(),
-        added: Some(two.id()),
-        login: Key::Public(login.public_key()),
-        signature: Vec::new(),
-        approval: None,
-    };
-    let asked: LoginChange = request.asks(&body.change(&contract));
-    let separator = contract.separator(DOMAIN_NAME, DOMAIN_VERSION);
-    request.signature = login
-        .sign_typed(&separator, &asked.struct_hash())
-        .expect("signed");
-    let entry = Entry {
-        body,
-        proof: Proof::Request(request),
-    };
-    let mut taken = log.clone();
-    taken.push(entry.clone()).expect("taken");
-    // Until the chain carried it out, the person signs in as before.
-    let view = taken.read(&()).expect("read");
-    assert_eq!(view.sign_in, Some(SignIn::Login(login.id())));
-    let next = Seeded::new(51).id();
+    opened(Commit::Login(Seeded::new(LOGIN).id()), contract, false)
+}
+
+/// What the email login asks for to add the computer `2`, with the
+/// approval of `approver`, and what that computer makes of it.
+fn asked_for_two(log: &KeyLog, approver: Option<u8>) -> (Newcomer, Entry) {
+    let joins = newcomer(&Seeded::new(2), 102);
+    let next = Seeded::new(NEXT_LOGIN).id();
+    let approval = approver.map(|seed| {
+        let by = Seeded::new(seed);
+        log.approve_join(&joins, next, (0, 1 << 40), &by)
+            .expect("approved")
+    });
+    let login: &dyn Signs = &Seeded::new(LOGIN);
+    let granted = log.grant(&joins, (login, next), (0, 1 << 40), approval);
+    let entry = log.asked(&joins, next, granted.expect("granted"));
+    (joins, entry.expect("an entry"))
+}
+
+#[test]
+fn the_email_login_asks_to_add_a_computer_which_waits() {
+    let mut log = emails();
+    let view = log.read(&()).expect("read");
+    let login = Seeded::new(LOGIN).id();
+    assert_eq!(view.sign_in, Some(SignIn::Login(login)));
+    let (two, entry) = asked_for_two(&log, None);
+    log.push(entry).expect("taken");
+    // Until the chain carried it out, the person signs in as before and
+    // the new computer reads nothing.
+    let view = log.read(&()).expect("read");
+    assert_eq!(view.sign_in, Some(SignIn::Login(login)));
+    let next = Seeded::new(NEXT_LOGIN).id();
     assert_eq!(view.sign_in_after, Some(Some(SignIn::Login(next))));
+    let waiting = view.computers.iter().find(|c| c.id == two.id());
+    assert_eq!(waiting.map(|c| c.trusted), Some(false));
+    assert!(trust(&log, &took_all(&log)).iter().all(|(_, t)| *t));
+}
+
+#[test]
+fn only_the_login_asks_and_only_for_the_computer_that_joins() {
+    let log = emails();
+    let joins = newcomer(&Seeded::new(2), 102);
+    let next = Seeded::new(NEXT_LOGIN).id();
+    let other: &dyn Signs = &Seeded::new(52);
+    let refused = log.grant(&joins, (other, next), (0, 1 << 40), None);
+    assert_eq!(refused, Err(StepError::NotThisJoin));
+    let login: &dyn Signs = &Seeded::new(LOGIN);
+    // Nor at once on a stranger's approval.
+    let stranger = Seeded::new(9);
+    let approval = log.approve_join(&joins, next, (0, 1 << 40), &stranger);
+    let forged = log.grant(&joins, (login, next), (0, 1 << 40), approval.ok());
+    assert!(matches!(forged, Err(StepError::Log(_))), "{forged:?}");
+    let request = log.grant(&joins, (login, next), (0, 1 << 40), None);
+    let request = request.expect("granted");
+    let three = newcomer(&Seeded::new(3), 103);
+    let not_three = log.asked(&three, next, request.clone());
+    assert_eq!(not_three, Err(StepError::NotThisJoin));
+    // Read as handing the login on to another key, it is not what the
+    // login signed.
+    let elsewhere = log.asked(&joins, Seeded::new(53).id(), request);
+    assert!(matches!(elsewhere, Err(StepError::Log(_))), "{elsewhere:?}");
+}
+
+#[test]
+fn a_computer_approves_what_the_login_asks_for_at_once() {
+    let mut log = emails();
+    let (_, entry) = asked_for_two(&log, Some(1));
+    log.push(entry).expect("taken");
+    let view = log.read(&()).expect("read");
+    assert_eq!(view.replayed.state.keys.head().0, 1);
+}
+
+#[test]
+fn a_computer_objects_to_what_the_login_asks_for() {
+    let log = emails();
+    let (_, entry) = asked_for_two(&log, None);
     // It waits, so there is nothing to approve, but a computer may object.
     let one = Seeded::new(1);
-    assert_eq!(
-        log.approve(entry.clone(), &one),
-        Err(StepError::NothingToApprove)
-    );
+    let nothing = log.approve(entry.clone(), &one);
+    assert_eq!(nothing, Err(StepError::NothingToApprove));
     let (objection, signature) = log.object(&entry, &one).expect("objected");
     assert_eq!(objection.counter, 0);
-    let digest = objection.digest(&contract);
+    let digest = objection.digest(&log.account().contract);
     assert!(is_signed_by_key(&digest, &one.public_key(), &signature));
 }
