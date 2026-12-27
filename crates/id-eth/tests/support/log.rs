@@ -7,10 +7,9 @@ use super::computer::Computer;
 use id_eth::admission::{Commit, Contract, GenesisRecord, Key, Kind};
 use id_eth::keys::KeySets;
 use id_eth::log::{
-    first_key_digest, replay, Account, Body, Entry, Genesis, LogError, OnChain, Proof, Replayed,
-    Request, Seen, Signature,
+    first_key_digest, replay, Account, Body, ChainView, Entry, Genesis, LogError, OnChain, Proof,
+    Replayed, Request, Seen, Signature,
 };
-use std::collections::BTreeMap;
 
 pub const CHAIN: u64 = 4242;
 pub const ADMISSIONS: Contract = Contract {
@@ -181,10 +180,16 @@ impl Log {
         }
     }
 
-    /// What the chain says of the entry at `index`, and of no other.
-    pub fn seen(&self, index: usize, seen: Seen) -> BTreeMap<[u8; 32], Seen> {
-        let head = self.entries[index].body.head(&self.account);
-        BTreeMap::from([(head, seen)])
+    /// The chain as it holds the entries at `took`, the last of them its
+    /// head, and what it says of each.
+    pub fn chain(&self, took: &[(usize, Seen)]) -> ChainView {
+        let mut chain = ChainView::default();
+        for &(index, seen) in took {
+            let body = &self.entries[index].body;
+            chain.head = (body.position, body.head(&self.account));
+            chain.seen.insert(chain.head.1, seen);
+        }
+        chain
     }
 
     pub fn push(&mut self, entry: Entry) -> &mut Self {

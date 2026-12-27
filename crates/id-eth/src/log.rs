@@ -241,6 +241,9 @@ pub enum LogError {
     Genesis(Option<RecordError>),
     /// The entry at this index of the log, from 0, is refused.
     Entry(usize, EntryError),
+    /// The log does not hold the head the account holds now: it is behind
+    /// the chain, or a recovery set it back.
+    NotOnChain,
 }
 
 impl fmt::Display for LogError {
@@ -250,6 +253,7 @@ impl fmt::Display for LogError {
             LogError::Genesis(None) => write!(f, "the first computer's encryption key"),
             LogError::Entry(n, EntryError::Change(e)) => write!(f, "log entry {n}: {e}"),
             LogError::Entry(n, e) => write!(f, "log entry {n}: {e:?}"),
+            LogError::NotOnChain => write!(f, "the log is not the one the chain holds"),
         }
     }
 }
@@ -267,10 +271,14 @@ pub struct Seen {
     pub carried_out: bool,
 }
 
-/// What the chain says of the entry with a head, or `None` where it did not
-/// take it (yet). An entry is known by its head, as a recovery that sets the
-/// log back puts two entries at one position.
+/// What the chain says of the account.
 pub trait OnChain {
+    /// The position and the head the account holds now, or `None` where it
+    /// is not known.
+    fn head(&self) -> Option<(u64, Id)>;
+    /// What the chain says of the entry with `head`, or `None` where it did
+    /// not take it. An entry is known by its head, as a recovery that sets
+    /// the log back puts two entries at one position.
     fn seen(&self, head: &Id) -> Option<Seen>;
 }
 
@@ -278,15 +286,31 @@ pub trait OnChain {
 /// number may then be skipped, an admission that a removal ended is not
 /// seen, and no entry the chain must vouch for is trusted.
 impl OnChain for () {
+    fn head(&self) -> Option<(u64, Id)> {
+        None
+    }
+
     fn seen(&self, _: &Id) -> Option<Seen> {
         None
     }
 }
 
-/// What a reader of the account contract gathered, by head.
-impl OnChain for BTreeMap<Id, Seen> {
+/// What a reader of the account contract gathered: the head it holds now,
+/// and what it said of each entry it took, by head, also of entries a
+/// recovery has since set back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChainView {
+    pub head: (u64, Id),
+    pub seen: BTreeMap<Id, Seen>,
+}
+
+impl OnChain for ChainView {
+    fn head(&self) -> Option<(u64, Id)> {
+        Some(self.head)
+    }
+
     fn seen(&self, head: &Id) -> Option<Seen> {
-        self.get(head).copied()
+        self.seen.get(head).copied()
     }
 }
 
@@ -374,6 +398,12 @@ pub fn replay(
         log.take(entry, (index, chain), &account.admissions)
             .map_err(|e| LogError::Entry(index, e))?;
     }
+    if let Some((position, head)) = chain.head() {
+        let at = usize::try_from(position).ok();
+        if at.and_then(|at| log.heads.get(at)) != Some(&head) {
+            return Err(LogError::NotOnChain);
+        }
+    }
     Ok(log)
 }
 
@@ -404,7 +434,13 @@ impl Replayed {
             return Err(EntryError::Expired);
         }
         let added = self.state.added(body, &entry.proof)?;
-        let seen = chain.seen(&body.head(self.state.keys.account()));
+        // An entry past the chain's head is not on it, whatever the chain
+        // once said of an entry with its head; one at or before it is on
+        // the chain's branch once the log is ([`LogError::NotOnChain`]).
+        let on_chain = chain.head().is_some_and(|(at, _)| body.position <= at);
+        let seen = chain
+            .seen(&body.head(self.state.keys.account()))
+            .filter(|_| on_chain);
         let mut keys = self.state.keys.clone();
         if let Some(seen) = seen {
             keys.admissions_from(seen.admissions_from);

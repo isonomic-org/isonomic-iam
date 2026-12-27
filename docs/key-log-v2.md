@@ -71,4 +71,9 @@ its number with no entry in the log), and whether an entry that waited was
 carried out. Read offline, a request number may be skipped and an admission
 that a removal ended is not seen.
 
+The reader also gives the head the account holds now (`ChainView`). The log
+must hold it at its position: a log behind the chain, or on a branch a
+recovery set back, is refused. An entry past that position is not on the
+chain, whatever the chain once said of an entry with its head.
+
 `crates/id-eth/tests/vectors/log.txt` pins the digests of a three-entry log.

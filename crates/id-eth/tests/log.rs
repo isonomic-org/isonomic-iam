@@ -12,7 +12,6 @@ use computer::Computer;
 use id_eth::keys::ChangeError;
 use id_eth::log::{first_key_digest, is_encryption_key, Body, EntryError, LogError, Proof, Seen};
 use logs::*;
-use std::collections::BTreeMap;
 
 /// The last entry of `log`, changed by `edit` and signed again as before.
 fn edited(mut log: Log, edit: impl FnOnce(&mut Body)) -> Log {
@@ -51,10 +50,17 @@ fn a_log_replays_to_the_keys_its_entries_name() {
     // entry's date, by which its deadline was met, is its author's own.
     let one = Computer::new(1).id();
     assert_eq!(replayed.trusted().into_keys().collect::<Vec<_>>(), [one]);
-    let chain: BTreeMap<_, _> = (0..3).flat_map(|i| log.seen(i, Seen::default())).collect();
-    let on_chain = log.replay_with(&chain).expect("a good log");
+    let all: Vec<_> = (0..3).map(|i| (i, Seen::default())).collect();
+    let on_chain = log.replay_with(&log.chain(&all)).expect("a good log");
     assert!(on_chain.unconfirmed.is_empty());
     assert_eq!(on_chain.settled, on_chain.state);
+    // A log may be ahead of the chain, but what is past it is not trusted.
+    let ahead = log.replay_with(&log.chain(&all[..1])).expect("a good log");
+    assert_eq!(ahead.unconfirmed, [1]);
+    let behind = log.chain(&all);
+    let mut short = three();
+    short.entries.pop();
+    assert_eq!(short.replay_with(&behind), Err(LogError::NotOnChain));
     // The computer that left takes its encryption key with it.
     let named_keys = &replayed.state.encryption;
     let named: Vec<_> = named_keys.keys().copied().collect();

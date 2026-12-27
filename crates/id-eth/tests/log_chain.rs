@@ -97,7 +97,7 @@ fn a_request_number_is_skipped_only_where_the_chain_used_it() {
             requests_from,
             ..Seen::default()
         };
-        skipped.seen(0, seen)
+        skipped.chain(&[(0, seen)])
     };
     assert!(skipped.replay_with(&chain(3)).is_ok());
     let counter = LogError::Entry(0, EntryError::Change(ChangeError::RequestCounter));
@@ -134,6 +134,12 @@ fn a_recovery_key_sets_the_log_back() {
     assert_eq!(replayed.state.keys.head().0, 2);
     let named: Vec<_> = replayed.state.encryption.keys().copied().collect();
     assert_eq!(named, [Computer::new(1).id()]);
+    // Once the chain took the recovery, the branch it set back is not the
+    // account's, though the chain once took each of its entries.
+    let took: Vec<_> = (0..4).map(|i| (i, Seen::default())).collect();
+    let chain = log.chain(&took);
+    assert!(log.replay_with(&chain).is_ok());
+    assert_eq!(three().replay_with(&chain), Err(LogError::NotOnChain));
     // What follows follows the recovery, not the entries it replaced.
     let mut on = log.next(&[], None);
     on.at = 5_000;
@@ -175,8 +181,10 @@ fn a_computer_the_wallet_admits_brings_the_encryption_key_it_signed() {
             body,
         };
         log.push(entry);
-        let chain = seen.map(|seen| log.seen(0, seen)).unwrap_or_default();
-        log.replay_with(&chain)
+        match seen {
+            Some(seen) => log.replay_with(&log.chain(&[(0, seen)])),
+            None => log.replay(),
+        }
     };
     let admit = |key, seen| admit_by(key, (ADMISSIONS, 1 << 40), seen);
     let offline = None;
