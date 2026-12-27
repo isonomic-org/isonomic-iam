@@ -1,5 +1,12 @@
 # Progress
 
+## 27 Dec 2026, streams and checkpoints frozen
+
+- The row chain and the checkpoint are frozen at version 1, with their
+  bytes in `crates/id-stream/tests/vectors/streams.txt`: three rows' data
+  digests and heads, a signed checkpoint and its ID, and two checkpoints
+  to refuse.
+
 ## 27 Dec 2026, what a backup request signs, and how far ahead a date may be
 
 - `id_core::backup::Request`: a computer's signed request to the backup
