@@ -13,17 +13,16 @@
 //!
 //! The two identities share no key. Were the computer's key in both, one
 //! signature would speak for either, and the account would learn which
-//! local identity the computer had. So the account's keys, the rotation
-//! keys it commits to and its encryption keys are all checked against the
-//! local identity's.
+//! local identity the computer had. So every key either log has ever
+//! named, signing, rotation or encryption, is checked against the other's.
 //!
 //! A local identity that is to *become* the account, with its own ID,
-//! signs in instead ([`Account::sign_in_with_email`],
-//! [`Account::connect_wallet`]).
+//! signs in instead ([`crate::Account::sign_in_with_email`],
+//! [`crate::Account::connect_wallet`]).
 
-use crate::{Account, AccountError, AccountState};
-use id_core::log::State;
-use id_core::{Digest, PublicKey};
+use crate::{AccountError, AccountState};
+use id_core::log::{Entry, Log, LogError, Op};
+use id_core::{from_cbor, Digest, PublicKey};
 use std::collections::BTreeSet;
 
 /// What a computer holds once it joined an account from its local
@@ -59,8 +58,7 @@ impl AccountState {
         if self.account.kind().is_account() {
             return Err(AccountError::NotLocal);
         }
-        let (local, joined) = (self.log.state(), account.log.state());
-        check(&self.account, local, &account.account, joined, device_key)?;
+        check(&self, &account, device_key)?;
         Ok(JoinedFromLocal {
             account,
             kept: self,
@@ -69,38 +67,58 @@ impl AccountState {
 }
 
 fn check(
-    local: &Account,
-    local_log: &State,
-    account: &Account,
-    log: &State,
+    local: &AccountState,
+    account: &AccountState,
     device_key: &PublicKey,
 ) -> Result<(), AccountError> {
-    if !account.kind().is_account() {
+    if !account.account.kind().is_account() {
         return Err(AccountError::NotSignedIn);
     }
-    local.same_identity(local_log)?;
-    account.same_identity(log)?;
-    if account.id() == local.id() {
+    local.account.same_identity(local.log.state())?;
+    account.account.same_identity(account.log.state())?;
+    if account.account.id() == local.account.id() {
         return Err(AccountError::SameIdentity);
     }
-    if !log.keys.contains_key(device_key) {
+    if !account.log.state().keys.contains_key(device_key) {
         return Err(AccountError::NotADevice);
     }
-    let shared = !fingerprints(local_log).is_disjoint(&fingerprints(log))
-        || !encryption_keys(local_log).is_disjoint(&encryption_keys(log));
-    if shared {
+    if !ever(&local.log)?.is_disjoint(&ever(&account.log)?) {
         return Err(AccountError::SharedWithLocal);
     }
     Ok(())
 }
 
-/// The fingerprints of a log's signing keys and of the rotation keys it
-/// commits to.
-fn fingerprints(state: &State) -> BTreeSet<Digest> {
-    let keys = state.keys.keys().map(PublicKey::fingerprint);
-    keys.chain(state.next.iter().map(|c| c.key)).collect()
+/// A key a log has ever named.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Named {
+    /// A signing or rotation key, by fingerprint.
+    Key(Digest),
+    /// An encryption key, as written.
+    Encryption(Vec<u8>),
 }
 
-fn encryption_keys(state: &State) -> BTreeSet<&[u8]> {
-    state.keys.values().flatten().map(Vec::as_slice).collect()
+/// Every key `log` has named in any entry: the keys that signed, those
+/// added or removed with their encryption keys, and the rotation keys
+/// committed to. A key long gone from one log still links the two.
+fn ever(log: &Log) -> Result<BTreeSet<Named>, AccountError> {
+    let mut named = BTreeSet::new();
+    for (n, signed) in (0u64..).zip(log.entries()) {
+        let entry: Entry =
+            from_cbor(signed.payload()).map_err(|_| AccountError::Log(LogError::Malformed(n)))?;
+        named.insert(Named::Key(signed.signer().fingerprint()));
+        named.extend(entry.next.iter().map(|c| Named::Key(c.key)));
+        for op in entry.ops {
+            match op {
+                Op::AddKey { key, enc } => {
+                    named.insert(Named::Key(key.fingerprint()));
+                    named.extend(enc.map(|e| Named::Encryption(e.into_vec())));
+                }
+                Op::RemoveKey(key) => {
+                    named.insert(Named::Key(key.fingerprint()));
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(named)
 }

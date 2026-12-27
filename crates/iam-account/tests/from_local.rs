@@ -130,3 +130,19 @@ fn the_local_identitys_key_in_the_account_is_refused() {
     let refused = local.join_from_local(account, &device).err();
     assert_eq!(refused, Some(AccountError::SharedWithLocal));
 }
+
+#[test]
+fn a_key_the_local_identity_once_had_is_refused_too() {
+    let (mut p, base) = email_state();
+    let mut local = Person::new();
+    let old = local.log.state().keys.keys().next().expect("a key").clone();
+    let newer = key(&local.store, "newer").public_key();
+    local.append(vec![Op::add(newer), Op::RemoveKey(old.clone())]);
+    assert!(!local.log.state().keys.contains_key(&old));
+    let kept = local.state(local.local());
+    let device = new_key(&p, "joined");
+    p.append(vec![Op::add(device.clone())]);
+    let account = account_with(&mut p, &base, Op::add(old));
+    let refused = kept.join_from_local(account, &device).err();
+    assert_eq!(refused, Some(AccountError::SharedWithLocal));
+}
