@@ -408,6 +408,7 @@ dependencies = [
  "id-core",
  "id-eth",
  "id-keys",
+ "p256",
  "serde",
  "serde_bytes",
 ]

@@ -65,6 +65,16 @@ fn errors() -> Vec<(AccountError, &'static str, &'static str)> {
             "other_identity",
         ),
         (
+            AccountError::SameIdentity,
+            "the account is this identity, which signs in instead",
+            "same_identity",
+        ),
+        (
+            AccountError::SharedWithLocal,
+            "the account has a key of the local identity beside it",
+            "key_shared_with_local",
+        ),
+        (
             AccountError::NotADevice,
             "not a device key of the account",
             "not_a_device",
@@ -211,6 +221,8 @@ fn variant(e: &AccountError) -> (&'static str, Option<u64>) {
         AccountError::StillBound => ("StillBound", None),
         AccountError::WalletIsAccount => ("WalletIsAccount", None),
         AccountError::OtherIdentity => ("OtherIdentity", None),
+        AccountError::SameIdentity => ("SameIdentity", None),
+        AccountError::SharedWithLocal => ("SharedWithLocal", None),
         AccountError::NotADevice => ("NotADevice", None),
         AccountError::NeedsKitOrApproval => ("NeedsKitOrApproval", None),
         AccountError::NotManaged => ("NotManaged", None),
@@ -224,7 +236,7 @@ fn variant(e: &AccountError) -> (&'static str, Option<u64>) {
     }
 }
 
-const VARIANTS: usize = 21;
+const VARIANTS: usize = 23;
 
 fn position(e: &LogError) -> Option<u64> {
     match e {
