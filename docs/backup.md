@@ -51,6 +51,28 @@ what it follows is dated as far ahead already (`clock::ahead`). One entry
 dated years ahead would otherwise stop every later one, as entries never go
 back in time.
 
+## A key log the service holds
+
+A service cannot confirm a key change itself, so `id_core::log::HeldLog`
+keeps what it applied, what it holds and a branch that forked, and says
+what each offer led to (`Outcome`, or `OfferError` with nothing changed):
+
+- A continuation is applied when a current computer brings it (the caller
+  checked its request), or when a recovery key signed its last entry.
+- An entry under a device's rotation key that takes out a signing key is
+  held until a second current computer brings it: not the one that brought
+  it first, nor one it takes out. An entry under a recovery key after it
+  settles it. At most `MAX_HELD` (8) wait.
+- A log that parts from the applied one is a fork. The first branch is
+  kept and nothing moves until an entry under a recovery key arrives. On a
+  branch where the applied log has none since they parted, it replaces the
+  log; on the applied log, the fork ends.
+- An entry dated too far ahead (`clock::ahead`) is refused.
+
+`to_bytes` and `from_bytes` store it; `from_bytes` verifies everything
+again. `crates/id-core/tests/vectors/held.txt` has entries and offers with
+what each must lead to.
+
 ## Opening a backup without a computer
 
 A recovery kit derives three values for its backup, each

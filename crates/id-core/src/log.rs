@@ -20,8 +20,8 @@
 //!   stolen device cannot lock the owner's kit out.
 //!
 //! Anyone handed the log can verify all of it offline with [`replay`]. A
-//! [`Directory`] remembers what it has accepted and refuses a log that is
-//! not a continuation of it.
+//! [`Directory`] refuses a log that does not continue what it accepted; a
+//! [`HeldLog`] is how a service holds a log it cannot confirm.
 
 use crate::{from_cbor, to_cbor, Digest, Error, PrincipalId, PublicKey, Signed, Signer, Timestamp};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -35,14 +35,17 @@ pub use error::LogError;
 mod directory;
 pub use directory::Directory;
 
+mod held;
+pub use held::{Fork, Held, HeldLog, OfferError, Outcome, MAX_HELD};
+
 /// The signing and hashing domain of log entries.
 pub const DOMAIN: &str = "log";
 /// The only entry version this crate reads and writes.
 pub const VERSION: u8 = 1;
 /// The longest log [`replay`] accepts.
 pub const MAX_ENTRIES: usize = 4096;
-/// How many entries at the end of the longest log only a recovery key may
-/// sign, so that the recovery kit always has room to act.
+/// Entries at the end of the longest log only a recovery key may sign,
+/// so the recovery kit always has room to act.
 pub const RECOVERY_ENTRIES: usize = 64;
 /// The first position only a recovery key may sign at.
 const FIRST_RECOVERY_ENTRY: u64 = (MAX_ENTRIES - RECOVERY_ENTRIES) as u64;
@@ -274,7 +277,7 @@ pub struct State {
     /// a device in. Only a person has any, and an entry signed by a recovery
     /// key ends them all, except those it binds itself.
     pub owners: BTreeSet<String>,
-    /// The digest of the latest entry. This is what gets anchored later.
+    /// The latest entry's digest, which gets anchored.
     pub head: Digest,
     pub seq: u64,
     pub at: Timestamp,
@@ -419,7 +422,7 @@ impl State {
     }
 }
 
-/// Verifies a whole log from its first entry, with nothing but the log.
+/// Verifies a whole log from its first entry, with only the log.
 pub fn replay(log: &[Signed], checks: &[&dyn BindingCheck]) -> Result<State, LogError> {
     let (first, rest) = log.split_first().ok_or(LogError::Empty)?;
     if log.len() > MAX_ENTRIES {
@@ -458,7 +461,6 @@ impl Log {
         signer: &dyn Signer,
     ) -> Result<Self, LogError> {
         let mut nonce = [0u8; 16];
-        // The system generator failing is not a state this library can run in.
         SystemRandom::new()
             .fill(&mut nonce)
             .expect("system random generator");

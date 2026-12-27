@@ -1,5 +1,13 @@
 # Progress
 
+## 27 Dec 2026, a key log as a backup service holds it
+
+- `id_core::log::HeldLog`: applies what a current computer brings, holds an
+  entry that takes a computer out until a second computer brings it, keeps
+  a fork frozen until a recovery key settles it, and refuses entries dated
+  too far ahead. Offers and outcomes are in
+  `crates/id-core/tests/vectors/held.txt`.
+
 ## 27 Dec 2026, what a backup request signs, and how far ahead a date may be
 
 - `id_core::backup::Request`: a computer's signed request to the backup
