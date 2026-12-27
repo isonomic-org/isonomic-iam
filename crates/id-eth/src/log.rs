@@ -34,6 +34,7 @@ use crate::keys::{ChangeError, KeySets, KeySignature, Timing};
 use crate::Address;
 use id_core::{PublicKey, Timestamp};
 use p256::ecdsa::VerifyingKey;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -59,7 +60,7 @@ type Id = [u8; 32];
 /// Where an account's log starts: its first record, and the encryption key
 /// of the computer that signed it with that computer's signature over it
 /// ([`FirstKey`]). A wallet that signed the record has none.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Genesis {
     pub record: GenesisRecord,
     pub encryption: Option<(Vec<u8>, Vec<u8>)>,
@@ -93,11 +94,12 @@ impl FirstKey<'_> {
 }
 
 /// What the keys are after an entry, and when it was written.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Body {
     /// The entry's position in the log, from 1.
     pub position: u64,
     /// The digest of the entry before it, or the account's genesis.
+    #[serde(with = "serde_bytes")]
     pub prev: Id,
     /// When the author says it was written. Never goes backwards.
     pub at: Timestamp,
@@ -156,9 +158,10 @@ impl Body {
 }
 
 /// A P-256 key's signature, `r` then `s`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signature {
     pub key: PublicKey,
+    #[serde(with = "serde_bytes")]
     pub signature: Vec<u8>,
 }
 
@@ -172,7 +175,7 @@ impl Signature {
 }
 
 /// What the login asked for, but the change itself, which is the entry's.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub counter: u64,
     pub deadline: Timestamp,
@@ -182,6 +185,7 @@ pub struct Request {
     /// The email login's key or the wallet.
     pub login: Key,
     /// The login's signature over the request.
+    #[serde(with = "serde_bytes")]
     pub signature: Vec<u8>,
     /// A computer's signature over the same request.
     pub approval: Option<Signature>,
@@ -214,7 +218,7 @@ impl Request {
 }
 
 /// Who let an entry in.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Proof {
     /// A computer's rotation key, or a recovery key, signed its statement.
     Rotation(Signature),
@@ -222,6 +226,7 @@ pub enum Proof {
     /// signed the statement that adds it.
     Admission {
         admission: Admission,
+        #[serde(with = "serde_bytes")]
         wallet_signature: Vec<u8>,
         computer: Signature,
         approval: Option<Signature>,
@@ -231,7 +236,7 @@ pub enum Proof {
 }
 
 /// One entry of the log.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub body: Body,
     pub proof: Proof,
@@ -293,7 +298,7 @@ pub struct State {
 
 /// An account the log is of: its contract, whether it is a wallet's own
 /// address, and the contract that takes its wallet's admissions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
     pub contract: Contract,
     pub at_wallet: bool,

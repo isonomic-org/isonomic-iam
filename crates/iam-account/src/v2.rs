@@ -18,8 +18,9 @@
 //! ([`KeyLog::approve`]) and objects to it ([`KeyLog::object`]).
 //!
 //! Every statement is typed data, which a key store signs without seeing a
-//! bare digest ([`Signs`]). Not here yet: storing the log, and the calls
-//! to the email login.
+//! bare digest ([`Signs`]). A computer stores the log as bytes
+//! ([`KeyLog::save`]) and reads it back checked ([`KeyLog::load`]). Not
+//! here yet: the calls to the email login.
 
 use id_core::{PublicKey, Timestamp};
 use id_eth::admission::{Commit, GenesisRecord, Key};
@@ -33,6 +34,9 @@ use id_eth::Address;
 use std::fmt;
 
 mod join;
+mod saved;
+
+pub use saved::{LoadError, SAVED_VERSION};
 
 pub use join::Newcomer;
 
@@ -169,6 +173,12 @@ impl KeyLog {
         };
         log.replay(&())?;
         Ok(log)
+    }
+
+    /// Where the log starts.
+    #[must_use]
+    pub fn genesis(&self) -> &Genesis {
+        &self.genesis
     }
 
     /// The entries, from the first.

@@ -17,6 +17,7 @@ use crate::{keccak256, Address, EthKey};
 use id_core::{KeyAlg, PublicKey, Timestamp};
 use ring::rand::SystemRandom;
 use ring::{agreement, digest};
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// The name in the typed-data domain.
@@ -55,12 +56,12 @@ pub(crate) fn is_p256(key: &PublicKey) -> bool {
 }
 
 /// A key as version 2 of the format writes it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Key {
     /// A computer's key or a recovery key.
     Public(PublicKey),
     /// A wallet's, known by its address.
-    Wallet(Address),
+    Wallet(#[serde(with = "serde_bytes")] Address),
 }
 
 impl Key {
@@ -88,9 +89,10 @@ impl Key {
 
 /// A contract, and the chain it is on: the one that takes admissions, or an
 /// account.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Contract {
     pub chain_id: u64,
+    #[serde(with = "serde_bytes")]
     pub address: Address,
 }
 
@@ -120,18 +122,22 @@ impl Contract {
 ///
 /// It does not name the rotation key the computer brings: the computer's own
 /// key signs for that.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Admission {
     /// The account's address. A wallet account is at its wallet's address
     /// today, but the two are separate fields so that they can part.
+    #[serde(with = "serde_bytes")]
     pub account: Address,
     /// The wallet that signs.
+    #[serde(with = "serde_bytes")]
     pub wallet: Address,
     /// The account's [`GenesisRecord::genesis`].
+    #[serde(with = "serde_bytes")]
     pub genesis: [u8; 32],
     /// The computer's device key.
     pub device_key: PublicKey,
     /// The computer's encryption key: a scheme byte, then the key.
+    #[serde(with = "serde_bytes")]
     pub encryption_key: Vec<u8>,
     /// The account's next admission number, from 0 without a gap.
     pub sequence: u64,
@@ -252,27 +258,29 @@ impl EthKey {
 }
 
 /// Whose account it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Kind {
     Person,
     /// An agent, and the account that owns it.
-    Agent(Address),
+    Agent(#[serde(with = "serde_bytes")] Address),
     /// An app, and the account that owns it.
-    App(Address),
+    App(#[serde(with = "serde_bytes")] Address),
 }
 
 /// A key an account commits to before it is used, by its [`Key::id`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Commit {
     /// The next rotation key of the computer whose device key has the ID
     /// `device`.
     Device {
+        #[serde(with = "serde_bytes")]
         fingerprint: [u8; 32],
+        #[serde(with = "serde_bytes")]
         device: [u8; 32],
     },
-    Recovery([u8; 32]),
+    Recovery(#[serde(with = "serde_bytes")] [u8; 32]),
     /// A wallet or the email login: it can bring a computer in.
-    Login([u8; 32]),
+    Login(#[serde(with = "serde_bytes")] [u8; 32]),
 }
 
 impl Commit {
@@ -334,12 +342,13 @@ impl std::error::Error for RecordError {}
 
 /// The first record of an account. Its hash is the account's identity on
 /// the chain.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct GenesisRecord {
     pub kind: Kind,
     /// The key that signs the record.
     pub signer: Key,
     pub next: Vec<Commit>,
+    #[serde(with = "serde_bytes")]
     pub nonce: [u8; 16],
 }
 
