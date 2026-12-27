@@ -223,12 +223,14 @@ impl Move {
     }
 
     /// Whether the contract can take the move with `signature`, as for
-    /// [`Admission::is_signed`]: a wallet, two genesis values that are not
-    /// zero and differ, and the wallet's own signature. The number, the
-    /// deadline and the account's genesis now are the chain's to check.
+    /// [`Admission::is_signed`]: an account at its wallet's own address (the
+    /// only kind the contract opens), two genesis values that are not zero
+    /// and differ, and the wallet's own signature. The number, the deadline
+    /// and the account's genesis now are the chain's to check.
     #[must_use]
     pub fn is_signed(&self, contract: &Contract, signature: &[u8]) -> bool {
         self.wallet != [0; 20]
+            && self.account == self.wallet
             && ![self.genesis, self.new_genesis].contains(&[0; 32])
             && self.genesis != self.new_genesis
             && is_signed_by_wallet(&self.digest(contract), &self.wallet, signature)

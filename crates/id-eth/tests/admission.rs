@@ -273,12 +273,22 @@ fn a_move_is_signed_by_the_wallet_and_names_a_new_record() {
         ..to
     };
     let wallet = EthKey::from_seed(&[7; 32]);
-    for (other, good) in [(to, true), (unchanged, false), (zero, false)] {
-        let by_wallet = Move {
-            wallet: wallet.address(),
-            account: wallet.address(),
-            ..other
-        };
+    let own = |other: Move| Move {
+        wallet: wallet.address(),
+        account: wallet.address(),
+        ..other
+    };
+    let elsewhere = Move {
+        account: [1; 20],
+        ..own(to)
+    };
+    let cases = [
+        (own(to), true),
+        (own(unchanged), false),
+        (own(zero), false),
+        (elsewhere, false),
+    ];
+    for (by_wallet, good) in cases {
         let signature = wallet.sign_move(&by_wallet, &contract);
         assert_eq!(by_wallet.is_signed(&contract, &signature), good);
     }
