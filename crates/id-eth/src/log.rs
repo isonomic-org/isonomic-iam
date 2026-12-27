@@ -26,9 +26,9 @@
 //! [`Replayed::settled`] holds the keys from before the first, and
 //! [`Replayed::trusted`] the encryption keys to trust.
 
-use crate::abi::{array, number, right, Word};
+use crate::abi::{array, number, right, type_hash, Word};
 use crate::admission::{Admission, Commit, Contract, GenesisRecord, Key, RecordError};
-use crate::change::{KeyChange, LoginChange};
+use crate::change::{KeyChange, LoginChange, DOMAIN_NAME, DOMAIN_VERSION};
 use crate::keccak256;
 use crate::keys::{ChangeError, KeySets, KeySignature, Timing};
 use crate::Address;
@@ -45,8 +45,7 @@ pub use chain::{ChainView, OnChain, Seen};
 /// The domain an entry's digest is taken under.
 pub const ENTRY_DOMAIN: &[u8] = b"isonomic-iam/v2/entry\0";
 
-/// The domain under which the first computer signs its encryption key.
-pub const FIRST_KEY_DOMAIN: &[u8] = b"isonomic-iam/v2/first-encryption-key\0";
+const FIRST_KEY_TYPE: &str = "FirstKey(bytes32 genesis,bytes encryptionKey)";
 
 /// The length of an encryption key: a scheme byte, then an uncompressed
 /// P-256 point.
@@ -59,18 +58,38 @@ type Id = [u8; 32];
 
 /// Where an account's log starts: its first record, and the encryption key
 /// of the computer that signed it with that computer's signature over it
-/// ([`first_key_digest`]). A wallet that signed the record has none.
+/// ([`FirstKey`]). A wallet that signed the record has none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Genesis {
     pub record: GenesisRecord,
     pub encryption: Option<(Vec<u8>, Vec<u8>)>,
 }
 
-/// What the first computer signs to name its encryption key: the digest of
-/// the account's genesis and the key.
-#[must_use]
-pub fn first_key_digest(genesis: &Id, key: &[u8]) -> Id {
-    keccak256(&[FIRST_KEY_DOMAIN, genesis, &keccak256(&[key])])
+/// What the first computer signs, in the account's typed-data domain, to
+/// name its encryption key.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FirstKey<'a> {
+    /// The account's genesis.
+    pub genesis: Id,
+    pub encryption_key: &'a [u8],
+}
+
+impl FirstKey<'_> {
+    /// The struct hash it is signed by, as for [`KeyChange::struct_hash`].
+    #[must_use]
+    pub fn struct_hash(&self) -> Id {
+        keccak256(&[
+            &type_hash(&[FIRST_KEY_TYPE]),
+            &self.genesis,
+            &keccak256(&[self.encryption_key]),
+        ])
+    }
+
+    /// What the computer signs for `account`.
+    #[must_use]
+    pub fn digest(&self, account: &Contract) -> Id {
+        account.typed_data(DOMAIN_NAME, DOMAIN_VERSION, &self.struct_hash())
+    }
 }
 
 /// What the keys are after an entry, and when it was written.
@@ -327,7 +346,11 @@ pub fn replay(
     match (&genesis.record.signer, &genesis.encryption) {
         (Key::Public(key), Some((enc, signature))) => {
             let by = KeySignature { key, signature };
-            if !is_encryption_key(enc) || !by.signs(&first_key_digest(&keys.genesis(), enc)) {
+            let first = FirstKey {
+                genesis: keys.genesis(),
+                encryption_key: enc,
+            };
+            if !is_encryption_key(enc) || !by.signs(&first.digest(&account.contract)) {
                 return Err(LogError::Genesis(None));
             }
             encryption.insert(genesis.record.signer.id(), enc.clone());

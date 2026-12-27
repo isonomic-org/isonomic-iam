@@ -11,7 +11,7 @@
 //! [`Hold`]. What a change
 //! may do is the contract's to check, and nothing here does.
 
-use crate::abi::{array, number, right, type_hash, Word};
+use crate::abi::{array, number, right, type_hash};
 use crate::admission::{Commit, Contract, Key};
 use crate::{keccak256, recover_hash_strict, Address, EthKey};
 use id_core::{KeyAlg, PublicKey, Timestamp};
@@ -49,7 +49,10 @@ pub struct KeyChange {
 }
 
 impl KeyChange {
-    fn hash(&self) -> Word {
+    /// The struct hash it is signed by, under the account's domain
+    /// (`Contract::separator` with [`DOMAIN_NAME`] and [`DOMAIN_VERSION`]).
+    #[must_use]
+    pub fn struct_hash(&self) -> [u8; 32] {
         let key_type = type_hash(&[KEY_TYPE]);
         let keys = self.signers_after.iter().map(|key| {
             let (scheme, bytes) = key.parts();
@@ -74,7 +77,7 @@ impl KeyChange {
     /// computer a wallet admitted. An open request is known by it too.
     #[must_use]
     pub fn digest(&self, account: &Contract) -> [u8; 32] {
-        account.typed_data(DOMAIN_NAME, DOMAIN_VERSION, &self.hash())
+        account.typed_data(DOMAIN_NAME, DOMAIN_VERSION, &self.struct_hash())
     }
 }
 
@@ -98,17 +101,22 @@ impl LoginChange {
     /// What the login signs, and a computer that approves.
     #[must_use]
     pub fn digest(&self, account: &Contract) -> [u8; 32] {
+        account.typed_data(DOMAIN_NAME, DOMAIN_VERSION, &self.struct_hash())
+    }
+
+    /// The struct hash it is signed by, as for [`KeyChange::struct_hash`].
+    #[must_use]
+    pub fn struct_hash(&self) -> [u8; 32] {
         let types = [LOGIN_CHANGE_TYPE, COMMIT_TYPE, KEY_TYPE, KEY_CHANGE_TYPE];
-        let body = keccak256(&[
+        keccak256(&[
             &type_hash(&types),
             &number(self.counter),
             &number(self.deadline),
             &number(self.at_once.into()),
             &array(self.removed.iter().copied()),
             &self.added.unwrap_or_default(),
-            &self.change.hash(),
-        ]);
-        account.typed_data(DOMAIN_NAME, DOMAIN_VERSION, &body)
+            &self.change.struct_hash(),
+        ])
     }
 }
 
@@ -125,12 +133,17 @@ impl Objection {
     /// What the computer signs.
     #[must_use]
     pub fn digest(&self, account: &Contract) -> [u8; 32] {
-        let body = keccak256(&[
+        account.typed_data(DOMAIN_NAME, DOMAIN_VERSION, &self.struct_hash())
+    }
+
+    /// The struct hash it is signed by, as for [`KeyChange::struct_hash`].
+    #[must_use]
+    pub fn struct_hash(&self) -> [u8; 32] {
+        keccak256(&[
             &type_hash(&[OBJECTION_TYPE]),
             &number(self.counter),
             &self.change_digest,
-        ]);
-        account.typed_data(DOMAIN_NAME, DOMAIN_VERSION, &body)
+        ])
     }
 }
 
