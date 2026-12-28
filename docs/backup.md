@@ -150,15 +150,19 @@ DHKEM(P-256), as its encryption key in the key log is a P-256 key that
 can stay in its secure chip; a root is sealed to with DHKEM(X25519). A
 computer of the account signs the list (domain `backup-wraps`). A root's
 sealing key is in the list only with the signature of the computer that
-recorded it (domain `backup-wraps-root`).
+recorded it for that backup (domain `backup-wraps-root`). Each list has a
+generation, one more than the list it replaces.
 
 A reader refuses a list its writer's key is not in the key log for, and
 keeps a root only if a computer that is established in the account
 recorded it, so a computer that has just joined cannot add a way in;
 it drops the root's wrap with it. A service or a computer that already
-keeps a list takes the next one with `Account::read_after`, which refuses
-a list of an earlier key, and one from a computer on probation that adds,
-changes or drops the root or the wrap to it. Such a computer writes a list
-again with `Wraps::rewrite`, which keeps both as they are. Lists are checked against the key log as it is when they are read,
-so a list is written again before its writer leaves the account.
+keeps a list takes the next one with `Account::read_after`. It takes a
+list of a later generation and no earlier key, or the same list again; one
+that seals only to computers in the key log; and, from a computer on
+probation, only one that keeps the root and the wrap to it as they are and,
+while there is a root, the same key. Such a computer writes a list again
+with `Wraps::rewrite`, which keeps both and counts the next generation.
+Lists are checked against the key log as it is when they are read, so a
+list is written again before its writer leaves the account.
 Examples: `crates/id-core/tests/vectors/backup-wraps.txt`.
