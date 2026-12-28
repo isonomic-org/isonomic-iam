@@ -9,7 +9,10 @@
 //! the key log (DHKEM(P-256)), or a root (DHKEM(X25519)) that an
 //! established computer recorded. The computer that writes the list signs
 //! it under [`id_core::backup::WRAPS`]; the one that records a root signs
-//! that under [`id_core::backup::WRAPS_ROOT`]. Each wrap is HPKE in base
+//! that under [`id_core::backup::WRAPS_ROOT`], naming the backup, so a
+//! record holds for one backup only. Each list has a generation, later
+//! than the list it replaces by at most [`MAX_GAP`], so an earlier list
+//! can't be put back and none can skip to the last. Each wrap is HPKE in base
 //! mode, with the info `isonomic-iam/v1/backup-wraps` and, as associated
 //! data, the backup's name and key number:
 //! `len(name) ‖ name ‖ key number`, both numbers 8 bytes big-endian.
@@ -29,8 +32,12 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use zeroize::Zeroizing;
 
-/// The only version of the list.
-pub const VERSION: u8 = 1;
+/// The only version of the list. Version 1, with no generation and root
+/// records that did not name the backup, is no longer read.
+pub const VERSION: u8 = 2;
+/// The most generations a list may move on from the one it follows, so a
+/// reader that missed some catches up, but none can reach the last.
+pub const MAX_GAP: u64 = 1 << 16;
 /// The longest backup name, in bytes.
 pub const MAX_NAME: usize = 255;
 /// The scheme byte of a P-256 encryption key in the key log.
@@ -85,14 +92,15 @@ pub struct RootRecord {
 }
 
 impl RootRecord {
-    /// The record of `root`, key number `number`, signed by `by`.
+    /// The record of `root`, key number `number`, for the backup `backup`,
+    /// signed by `by`.
     ///
     /// # Errors
     ///
     /// When `by` does not sign.
-    pub fn new(number: u64, root: &Root, by: &dyn Signer) -> Result<Self, Error> {
+    pub fn new(backup: &str, number: u64, root: &Root, by: &dyn Signer) -> Result<Self, Error> {
         let public = root_public(root);
-        let signature = by.sign(&frame(WRAPS_ROOT, &said(number, &public)?))?;
+        let signature = by.sign(&frame(WRAPS_ROOT, &said(backup, number, &public)?))?;
         Ok(RootRecord {
             number,
             public,
@@ -101,15 +109,16 @@ impl RootRecord {
         })
     }
 
-    fn holds(&self) -> bool {
-        said(self.number, &self.public)
+    /// Whether its signature holds for the backup `backup`.
+    fn holds(&self, backup: &str) -> bool {
+        said(backup, self.number, &self.public)
             .is_ok_and(|said| self.by.verify(WRAPS_ROOT, &said, &self.signature).is_ok())
     }
 }
 
 /// What a root record's signer signs.
-fn said(number: u64, public: &[u8; 32]) -> Result<Vec<u8>, Error> {
-    to_cbor(&(number, serde_bytes::Bytes::new(public)))
+fn said(backup: &str, number: u64, public: &[u8; 32]) -> Result<Vec<u8>, Error> {
+    to_cbor(&(backup, number, serde_bytes::Bytes::new(public)))
 }
 
 fn root_public(root: &Root) -> [u8; 32] {
@@ -136,8 +145,11 @@ pub enum WrapsError {
     NotTheAccounts,
     /// It is the list of another backup.
     OtherBackup,
-    /// It is of an earlier key than the list it follows.
+    /// It is of an earlier key or generation than the list it follows, or
+    /// of the same generation but not the same list.
     Older,
+    /// It seals to a computer that is not in the account's key log.
+    Outsider,
     /// A computer that is not established changed the recorded root, or
     /// the wrap to it.
     RootChanged,
@@ -153,7 +165,8 @@ impl fmt::Display for WrapsError {
             WrapsError::Malformed => "the list of wraps is malformed",
             WrapsError::NotTheAccounts => "the list of wraps is not the account's",
             WrapsError::OtherBackup => "the list of wraps is another backup's",
-            WrapsError::Older => "the list of wraps is of an earlier key",
+            WrapsError::Older => "the list of wraps is older than the one it follows",
+            WrapsError::Outsider => "the list of wraps seals to a computer outside the account",
             WrapsError::RootChanged => "a computer on probation changed the root",
             WrapsError::BadKey => "a party has no key to seal to",
             WrapsError::Signing => "the list of wraps could not be signed",
@@ -174,6 +187,10 @@ pub struct Wraps {
     /// The backup key's number.
     #[serde(rename = "key")]
     pub key: u64,
+    /// Later than the generation of the list it replaces, by at most
+    /// [`MAX_GAP`].
+    #[serde(rename = "g")]
+    pub generation: u64,
     /// The root the account's computers seal to, if one is recorded. The
     /// list then holds exactly one wrap to it.
     #[serde(rename = "root")]
@@ -183,9 +200,9 @@ pub struct Wraps {
 }
 
 impl Wraps {
-    /// The list for key number `key` of the backup `backup`, sealing
-    /// `backup_key` to each computer of `to` and to `root`, if one is
-    /// given, signed by `by`.
+    /// The list for key number `key` of the backup `backup`, of generation
+    /// `generation`, sealing `backup_key` to each computer of `to` and to
+    /// `root`, if one is given, signed by `by`.
     ///
     /// # Errors
     ///
@@ -193,7 +210,7 @@ impl Wraps {
     /// [`WrapsError::Malformed`] when the name is too long or a party is
     /// named twice.
     pub fn write(
-        (backup, key): (&str, u64),
+        (backup, key, generation): (&str, u64, u64),
         backup_key: &[u8],
         (to, root): (&[To<'_>], Option<RootRecord>),
         by: &dyn Signer,
@@ -207,19 +224,21 @@ impl Wraps {
             version: VERSION,
             backup: backup.to_owned(),
             key,
+            generation,
             root,
             to: seal_all(computers.chain(root_key), &aad, backup_key)?,
         };
         list.signed(by)
     }
 
-    /// The same list written again by `by`, sealing `backup_key` afresh to
-    /// each computer of `to` and keeping the root and the wrap to it as
-    /// they are, as a computer on probation does.
+    /// The same list as its next generation, written by `by`, sealing
+    /// `backup_key` afresh to each computer of `to` and keeping the root
+    /// and the wrap to it as they are, as a computer on probation does.
     ///
     /// # Errors
     ///
-    /// As [`Wraps::write`].
+    /// As [`Wraps::write`]; [`WrapsError::Malformed`] past the last
+    /// generation.
     pub fn rewrite(
         &self,
         backup_key: &[u8],
@@ -231,6 +250,10 @@ impl Wraps {
         wraps.extend(self.root_wrap().cloned());
         let list = Wraps {
             to: wraps,
+            generation: self
+                .generation
+                .checked_add(1)
+                .ok_or(WrapsError::Malformed)?,
             ..self.clone()
         };
         list.signed(by)
@@ -277,6 +300,23 @@ impl Wraps {
                 .any(|key| key.fingerprint() == fingerprint),
             Opener::Root(_) => true,
         })
+    }
+
+    /// Whether it may follow `previous`: of a later generation, by at most
+    /// [`MAX_GAP`], and no earlier key, or `previous` itself, however a
+    /// reader kept its root.
+    fn follows(&self, previous: &Wraps) -> bool {
+        let gap = self.generation.checked_sub(previous.generation);
+        let next = gap.is_some_and(|gap| (1..=MAX_GAP).contains(&gap));
+        let same = self.clone().without_root() == previous.clone().without_root();
+        (next && self.key >= previous.key) || same
+    }
+
+    /// Whether it keeps the root of `previous`, and the wrap to it, as they
+    /// are, which holds only for the same key while there is a root.
+    fn keeps_root_of(&self, previous: &Wraps) -> bool {
+        let same_key = self.key == previous.key || previous.root.is_none();
+        same_key && self.root == previous.root && self.root_wrap() == previous.root_wrap()
     }
 
     /// The wrap to the recorded root, if there is one.
@@ -340,28 +380,33 @@ impl Account<'_> {
             return Err(WrapsError::OtherBackup);
         }
         let kept = list.root.as_ref().is_some_and(|root| {
-            root.holds() && self.is_member(&root.by) && (self.established)(&root.by)
+            root.holds(backup) && self.is_member(&root.by) && (self.established)(&root.by)
         });
         Ok(if kept { list } else { list.without_root() })
     }
 
     /// The list `signed` holds as the one that follows `previous`, which
-    /// a service or a computer already kept for the same backup. It may
-    /// not go back to an earlier key. A computer on probation may write it,
-    /// but not add, change or drop the root or the wrap to it.
+    /// a service or a computer already kept for the same backup. It goes
+    /// to a later generation, or is `previous` itself, never to an earlier
+    /// key, and seals only to computers in the key log. A computer on
+    /// probation may write it, but not add, change or drop the root or the
+    /// wrap to it, nor, while there is a root, move to another key.
     ///
     /// # Errors
     ///
-    /// As [`Account::read`]; [`WrapsError::Older`] for an earlier key, and
-    /// [`WrapsError::RootChanged`] when a computer that is not established
-    /// changed the root.
+    /// As [`Account::read`]; [`WrapsError::Older`] for an earlier list,
+    /// [`WrapsError::Outsider`] for one sealing to a computer outside the
+    /// account, and [`WrapsError::RootChanged`] when a computer that is not
+    /// established changed the root.
     pub fn read_after(&self, signed: &Signed, previous: &Wraps) -> Result<Wraps, WrapsError> {
         let list = self.read(signed, &previous.backup)?;
-        if list.key < previous.key {
+        if !list.follows(previous) {
             return Err(WrapsError::Older);
         }
-        let same_root = list.root == previous.root && list.root_wrap() == previous.root_wrap();
-        if same_root || (self.established)(signed.signer()) {
+        if !list.only_for(self.state) {
+            return Err(WrapsError::Outsider);
+        }
+        if list.keeps_root_of(previous) || (self.established)(signed.signer()) {
             Ok(list)
         } else {
             Err(WrapsError::RootChanged)

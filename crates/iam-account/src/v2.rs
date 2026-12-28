@@ -222,6 +222,36 @@ impl KeyLog {
         Ok(self)
     }
 
+    /// The log without the first entry `chain` closed unapplied, as a
+    /// computer objected or it lapsed, nor any after it, which rest on it,
+    /// so that its keys leave the log's end. How many entries it dropped:
+    /// none where the chain took one of those after it and did not close it.
+    ///
+    /// # Errors
+    ///
+    /// When the shorter log is not the one the chain holds; the log is
+    /// then unchanged.
+    pub fn drop_closed(&mut self, chain: &impl OnChain) -> Result<usize, LogError> {
+        let contract = &self.account.contract;
+        let seen = |entry: &Entry| chain.seen(&entry.body.head(contract));
+        let closed = |entry: &Entry| seen(entry).is_some_and(|seen| seen.closed);
+        let Some(first) = self.entries.iter().position(closed) else {
+            return Ok(0);
+        };
+        if self.entries[first + 1..]
+            .iter()
+            .any(|e| seen(e).is_some_and(|s| !s.closed))
+        {
+            return Ok(0);
+        }
+        let dropped = self.entries.split_off(first);
+        if let Err(e) = self.replay(chain) {
+            self.entries.extend(dropped);
+            return Err(e);
+        }
+        Ok(dropped.len())
+    }
+
     /// The account as the log and `chain` say (`()` offline).
     ///
     /// # Errors

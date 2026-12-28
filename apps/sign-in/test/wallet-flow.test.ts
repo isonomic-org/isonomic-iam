@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { recoverSigner } from "../src/admission.ts";
 import { TEXT } from "../src/messages.ts";
+import { FakeComputer } from "./fakes/computer.ts";
 import { FakeWallet } from "./fakes/wallet.ts";
 import { waitFor } from "./support.ts";
 import {
@@ -166,7 +167,7 @@ describe("wallet sign-in", () => {
     assert.equal(w.relay.submitted.length, 1);
   });
 
-  it("hands nothing over again once too near the admission's deadline", async () => {
+  it("stops, warning, once a lost admission's number is used", async () => {
     w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
     w.relay.loseNextAnswer = true;
     await open();
@@ -178,10 +179,76 @@ describe("wallet sign-in", () => {
     click("approve");
     await until("problem");
     assert.equal(alert(), TEXT.request.expired);
-    // The first may have been taken: the person is told so.
     assert.equal(field("key-warning"), TEXT.keyMayBeIn);
     assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
     assert.equal(w.privy.verifyCalls.length, 0);
+  });
+
+  it("hands nothing over again once too near the admission's deadline", async () => {
+    w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
+    w.relay.failNextSubmit = "unavailable";
+    await open();
+    await signInByWallet();
+    click("approve");
+    await waitFor(() => assert.equal(alert(), TEXT.unavailable));
+    // The account shows it is not in, but the request is near its end.
+    w.clock.now += 550;
+    click("approve");
+    await until("problem");
+    assert.equal(alert(), TEXT.request.expired);
+    // It was handed over once and may still land: the person is told so.
+    assert.equal(field("key-warning"), TEXT.keyMayBeIn);
+    assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
+    assert.equal(w.privy.verifyCalls.length, 0);
+  });
+
+  it("keeps warning when a fresh admission is refused after a lost one", async () => {
+    w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
+    w.relay.failNextSubmit = "unavailable";
+    await open(
+      FakeComputer.link(w.computer.verificationUriComplete, await w.computer.request(w.clock.now + 1800)),
+    );
+    await signInByWallet();
+    click("approve");
+    await waitFor(() => assert.equal(alert(), TEXT.unavailable));
+    // Near the first one's deadline a new one is signed for the same
+    // number, and the relay refuses it: the first may have landed.
+    w.clock.now += 550;
+    w.relay.failNextSubmit = "refused";
+    click("approve");
+    await waitFor(() => assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 2));
+    // The page still says the key may be in, and no other account is offered.
+    await waitFor(() => assert.ok(w.root.textContent.includes(TEXT.alreadyAdmitted)));
+    assert.equal(w.root.querySelector('input[name="account"]'), null);
+    assert.equal(w.privy.verifyCalls.length, 0);
+  });
+
+  it("frees the account when the lost admission itself is refused", async () => {
+    const other = "0x00000000000000000000000000000000000000b2";
+    w.relay.byWallet.set(w.wallet.address, [walletAccount(), walletAccount(other, 7n)]);
+    w.relay.failNextSubmit = "unavailable";
+    await open();
+    await signInByWallet();
+    click("approve");
+    await waitFor(() => assert.equal(alert(), TEXT.unavailable));
+    // Handed over again, it is refused: it is not in, so the page offers
+    // the accounts again instead of handing the same one over and over.
+    w.relay.failNextSubmit = "refused";
+    click("approve");
+    await waitFor(() => assert.notEqual(w.root.querySelector('input[name="account"]'), null));
+    assert.equal(w.relay.submitted.length, 0);
+  });
+
+  it("says nothing of the key when a first admission arrives too late", async () => {
+    w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
+    w.relay.failNextSubmit = "expired";
+    await open();
+    await signInByWallet();
+    click("approve");
+    await until("problem");
+    assert.equal(alert(), TEXT.request.expired);
+    assert.equal(field("key-warning"), undefined);
+    assert.equal(w.relay.submitted.length, 0);
   });
 
   it("nothing can be pressed or changed while the wallet is asked", async () => {
