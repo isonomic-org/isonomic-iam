@@ -1,6 +1,6 @@
 # Status
 
-Updated 23 Dec 2026.
+Updated 28 Dec 2026.
 
 ## Summary
 
@@ -10,14 +10,38 @@ Version 1 has been frozen since 15 Nov 2026.
 verified chains, the Ethereum binding, the Mac key store (tested on the Intel
 Mac), the recovery kit, signed approvals for "ask first", owners' consents to
 moving an agent, streams with signed checkpoints, the account crate's first
-part, and the sign-in page. The log refuses to grow past its longest
-replayable length and refuses keys of the wrong length. Fifteen fuzz targets
-run for a few seconds each in CI. No issue is open in this repository.
+part, email
+sign-in (`iam-email-login`, with a test service), wallet sign-in against a
+local chain (`id_eth::wallet`, `wallet-login-test`, the sign-in page), the
+typed-data admission the account contracts take (`id_eth::admission`), and
+the backup service's side: domains, the signed request and the key log a
+service holds (`docs/backup.md`). Fifteen fuzz targets run for a few seconds
+each in CI.
+
+**Version 2 of the key log**, in step with the account contracts, is built
+behind the feature `format-v2` (`docs/key-log-v2.md`): the log's replay,
+its check against the chain, the account's key log on a computer, joining
+by email, and saving it. No app uses it yet.
 
 **Open.**
 
 - **A full security review** of accounts, sign-in and the key log, before
   launch.
+- **Opening a backup with no computer left**, by the owner wallet's
+  signature (`id-backup`), and a new computer saving to a backup service on
+  its own admission: pull requests #132 and #133, for #106.
+- **What waits on the chain** in version 2, and objecting to it: #131.
+- **The wallet relay.** The sign-in page hands admissions to a relay
+  (`docs/sign-in.md`). The relay is built in isonomic-chain; a hosted one
+  for the test chain is not up yet.
+- **The account crate, part 2**: the account's address on the chain, the
+  operations that create it and its key-change statements.
+- **Not decided:** the account factory, so no smart-account address is bound.
+- **The email login's key in version 2.** No real email account is made
+  before the log names that key and the entries it may sign, and taking an
+  email account out of the email login waits for it too.
+- **The held key log's review points**, #120 to #125. #120 is needed
+  before real accounts.
 - **isonomic-sdk**: the request for `permission_denied` and
   `approval_required` wire errors (isonomic-sdk #23, merged) is accepted and
   scheduled after that repository's version 1.
@@ -27,27 +51,6 @@ run for a few seconds each in CI. No issue is open in this repository.
   `b16468e` since isonomic-capsule #139 and isonomic-harness #119. Answer
   their questions; do not change the frozen formats to suit them without
   `needs-master`.
-- **Not decided:** the account factory, so no smart-account address is bound.
-- **Version 2 formats, proposed.** The account-address identifier, the
-  genesis record, wallet keys, P-256 recovery keys, the key-change statement,
-  new domains, organisations and per-device rotation keys are written up as
-  exact bytes in `docs/spec-v2.md` with draft vectors under
-  `vectors/v2-draft/`, on the branch `iam2-spec-v2`. It changes no code and
-  waits for the owner's approval with `needs-master`.
-- **The managed key in version 2, proposed** on the branch
-  `iam12-managed-key-spec`: how the log names the email login's key, and the
-  entries it may sign. It is being agreed with the contracts. No real email
-  account is made before it is in, and taking an email account out of the
-  managed login waits for it too.
-- **A wallet's admission.** Today a wallet signs a text (`docs/wallet-join.md`,
-  a draft). The account contracts take typed data instead, one signature for
-  the log and the chain. The code is on the branches `feat/admission-format`
-  and `feat/sign-in-admission` (#86), and waits for the agreed rules.
-- **The relay** the sign-in page talks to (`docs/sign-in.md`) is not built.
-- **The account crate, part 2.** The account's address on the chain, the
-  operations that create it and the key-change statements need the
-  contracts' shared bindings. This public repository cannot build against
-  `isonomic-contracts` while that repository is private.
 
 What a new computer needs, who may sign what and what a lost computer can do
 are in `docs/accounts.md` and `docs/security-model.md`.
