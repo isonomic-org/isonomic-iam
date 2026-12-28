@@ -9,7 +9,8 @@ Version 1 has been frozen since 15 Nov 2026.
 **Done.** Key-log identities, grants, the check function with a cache of
 verified chains, the Ethereum binding, the Mac key store (tested on the Intel
 Mac), the recovery kit, signed approvals for "ask first", owners' consents to
-moving an agent, streams with signed checkpoints, the account crate, email
+moving an agent, streams with signed checkpoints, the account crate's first
+part, email
 sign-in (`iam-email-login`, with a test service), wallet sign-in against a
 local chain (`id_eth::wallet`, `wallet-login-test`, the sign-in page), the
 typed-data admission the account contracts take (`id_eth::admission`), and
@@ -33,6 +34,12 @@ by email, and saving it. No app uses it yet.
 - **The wallet relay.** The sign-in page hands admissions to a relay
   (`docs/sign-in.md`). The relay is built in isonomic-chain; a hosted one
   for the test chain is not up yet.
+- **The account crate, part 2**: the account's address on the chain, the
+  operations that create it and its key-change statements.
+- **Not decided:** the account factory, so no smart-account address is bound.
+- **The email login's key in version 2.** No real email account is made
+  before the log names that key and the entries it may sign, and taking an
+  email account out of the email login waits for it too.
 - **The held key log's review points**, #120 to #125. #120 is needed
   before real accounts.
 - **isonomic-sdk**: the request for `permission_denied` and
