@@ -166,7 +166,7 @@ describe("wallet sign-in", () => {
     assert.equal(w.relay.submitted.length, 1);
   });
 
-  it("takes a lost admission as in once the account moved past its number", async () => {
+  it("stops, warning, once a lost admission's number is used", async () => {
     w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
     w.relay.loseNextAnswer = true;
     await open();
@@ -176,9 +176,11 @@ describe("wallet sign-in", () => {
     // Within the relay's margin of the deadline, ten minutes on.
     w.clock.now += 550;
     click("approve");
-    await until("go-back");
+    await until("problem");
+    assert.equal(alert(), TEXT.request.expired);
+    assert.equal(field("key-warning"), TEXT.keyMayBeIn);
     assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
-    assert.equal(w.relay.submitted.length, 1);
+    assert.equal(w.privy.verifyCalls.length, 0);
   });
 
   it("hands nothing over again once too near the admission's deadline", async () => {

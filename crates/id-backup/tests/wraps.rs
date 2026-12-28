@@ -107,7 +107,7 @@ fn lists(w: &World) -> Vec<(&'static str, Signed)> {
     let good = written(w, &w.a, Some(record(w, &w.a)));
     let read = read_list(w, &good).expect("read");
     let mut later = read.clone();
-    later.version = 2;
+    later.version = 3;
     let mut twice = read.clone();
     twice.to.push(read.to[0].clone());
     let mut changed = read.clone();
@@ -336,6 +336,26 @@ fn a_list_follows_only_an_earlier_one_of_the_account() {
     let two = account.read(&two, BACKUP.0).expect("read");
     let back = written_as(&w, (BACKUP.0, 1, 4), &w.a, None);
     assert_eq!(account.read_after(&back, &two), Err(WrapsError::Older));
+    // Nor one that skips ahead, so none can take the last generation.
+    let ahead = written_as(&w, (BACKUP.0, 1, u64::MAX), &w.a, None);
+    assert_eq!(
+        account.read_after(&ahead, &previous),
+        Err(WrapsError::Older)
+    );
+    let last = account.read(&ahead, BACKUP.0).expect("read");
+    let past = last.rewrite(&BACKUP_KEY, &computers(&log), &w.a);
+    assert_eq!(past, Err(WrapsError::Malformed));
+    // The same list is the same, also once its root's recorder is
+    // established and the root is kept where it was dropped before.
+    let by_b = written(&w, &w.a, Some(record(&w, &w.b)));
+    let dropped = account.read(&by_b, BACKUP.0).expect("read");
+    let both = |key: &PublicKey| *key == w.a.public_key() || *key == w.b.public_key();
+    let later = Account {
+        state: &log,
+        established: &both,
+    };
+    let kept = later.read_after(&by_b, &dropped).expect("the same list");
+    assert!(kept.root.is_some());
     // A list that still seals to a computer gone from the log is refused.
     let without_b = state(&[&w.a]);
     let after_removal = Account {

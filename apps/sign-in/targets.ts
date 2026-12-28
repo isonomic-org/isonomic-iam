@@ -44,7 +44,7 @@ function local(host: string): boolean {
 function hostedHttps(url: string): boolean {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === "https:" && !local(parsed.host);
+    return parsed.protocol === "https:" && !local(parsed.hostname);
   } catch {
     return false;
   }

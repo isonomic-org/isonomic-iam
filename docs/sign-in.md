@@ -190,9 +190,9 @@ the fee. The page uses two of its calls (`src/relay.ts`):
   answers `410` then, even for one it took before. So the page hands
   nothing over within 90 seconds of it (`DEADLINE_MARGIN_SECONDS`). For one
   whose answer was lost, it reads the account again: if its number moved
-  on, it takes the admission as in and goes on to approve; if not, it asks
-  for a new signature for the same number, so only one of the two can land,
-  while the request has the time. A first admission the relay answers
+  on, or the account is not listed, it stops and says the key may be in; if
+  not, it asks for a new signature for the same number, so only one of the
+  two can land, while the request has the time. A first admission the relay answers
   `410` for is not in, and the page says only that the request ended.
 
 Tests run the page's client against a stand-in that answers as the relay

@@ -462,17 +462,14 @@ export class SignInPage {
 
   /** Gets the wallet's signature admitting the computer's key, checks who
    * signed, and hands it to the relay. After a lost answer the same one is
-   * handed again or, once near its deadline, taken as in if the account
-   * moved past its number, else one is signed afresh for that number, so
-   * only one lands. False when too near the request's end to hand over. */
+   * handed again or, once near its deadline, one is signed afresh for that
+   * number, so only one lands, if the account shows that number free.
+   * False when too near the request's end to hand over. */
   private async admit(who: Extract<SignedIn, { method: "wallet" }>): Promise<boolean> {
     const late = (deadline: bigint) => deadline < BigInt(this.d.now() + DEADLINE_MARGIN_SECONDS);
     const lost = this.handed;
     const stale = !!lost && late(lost.signed.admission.deadline);
-    if (stale && (await this.numberUsed(who, lost.signed.admission))) {
-      lost.taken = true;
-      return true;
-    }
+    if (stale && (await this.numberUsed(who, lost.signed.admission))) return false;
     if ((!lost || stale) && late(this.deadline())) return false;
     const signed = lost && !stale ? lost.signed : await this.sign(who);
     if (this.expired() || late(signed.admission.deadline)) return false;
@@ -493,7 +490,8 @@ export class SignInPage {
     return true;
   }
 
-  /** Whether the account is past `a`'s number: it, or another, is in. */
+  /** Whether `a`'s number may be used, by it or another: the account is
+   * past it, or not listed. */
   private async numberUsed(who: Extract<SignedIn, { method: "wallet" }>, a: Admission): Promise<boolean> {
     const now = await this.d.relay.accounts(who.wallet);
     return now.find((c) => c.account === a.account)?.nextSequence !== a.sequence;

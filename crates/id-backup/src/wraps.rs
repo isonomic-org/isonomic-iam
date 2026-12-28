@@ -10,8 +10,9 @@
 //! established computer recorded. The computer that writes the list signs
 //! it under [`id_core::backup::WRAPS`]; the one that records a root signs
 //! that under [`id_core::backup::WRAPS_ROOT`], naming the backup, so a
-//! record holds for one backup only. Each list has a generation, one more
-//! than the list it replaces, so an earlier list can't be put back. Each wrap is HPKE in base
+//! record holds for one backup only. Each list has a generation, exactly
+//! one more than the list it replaces, so an earlier list can't be put
+//! back and none can skip ahead. Each wrap is HPKE in base
 //! mode, with the info `isonomic-iam/v1/backup-wraps` and, as associated
 //! data, the backup's name and key number:
 //! `len(name) ‖ name ‖ key number`, both numbers 8 bytes big-endian.
@@ -31,8 +32,9 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use zeroize::Zeroizing;
 
-/// The only version of the list.
-pub const VERSION: u8 = 1;
+/// The only version of the list. Version 1, with no generation and root
+/// records that did not name the backup, is no longer read.
+pub const VERSION: u8 = 2;
 /// The longest backup name, in bytes.
 pub const MAX_NAME: usize = 255;
 /// The scheme byte of a P-256 encryption key in the key log.
@@ -182,7 +184,7 @@ pub struct Wraps {
     /// The backup key's number.
     #[serde(rename = "key")]
     pub key: u64,
-    /// One more than the generation of the list it replaces.
+    /// Exactly one more than the generation of the list it replaces.
     #[serde(rename = "g")]
     pub generation: u64,
     /// The root the account's computers seal to, if one is recorded. The
@@ -231,7 +233,8 @@ impl Wraps {
     ///
     /// # Errors
     ///
-    /// As [`Wraps::write`].
+    /// As [`Wraps::write`]; [`WrapsError::Malformed`] past the last
+    /// generation.
     pub fn rewrite(
         &self,
         backup_key: &[u8],
@@ -243,7 +246,10 @@ impl Wraps {
         wraps.extend(self.root_wrap().cloned());
         let list = Wraps {
             to: wraps,
-            generation: self.generation + 1,
+            generation: self
+                .generation
+                .checked_add(1)
+                .ok_or(WrapsError::Malformed)?,
             ..self.clone()
         };
         list.signed(by)
@@ -292,11 +298,12 @@ impl Wraps {
         })
     }
 
-    /// Whether it may follow `previous`: of a later generation and no
-    /// earlier key, or `previous` itself.
+    /// Whether it may follow `previous`: of the next generation and no
+    /// earlier key, or `previous` itself, however a reader kept its root.
     fn follows(&self, previous: &Wraps) -> bool {
-        let later = self.generation > previous.generation && self.key >= previous.key;
-        later || self == previous
+        let next = previous.generation.checked_add(1) == Some(self.generation);
+        let same = self.clone().without_root() == previous.clone().without_root();
+        (next && self.key >= previous.key) || same
     }
 
     /// Whether it keeps the root of `previous`, and the wrap to it, as they

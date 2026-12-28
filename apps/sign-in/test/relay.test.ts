@@ -128,6 +128,8 @@ describe("the test chain's settings", () => {
     assert.equal(config.passkeyDomain, undefined);
     const passkeys = targetConfig(base, "test-chain", { ...hosts, passkeyDomain: "example" });
     assert.equal(passkeys.passkeyDomain, "example");
+    const port = targetConfig(base, "test-chain", { ...hosts, relayUrl: "https://relay.example:8443" });
+    assert.equal(port.relayUrl, "https://relay.example:8443");
   });
 
   it("need the page's own host and the relay's address", () => {
@@ -145,6 +147,7 @@ describe("the test chain's settings", () => {
       { ...hosts, relayUrl: "http://relay.example" },
       { ...hosts, relayUrl: "https://127.0.0.1:8545" },
       { ...hosts, relayUrl: "https://localhost" },
+      { ...hosts, relayUrl: "https://[::1]:8443" },
     ]) {
       assert.throws(() => targetConfig(base, "test-chain", bad), ConfigError);
     }
