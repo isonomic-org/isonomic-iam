@@ -413,7 +413,10 @@ describe("the relay over HTTP", () => {
       chainId: 3n,
       contract: account,
     };
-    await new HttpRelay("https://relay.test", reply(202, {}, seen)).submit({ admission, signature: "0xab" });
+    await new HttpRelay("https://relay.test", reply(200, { taken: true }, seen)).submit({
+      admission,
+      signature: "0xab",
+    });
     const sent = JSON.parse(String(seen[0]!.init!.body));
     assert.equal(seen[0]!.url, "https://relay.test/v1/admissions");
     assert.equal(sent.signature, "0xab");

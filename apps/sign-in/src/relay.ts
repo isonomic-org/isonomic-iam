@@ -1,9 +1,9 @@
 // Copyright 2026 Anud Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Where a signed admission goes. The relay that puts it on the chain is
-// separate work; this page needs only the two calls below. The HTTP paths
-// are provisional and change with the relay.
+// Where a signed admission goes: the admission relay of isonomic-chain
+// (its docs/admission-relay.md), which puts it on the chain and pays the
+// fee. This page needs two of its calls.
 
 import { hexToBytes } from "@noble/hashes/utils.js";
 import { type Address, isAddress, normalizeAddress } from "./address.ts";
@@ -76,11 +76,14 @@ export class HttpRelay implements Relay {
   }
 
   async submit(signed: SignedAdmission): Promise<void> {
-    await this.send("/v1/admissions", {
+    const res = await this.send("/v1/admissions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ typed_data: typedData(signed.admission), signature: signed.signature }),
     });
+    // Only `taken` says it is on the chain; any other answer says nothing.
+    const body = (await res.json().catch(() => null)) as { taken?: unknown } | null;
+    if (body?.taken !== true) throw new RelayError("unavailable");
   }
 
   private async send(path: string, init: RequestInit): Promise<Response> {
