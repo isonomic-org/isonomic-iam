@@ -167,7 +167,7 @@ describe("wallet sign-in", () => {
     assert.equal(w.relay.submitted.length, 1);
   });
 
-  it("stops, warning, once a lost admission's number is used", async () => {
+  it("stops, warning, when a lost admission the relay took nears its deadline", async () => {
     w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
     w.relay.loseNextAnswer = true;
     await open();
@@ -178,7 +178,7 @@ describe("wallet sign-in", () => {
     w.clock.now += 550;
     click("approve");
     await until("problem");
-    assert.equal(alert(), TEXT.request.expired);
+    assert.equal(alert(), TEXT.lostAdmission);
     assert.equal(field("key-warning"), TEXT.keyMayBeIn);
     assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
     assert.equal(w.privy.verifyCalls.length, 0);
@@ -195,14 +195,14 @@ describe("wallet sign-in", () => {
     w.clock.now += 550;
     click("approve");
     await until("problem");
-    assert.equal(alert(), TEXT.request.expired);
+    assert.equal(alert(), TEXT.lostAdmission);
     // It was handed over once and may still land: the person is told so.
     assert.equal(field("key-warning"), TEXT.keyMayBeIn);
     assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
     assert.equal(w.privy.verifyCalls.length, 0);
   });
 
-  it("keeps warning when a fresh admission is refused after a lost one", async () => {
+  it("never signs again once an answer was lost", async () => {
     w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
     w.relay.failNextSubmit = "unavailable";
     await open(
@@ -211,19 +211,17 @@ describe("wallet sign-in", () => {
     await signInByWallet();
     click("approve");
     await waitFor(() => assert.equal(alert(), TEXT.unavailable));
-    // Near the first one's deadline a new one is signed for the same
-    // number, and the relay refuses it: the first may have landed.
+    // Near its deadline, with time left in the request, nothing new is signed.
     w.clock.now += 550;
-    w.relay.failNextSubmit = "refused";
     click("approve");
-    await waitFor(() => assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 2));
-    // The page still says the key may be in, and no other account is offered.
-    await waitFor(() => assert.ok(w.root.textContent.includes(TEXT.alreadyAdmitted)));
-    assert.equal(w.root.querySelector('input[name="account"]'), null);
-    assert.equal(w.privy.verifyCalls.length, 0);
+    await until("problem");
+    assert.equal(alert(), TEXT.lostAdmission);
+    assert.equal(field("key-warning"), TEXT.keyMayBeIn);
+    assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
+    assert.equal(w.relay.submitted.length, 0);
   });
 
-  it("frees the account when the lost admission itself is refused", async () => {
+  it("ends, warning, when the signature it hands again is refused", async () => {
     const other = "0x00000000000000000000000000000000000000b2";
     w.relay.byWallet.set(w.wallet.address, [walletAccount(), walletAccount(other, 7n)]);
     w.relay.failNextSubmit = "unavailable";
@@ -231,12 +229,15 @@ describe("wallet sign-in", () => {
     await signInByWallet();
     click("approve");
     await waitFor(() => assert.equal(alert(), TEXT.unavailable));
-    // Handed over again, it is refused: it is not in, so the page offers
-    // the accounts again instead of handing the same one over and over.
+    // It may be in all the same: no other account is offered, and the
+    // sign-in ends instead of handing it over again and again.
     w.relay.failNextSubmit = "refused";
     click("approve");
-    await waitFor(() => assert.notEqual(w.root.querySelector('input[name="account"]'), null));
-    assert.equal(w.relay.submitted.length, 0);
+    await until("problem");
+    assert.equal(alert(), TEXT.lostAdmission);
+    assert.equal(field("key-warning"), TEXT.keyMayBeIn);
+    assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
+    assert.equal(w.privy.verifyCalls.length, 0);
   });
 
   it("says nothing of the key when a first admission arrives too late", async () => {

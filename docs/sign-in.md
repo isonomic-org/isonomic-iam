@@ -126,6 +126,12 @@ the app then joins the account with the email code is in
 If the relay refuses an admission, the page reads the account again before
 the next try, since another computer may have been let in meanwhile.
 
+Once the relay's answer to an admission is lost, that signature is the only
+one for the sign-in (`src/handed.ts`). The page hands it over again and
+never signs a replacement, and the account stays as chosen, as the key may
+be in. If the relay then refuses it, or it nears its deadline, the sign-in
+ends and says the key may be in.
+
 While a step runs, every button and choice on the page is disabled. If the
 answer to an approval is lost and the code is then refused, the request runs
 out or the session ends, the page says the computer may already be signed
@@ -188,11 +194,9 @@ the fee. The page uses two of its calls (`src/relay.ts`):
   included, says nothing, and the page lets the person try again. The
   relay takes nothing within 60 seconds of an admission's deadline and
   answers `410` then, even for one it took before. So the page hands
-  nothing over within 90 seconds of it (`DEADLINE_MARGIN_SECONDS`). For one
-  whose answer was lost, it reads the account again: if its number moved
-  on, or the account is not listed, it stops and says the key may be in; if
-  not, it asks for a new signature for the same number, so only one of the
-  two can land, while the request has the time. A first admission the relay answers
+  nothing over within 90 seconds of it (`DEADLINE_MARGIN_SECONDS`). One
+  whose answer was lost is never replaced: near its deadline the sign-in
+  ends and says the key may be in. A first admission the relay answers
   `410` for is not in, and the page says only that the request ended.
 
 Tests run the page's client against a stand-in that answers as the relay

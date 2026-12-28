@@ -223,9 +223,12 @@ impl KeyLog {
     }
 
     /// The log without the first entry `chain` closed unapplied, as a
-    /// computer objected or it lapsed, nor any after it, which rest on it,
-    /// so that its keys leave the log's end. How many entries it dropped:
-    /// none where the chain took one of those after it and did not close it.
+    /// computer objected or it lapsed, nor any later entry that does not
+    /// follow a position that stays, so that its keys leave the log's end.
+    /// An entry that follows an earlier position, as a recovery that sets
+    /// the log back does, stays.
+    /// How many entries it dropped: none where the chain took one that
+    /// rests on it and did not close it.
     ///
     /// # Errors
     ///
@@ -238,18 +241,32 @@ impl KeyLog {
         let Some(first) = self.entries.iter().position(closed) else {
             return Ok(0);
         };
-        if self.entries[first + 1..]
-            .iter()
-            .any(|e| seen(e).is_some_and(|s| !s.closed))
-        {
+        // The closed entry goes, and each later one that does not follow
+        // the genesis or an entry that stays.
+        let mut kept = std::collections::BTreeSet::from([self.id]);
+        let rests: Vec<bool> = (self.entries.iter().enumerate())
+            .map(|(index, entry)| {
+                let rests = index == first || (index > first && !kept.contains(&entry.body.prev));
+                if !rests {
+                    kept.insert(entry.body.head(contract));
+                }
+                rests
+            })
+            .collect();
+        let taken = |(entry, rests): (&Entry, &bool)| {
+            *rests && seen(entry).is_some_and(|seen| !seen.closed)
+        };
+        if self.entries.iter().zip(&rests).any(taken) {
             return Ok(0);
         }
-        let dropped = self.entries.split_off(first);
+        let before = self.entries.clone();
+        let mut rests = rests.into_iter();
+        self.entries.retain(|_| !rests.next().unwrap_or(false));
         if let Err(e) = self.replay(chain) {
-            self.entries.extend(dropped);
+            self.entries = before;
             return Err(e);
         }
-        Ok(dropped.len())
+        Ok(before.len() - self.entries.len())
     }
 
     /// The account as the log and `chain` say (`()` offline).

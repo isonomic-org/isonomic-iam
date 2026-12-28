@@ -9,10 +9,11 @@ import { type Address, checksumAddress } from "./address.ts";
 import { type Admission, contractForm, recoverSigner, type SignedAdmission } from "./admission.ts";
 import { type Config, isTestConfig } from "./config.ts";
 import { h } from "./dom.ts";
+import { Handed } from "./handed.ts";
 import { TEXT } from "./messages.ts";
 import { PasskeyError, type Passkeys } from "./passkey.ts";
 import { type PrivyAuth, PrivyError, type PrivySession, type VerifyAction } from "./privy.ts";
-import { type AccountChoice, DEADLINE_MARGIN_SECONDS, numberFree, type Relay, RelayError } from "./relay.ts";
+import { type AccountChoice, DEADLINE_MARGIN_SECONDS, type Relay, RelayError } from "./relay.ts";
 import { fingerprint, RequestError, readRequest, type SignInRequest, shortFingerprint } from "./request.ts";
 import { siweMessage, type Wallet, WalletError } from "./wallet.ts";
 
@@ -52,9 +53,7 @@ export class SignInPage {
   private request: SignInRequest | null = null;
   private fp = "";
   private busy = false;
-  /** The admission handed to the relay, and whether the relay said it took it.
-   * From then on the account is settled: the key may be in it already. */
-  private handed: { signed: SignedAdmission; taken: boolean } | null = null;
+  private readonly handed = new Handed();
   /** An approval was sent to Privy and its answer was lost. */
   private approveUnknown = false;
   private readonly adding: AddPasskey;
@@ -90,7 +89,7 @@ export class SignInPage {
   /** Said wherever a sign-in ends without the computer signed in, once the
    * key may be in the account: only the app can take it out again. */
   private keyWarning(): HTMLElement | null {
-    return this.handed && h("p", { "data-field": "key-warning" }, TEXT.keyMayBeIn);
+    return this.handed.latest && h("p", { "data-field": "key-warning" }, TEXT.keyMayBeIn);
   }
 
   private asking(): HTMLElement {
@@ -221,7 +220,7 @@ export class SignInPage {
       );
     }
     const picker =
-      who.method === "wallet" && who.choices.length > 1 && !this.handed
+      who.method === "wallet" && who.choices.length > 1 && !this.handed.latest
         ? h(
             "fieldset",
             {},
@@ -251,7 +250,7 @@ export class SignInPage {
       h("dl", {}, ...rows),
       picker,
       who.method === "wallet" &&
-        h("p", { class: "hint" }, this.handed ? TEXT.alreadyAdmitted : TEXT.walletWillSign),
+        h("p", { class: "hint" }, this.handed.latest ? TEXT.alreadyAdmitted : TEXT.walletWillSign),
       error && h("p", { role: "alert" }, error),
       h(
         "button",
@@ -434,9 +433,10 @@ export class SignInPage {
       // The page may have been open a while: nothing is signed for a request
       // that has expired since.
       if (this.expired()) return this.ended(TEXT.request.expired);
-      if (who.method === "wallet" && !this.handed?.taken) {
+      if (who.method === "wallet" && !this.handed.taken) {
         try {
-          if (!(await this.admit(who))) return this.ended(TEXT.request.expired);
+          const stopped = await this.admit(who);
+          if (stopped) return this.ended(stopped);
         } catch (e) {
           // The account may have moved on since it was read, so what was
           // signed was out of date: read it again before the next try.
@@ -461,34 +461,32 @@ export class SignInPage {
   }
 
   /** Gets the wallet's signature admitting the computer's key, checks who
-   * signed, and hands it to the relay. After a lost answer the same one is
-   * handed again or, once near its deadline, one is signed afresh for that
-   * number, so only one lands, if the account shows that number free.
-   * False when too near the request's end to hand over. */
-  private async admit(who: Extract<SignedIn, { method: "wallet" }>): Promise<boolean> {
+   * signed, and hands it to the relay. Once an answer was lost, that
+   * signature is the only one: it is handed again, never replaced, and the
+   * account stays settled, as it may be in. Null once the relay took it,
+   * else what the sign-in ends with. */
+  private async admit(who: Extract<SignedIn, { method: "wallet" }>): Promise<string | null> {
     const late = (deadline: bigint) => deadline < BigInt(this.d.now() + DEADLINE_MARGIN_SECONDS);
-    const lost = this.handed;
-    const stale = !!lost && late(lost.signed.admission.deadline);
-    if (stale && !numberFree(await this.d.relay.accounts(who.wallet), lost.signed.admission)) return false;
-    if ((!lost || stale) && late(this.deadline())) return false;
-    const signed = lost && !stale ? lost.signed : await this.sign(who);
-    if (this.expired() || late(signed.admission.deadline)) return false;
-    this.handed = { signed, taken: false };
+    const lost = this.handed.latest;
+    if (!lost && late(this.deadline())) return TEXT.request.expired;
+    const signed = lost ?? (await this.sign(who));
+    const ended = lost ? TEXT.lostAdmission : TEXT.request.expired;
+    if (this.expired() || late(signed.admission.deadline)) return ended;
+    this.handed.hand(signed);
     try {
       await this.d.relay.submit(signed);
     } catch (e) {
-      // A refusal: this one is not in, but a lost one before it may be.
-      if (e instanceof RelayError && e.problem === "refused")
-        this.handed = signed === lost?.signed ? null : lost;
-      // Too late: one not handed over before is not in.
-      if (e instanceof RelayError && e.problem === "expired") {
-        if (!lost) this.handed = null;
-        return false;
+      const problem = e instanceof RelayError ? e.problem : null;
+      // Refused, or too late: one handed over before may be in all the same.
+      if (lost && problem === "refused") return TEXT.lostAdmission;
+      if (problem === "refused" || problem === "expired") {
+        if (!lost) this.handed.forget();
+        if (problem === "expired") return ended;
       }
       throw e;
     }
-    this.handed.taken = true;
-    return true;
+    this.handed.took();
+    return null;
   }
 
   private deadline(): bigint {

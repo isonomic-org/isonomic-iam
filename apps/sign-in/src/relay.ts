@@ -7,7 +7,7 @@
 
 import { hexToBytes } from "@noble/hashes/utils.js";
 import { type Address, isAddress, normalizeAddress } from "./address.ts";
-import { type Admission, type SignedAdmission, typedData } from "./admission.ts";
+import { type SignedAdmission, typedData } from "./admission.ts";
 
 /** One account a wallet can admit a key to. A wallet may hold several, and
  * an account is never assumed to be the wallet's address or to have one
@@ -106,10 +106,4 @@ export class HttpRelay implements Relay {
     if (!res.ok) throw new RelayError("unavailable");
     return res;
   }
-}
-
-/** Whether `choices` show `a`'s account still taking `a`'s number next, so
- * nothing, it or another, has used it. Not where the account is not listed. */
-export function numberFree(choices: AccountChoice[], a: Admission): boolean {
-  return choices.find((c) => c.account === a.account)?.nextSequence === a.sequence;
 }
