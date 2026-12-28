@@ -300,6 +300,19 @@ fn a_computer_approves_what_the_login_asks_for_at_once() {
     assert_eq!(view.waiting, []);
 }
 
+/// The chain where it was before `log`'s first entry, which it holds
+/// open as the request `counter`.
+fn holds_open(log: &KeyLog, counter: u64) -> ChainView {
+    let contract = &log.account().contract;
+    let genesis = log.read(&()).expect("read").replayed.state.keys.genesis();
+    let change = log.entries()[0].body.change(contract);
+    ChainView {
+        head: (0, genesis),
+        open: Some((counter, change.digest(contract))),
+        ..ChainView::default()
+    }
+}
+
 #[test]
 fn a_computer_objects_to_what_the_login_asks_for() {
     let mut log = emails();
@@ -309,11 +322,25 @@ fn a_computer_objects_to_what_the_login_asks_for() {
     let nothing = log.approve(entry.clone(), &one);
     assert_eq!(nothing, Err(StepError::NothingToApprove));
     log.push(entry).expect("taken");
-    let view = log.read(&()).expect("read");
-    let (objection, signature) = log.object(&view.waiting[0], &(), &one).expect("objected");
+    let chain = holds_open(&log, 0);
+    let view = log.read(&chain).expect("read");
+    let waits = &view.waiting[0];
+    let (objection, signature) = log.object(waits, &chain, &one).expect("objected");
     assert_eq!(objection.counter, 0);
     let digest = objection.digest(&log.account().contract);
     assert!(is_signed_by_key(&digest, &one.public_key(), &signature));
+    // Read offline it is not known to be open, and once the chain closed
+    // it, it is not: there is nothing to object to.
+    let offline = log.read(&()).expect("read").waiting;
+    assert_eq!(offline[0].open, None);
+    let refused = log.object(&offline[0], &chain, &one);
+    assert_eq!(refused, Err(StepError::NothingToApprove));
+    let closed = ChainView {
+        open: None,
+        ..chain
+    };
+    let refused = log.object(waits, &closed, &one);
+    assert_eq!(refused, Err(StepError::NothingToApprove));
 }
 
 #[test]
@@ -324,35 +351,30 @@ fn an_admission_no_computer_approved_waits_and_takes_a_request_number() {
     let admitted = admission(&log, &wallet, &two, two.encryption());
     let entry = log.join(admitted, &newcomer(&two, 102), &two);
     log.push(entry.expect("an entry")).expect("taken");
-    let view = log.read(&()).expect("read");
-    let waiting: Vec<_> = view.waiting.iter().map(|w| (w.counter, w.joins)).collect();
-    assert_eq!(waiting, [(0, Some(two.id()))]);
-    assert_eq!(view.replayed.state.keys.next_request(), 1);
+    assert_eq!(
+        log.read(&())
+            .expect("read")
+            .replayed
+            .state
+            .keys
+            .next_request(),
+        1
+    );
+    // The chain holds it open under the number it gave it.
+    let chain = holds_open(&log, 3);
+    let view = log.read(&chain).expect("read");
+    let waiting: Vec<_> = view.waiting.iter().map(|w| (w.open, w.joins)).collect();
+    assert_eq!(waiting, [(Some(3), Some(two.id()))]);
     let one = Seeded::new(1);
     let waits = &view.waiting[0];
-    let (objection, _) = log.object(waits, &(), &one).expect("objected");
-    assert_eq!(objection.counter, 0);
-    // Not to what does not wait, nor under another number.
+    let (objection, _) = log.object(waits, &chain, &one).expect("objected");
+    assert_eq!(objection.counter, 3);
+    // Not under another number.
     let wrong = Waiting {
-        counter: 1,
+        open: Some(4),
         ..waits.clone()
     };
-    let refused = log.object(&wrong, &(), &one);
-    assert_eq!(refused, Err(StepError::NothingToApprove));
-    // Nor once the chain closed it, when it no longer shows.
-    let closed = Seen {
-        closed: true,
-        ..Seen::default()
-    };
-    // The chain is where it was before it took the request.
-    let genesis = view.replayed.state.keys.genesis();
-    let head = log.entries()[0].body.head(&log.account().contract);
-    let chain = ChainView {
-        head: (0, genesis),
-        seen: [(head, closed)].into(),
-    };
-    assert_eq!(log.read(&chain).expect("read").waiting, []);
-    let refused = log.object(waits, &chain, &one);
+    let refused = log.object(&wrong, &chain, &one);
     assert_eq!(refused, Err(StepError::NothingToApprove));
 }
 

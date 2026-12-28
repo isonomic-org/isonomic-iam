@@ -8,15 +8,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// What the chain says of an entry it took: the account's next admission
 /// and request numbers then, and, for one that waited, whether it carried
-/// it out or closed it unapplied, as a computer objected or it lapsed. A
-/// removal or a recovery ends the admissions before it, and a request a
-/// computer objected to uses its number with no entry in the log.
+/// it out. A removal or a recovery ends the admissions before it, and a
+/// request a computer objected to uses its number with no entry in the log.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Seen {
     pub admissions_from: Option<u64>,
     pub requests_from: Option<u64>,
     pub carried_out: bool,
-    pub closed: bool,
 }
 
 /// What the chain says of the account.
@@ -28,6 +26,10 @@ pub trait OnChain {
     /// not take it. An entry is known by its head, as a recovery that sets
     /// the log back puts two entries at one position.
     fn seen(&self, head: &Id) -> Option<Seen>;
+    /// The request the chain holds open, by its number and the digest of
+    /// the change it asks for, or `None` where none is or it is not known.
+    /// Only it may be objected to.
+    fn open_request(&self) -> Option<(u64, Id)>;
 }
 
 /// The log read offline: the chain took nothing that is known. A request
@@ -41,15 +43,20 @@ impl OnChain for () {
     fn seen(&self, _: &Id) -> Option<Seen> {
         None
     }
+
+    fn open_request(&self) -> Option<(u64, Id)> {
+        None
+    }
 }
 
 /// What a reader of the account contract gathered: the head it holds now,
-/// and what it said of each entry it took, by head, also of entries a
-/// recovery has since set back.
+/// what it said of each entry it took, by head, also of entries a recovery
+/// has since set back, and its open request (`openRequest()`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChainView {
     pub head: (u64, Id),
     pub seen: BTreeMap<Id, Seen>,
+    pub open: Option<(u64, Id)>,
 }
 
 impl OnChain for ChainView {
@@ -59,6 +66,10 @@ impl OnChain for ChainView {
 
     fn seen(&self, head: &Id) -> Option<Seen> {
         self.seen.get(head).copied()
+    }
+
+    fn open_request(&self) -> Option<(u64, Id)> {
+        self.open
     }
 }
 

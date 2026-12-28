@@ -246,7 +246,11 @@ impl KeyLog {
             sign_in,
             sign_in_after: (after != sign_in).then_some(after),
             computers,
-            waiting: Waiting::all(&self.entries, &replayed),
+            waiting: Waiting::all(
+                (&self.entries, &self.account.contract),
+                &replayed,
+                chain.open_request(),
+            ),
             replayed,
         })
     }
@@ -303,12 +307,12 @@ impl KeyLog {
     }
 
     /// The computer `by`'s no to `waiting`, for the chain: what it signs,
-    /// and its signature. `waiting` must still wait as the log and `chain`
-    /// say now ([`View::waiting`]).
+    /// and its signature. `waiting` must be the request the chain holds
+    /// open now, as the log and `chain` say ([`View::waiting`]).
     ///
     /// # Errors
     ///
-    /// [`StepError::NothingToApprove`] when it does not, [`StepError::Log`]
+    /// [`StepError::NothingToApprove`] when it is not, [`StepError::Log`]
     /// when the log is refused, and [`StepError::Signing`] when the key
     /// store does not sign.
     pub fn object(
@@ -318,13 +322,12 @@ impl KeyLog {
         by: &dyn Signs,
     ) -> Result<(Objection, Vec<u8>), StepError> {
         let now = self.read(chain).map_err(StepError::Log)?.waiting;
-        let entry = self.entries.get(waiting.index);
-        let entry = entry
-            .filter(|_| now.contains(waiting))
-            .ok_or(StepError::NothingToApprove)?;
+        let counter = waiting.open.filter(|_| now.contains(waiting));
+        let counter = counter.ok_or(StepError::NothingToApprove)?;
+        let entry = &self.entries[waiting.index];
         let contract = &self.account.contract;
         let objection = Objection {
-            counter: waiting.counter,
+            counter,
             change_digest: entry.body.change(contract).digest(contract),
         };
         let signature = signed(&self.account, &objection.struct_hash(), by)?.signature;

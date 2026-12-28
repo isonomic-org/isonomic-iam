@@ -321,9 +321,8 @@ pub struct Replayed {
     /// The indexes, from 0, of the entries the chain has yet to vouch for.
     pub unconfirmed: Vec<usize>,
     /// Those of them that wait 48 hours, during which a computer may
-    /// object, each with the number of the request it opens; not those
-    /// the chain closed.
-    pub waiting: Vec<(usize, u64)>,
+    /// object to the one the chain holds open ([`OnChain::open_request`]).
+    pub waiting: Vec<usize>,
     /// The date of the last entry.
     pub at: Timestamp,
     /// The state at each position of the log's branch, from the genesis on.
@@ -391,18 +390,9 @@ pub fn replay(
     let branch = branch(genesis, (entries, &heads), chain.head())?;
     for (index, entry) in entries.iter().enumerate() {
         let on_branch = branch.as_ref().is_none_or(|b| b.contains(&heads[index]));
-        let seen = chain.seen(&heads[index]);
-        log.take(
-            entry,
-            (index, seen.filter(|_| on_branch)),
-            &account.admissions,
-        )
-        .map_err(|e| LogError::Entry(index, e))?;
-        // A request the chain closed unapplied is off its branch, and waits
-        // no more.
-        if seen.is_some_and(|seen| seen.closed) {
-            log.waiting.retain(|&(i, _)| i != index);
-        }
+        let seen = chain.seen(&heads[index]).filter(|_| on_branch);
+        log.take(entry, (index, seen), &account.admissions)
+            .map_err(|e| LogError::Entry(index, e))?;
     }
     Ok(log)
 }
@@ -457,7 +447,7 @@ impl Replayed {
         // for after it.
         let kept = |&i: &usize| self.positions.get(i).is_some_and(|&p| p < body.position);
         self.unconfirmed.retain(kept);
-        self.waiting.retain(|(i, _)| kept(i));
+        self.waiting.retain(kept);
         self.positions.push(body.position);
         if !vouched {
             if self.unconfirmed.is_empty() {
@@ -465,8 +455,7 @@ impl Replayed {
             }
             self.unconfirmed.push(index);
             if timing == Timing::AfterWait {
-                let counter = self.state.keys.next_request().saturating_sub(1);
-                self.waiting.push((index, counter));
+                self.waiting.push(index);
             }
         } else if self.unconfirmed.is_empty() {
             self.settled = self.state.clone();

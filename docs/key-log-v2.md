@@ -98,11 +98,11 @@ What the apps show comes from one read (`KeyLog::read`, a `View`):
 - **Computers**: each one, and whether its encryption key is trusted yet.
   A new computer that is not trusted yet shows that it waits.
 - **Waiting**: each entry that waits 48 hours on the chain (`waiting`): the
-  computer it brings in, the ones it takes out, and the number of the
-  request it opens. A login's request takes that number, and so does a
-  wallet's admission that no computer approved. Any computer may object to
-  one (`object`); the chain takes the objection only from a computer that
-  may object.
+  computer it brings in, the ones it takes out, and, when the chain holds
+  it open (`openRequest()`), its request number. A login's request opens
+  one, and so does a wallet's admission that no computer approved, each
+  taking the next number. A computer objects to the open one (`object`);
+  the chain takes the objection only from a computer that may object.
 - **Approving**: a computer approves what the login asks for before the
   login signs it (`approve_join`), so that it applies at once.
 
