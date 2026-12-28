@@ -166,7 +166,7 @@ describe("wallet sign-in", () => {
     assert.equal(w.relay.submitted.length, 1);
   });
 
-  it("hands nothing over again once too near the admission's deadline", async () => {
+  it("takes a lost admission as in once the account moved past its number", async () => {
     w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
     w.relay.loseNextAnswer = true;
     await open();
@@ -176,12 +176,39 @@ describe("wallet sign-in", () => {
     // Within the relay's margin of the deadline, ten minutes on.
     w.clock.now += 550;
     click("approve");
+    await until("go-back");
+    assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
+    assert.equal(w.relay.submitted.length, 1);
+  });
+
+  it("hands nothing over again once too near the admission's deadline", async () => {
+    w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
+    w.relay.failNextSubmit = "unavailable";
+    await open();
+    await signInByWallet();
+    click("approve");
+    await waitFor(() => assert.equal(alert(), TEXT.unavailable));
+    // The account shows it is not in, but the request is near its end.
+    w.clock.now += 550;
+    click("approve");
     await until("problem");
     assert.equal(alert(), TEXT.request.expired);
-    // The first may have been taken: the person is told so.
+    // It was handed over once and may still land: the person is told so.
     assert.equal(field("key-warning"), TEXT.keyMayBeIn);
     assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
     assert.equal(w.privy.verifyCalls.length, 0);
+  });
+
+  it("says nothing of the key when a first admission arrives too late", async () => {
+    w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
+    w.relay.failNextSubmit = "expired";
+    await open();
+    await signInByWallet();
+    click("approve");
+    await until("problem");
+    assert.equal(alert(), TEXT.request.expired);
+    assert.equal(field("key-warning"), undefined);
+    assert.equal(w.relay.submitted.length, 0);
   });
 
   it("nothing can be pressed or changed while the wallet is asked", async () => {

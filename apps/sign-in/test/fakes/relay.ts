@@ -3,7 +3,7 @@
 
 import type { Address } from "../../src/address.ts";
 import { recoverSigner, type SignedAdmission } from "../../src/admission.ts";
-import { type AccountChoice, type Relay, RelayError } from "../../src/relay.ts";
+import { type AccountChoice, type Relay, RelayError, type RelayProblem } from "../../src/relay.ts";
 import { toHex } from "../../src/request.ts";
 
 /** Keeps what it is handed and refuses an admission its wallet did not sign. */
@@ -14,6 +14,8 @@ export class FakeRelay implements Relay {
   failNextAccounts = false;
   /** Takes the next admission, but its answer never arrives. */
   loseNextAnswer = false;
+  /** Takes nothing the next time it is handed one, and answers this. */
+  failNextSubmit: RelayProblem | null = null;
 
   async accounts(wallet: Address): Promise<AccountChoice[]> {
     if (this.failNextAccounts) {
@@ -24,6 +26,9 @@ export class FakeRelay implements Relay {
   }
 
   async submit(signed: SignedAdmission): Promise<void> {
+    const failed = this.failNextSubmit;
+    this.failNextSubmit = null;
+    if (failed) throw new RelayError(failed);
     if (recoverSigner(signed.admission, signed.signature) !== signed.admission.wallet) {
       throw new RelayError("refused");
     }

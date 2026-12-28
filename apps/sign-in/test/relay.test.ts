@@ -136,6 +136,15 @@ describe("the test chain's settings", () => {
       { ...hosts, relayUrl: "ftp://relay" },
       { ...hosts, domain: undefined },
       { ...hosts, domain: "localhost" },
+      { ...hosts, domain: "LOCALHOST:8080" },
+      { ...hosts, domain: "app.localhost" },
+      { ...hosts, domain: "127.0.0.2" },
+      { ...hosts, domain: "[::1]" },
+      { ...hosts, domain: "0.0.0.0" },
+      { ...hosts, domain: "a.example/path" },
+      { ...hosts, relayUrl: "http://relay.example" },
+      { ...hosts, relayUrl: "https://127.0.0.1:8545" },
+      { ...hosts, relayUrl: "https://localhost" },
     ]) {
       assert.throws(() => targetConfig(base, "test-chain", bad), ConfigError);
     }

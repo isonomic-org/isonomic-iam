@@ -450,9 +450,8 @@ export class SignInPage {
     });
   }
 
-  /** The sign-in is over and no approval was confirmed. If an approval's
-   * answer was lost it may have gone through, whatever ended this, so the
-   * person is sent to look at the computer instead. */
+  /** The sign-in is over with no approval confirmed. One whose answer was
+   * lost may have gone through, so the person looks at the computer. */
   private ended(text: string): void {
     this.problem(this.approveUnknown ? TEXT.maybeSignedIn : text);
   }
@@ -461,19 +460,21 @@ export class SignInPage {
     return this.request!.expires <= this.d.now();
   }
 
-  /** Asks the wallet for the one signature that admits the computer's key,
-   * checks who signed it, and hands it to the relay. If the relay's answer
-   * was lost before, the same signature is handed over again, or, once too
-   * near its deadline, a new one if the account shows the first is not in.
-   * False when the request is too near its end to hand one over. */
+  /** Gets the wallet's signature admitting the computer's key, checks who
+   * signed, and hands it to the relay. After a lost answer the same one is
+   * handed again or, once near its deadline, taken as in if the account
+   * moved past its number, else one is signed afresh for that number, so
+   * only one lands. False when too near the request's end to hand over. */
   private async admit(who: Extract<SignedIn, { method: "wallet" }>): Promise<boolean> {
     const late = (deadline: bigint) => deadline < BigInt(this.d.now() + DEADLINE_MARGIN_SECONDS);
-    if (this.handed && late(this.handed.signed.admission.deadline)) {
-      if (await this.numberUsed(who, this.handed.signed.admission)) return false;
-      this.handed = null;
+    const lost = this.handed;
+    const stale = !!lost && late(lost.signed.admission.deadline);
+    if (stale && (await this.numberUsed(who, lost.signed.admission))) {
+      lost.taken = true;
+      return true;
     }
-    if (!this.handed && late(this.deadline())) return false;
-    const signed = this.handed?.signed ?? (await this.sign(who));
+    if ((!lost || stale) && late(this.deadline())) return false;
+    const signed = lost && !stale ? lost.signed : await this.sign(who);
     if (this.expired() || late(signed.admission.deadline)) return false;
     this.handed = { signed, taken: false };
     try {
@@ -481,8 +482,11 @@ export class SignInPage {
     } catch (e) {
       // A refusal is an answer: the key is not in, and the account is free.
       if (e instanceof RelayError && e.problem === "refused") this.handed = null;
-      // Too late to hand over: whether it was taken before stays unknown.
-      if (e instanceof RelayError && e.problem === "expired") return false;
+      // Too late: one not handed over before is not in.
+      if (e instanceof RelayError && e.problem === "expired") {
+        if (!lost) this.handed = null;
+        return false;
+      }
       throw e;
     }
     this.handed.taken = true;

@@ -28,14 +28,38 @@ export function hostsFrom(env: Record<string, string | undefined>): Hosts {
   };
 }
 
+/** Whether `host` names this computer, or no host at all. */
+function local(host: string): boolean {
+  let name: string;
+  try {
+    name = new URL(`https://${host}`).hostname;
+  } catch {
+    return true;
+  }
+  if (name !== host.toLowerCase()) return true;
+  return /^(localhost|.*\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1?\])$/.test(name);
+}
+
+/** Whether `url` is an https address on another host. */
+function hostedHttps(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && !local(parsed.host);
+  } catch {
+    return false;
+  }
+}
+
 /** `base` with the target `name`, served at `hosts`, checked as the page
- * checks it at load. A hosted target is never served from this computer. */
+ * checks it at load. A hosted target is never served from this computer,
+ * and reaches its relay over https. */
 export function targetConfig(base: unknown, name: string, hosts: Hosts): Config {
   if (!/^[a-z0-9-]+$/.test(name)) throw new ConfigError(`target ${name} is not a name`);
   const { domain, relayUrl, passkeyDomain } = hosts;
-  if (!domain || /^(localhost|127\.|\[::1\])/.test(domain))
+  if (!domain || local(domain))
     throw new ConfigError(`target ${name} needs SIGN_IN_DOMAIN, the page's own host`);
-  if (!relayUrl) throw new ConfigError(`target ${name} needs SIGN_IN_RELAY_URL`);
+  if (!relayUrl || !hostedHttps(relayUrl))
+    throw new ConfigError(`target ${name} needs SIGN_IN_RELAY_URL, an https address`);
   const target: unknown = JSON.parse(
     readFileSync(join(import.meta.dirname, "targets", `${name}.json`), "utf8"),
   );

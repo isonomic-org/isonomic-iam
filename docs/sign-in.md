@@ -190,8 +190,10 @@ the fee. The page uses two of its calls (`src/relay.ts`):
   answers `410` then, even for one it took before. So the page hands
   nothing over within 90 seconds of it (`DEADLINE_MARGIN_SECONDS`). For one
   whose answer was lost, it reads the account again: if its number moved
-  on, it says the key may be in; if not, it asks for a new signature while
-  the request has the time.
+  on, it takes the admission as in and goes on to approve; if not, it asks
+  for a new signature for the same number, so only one of the two can land,
+  while the request has the time. A first admission the relay answers
+  `410` for is not in, and the page says only that the request ended.
 
 Tests run the page's client against a stand-in that answers as the relay
 does (`test/fakes/relay-server.ts`), and the flows against a fake relay that
@@ -265,7 +267,8 @@ environment:
 test chain: `targets/test-chain.json` sets its chain id (901) and
 admission contract, and where it is served is given at build time, as it
 differs between hosts: `SIGN_IN_DOMAIN` (the page's own host, never this
-computer), `SIGN_IN_RELAY_URL`, and `SIGN_IN_PASSKEY_DOMAIN` for passkeys.
+computer), `SIGN_IN_RELAY_URL` (an https address on another host), and
+`SIGN_IN_PASSKEY_DOMAIN` for passkeys.
 The build checks the result as the page does at load.
 
 No live Privy app id exists yet. The checked-in `config.json` holds
