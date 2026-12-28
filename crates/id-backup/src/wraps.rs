@@ -13,6 +13,11 @@
 //! mode, with the info `isonomic-iam/v1/backup-wraps` and, as associated
 //! data, the backup's name and key number:
 //! `len(name) ‖ name ‖ key number`, both numbers 8 bytes big-endian.
+//!
+//! A reader checks a list against the key log as it is when it reads, so a
+//! list must be written again before its writer, or the computer that
+//! recorded its root, leaves the account. The root's key number is 1 until
+//! the owner wallet can be replaced.
 
 use crate::hpke::{self, Agreement, Kem, Sealed};
 use crate::root::Root;
@@ -113,23 +118,26 @@ fn root_public(root: &Root) -> [u8; 32] {
     public
 }
 
-/// One party to seal a backup key to.
+/// A computer to seal a backup key to: its signing key, and its encryption
+/// key from the log.
 #[derive(Clone, Copy, Debug)]
-pub enum To<'a> {
-    /// A computer: its signing key, and its encryption key from the log.
-    Computer(&'a PublicKey, &'a [u8]),
-    /// A recorded root.
-    Root(&'a RootRecord),
+pub struct To<'a> {
+    pub key: &'a PublicKey,
+    pub encryption: &'a [u8],
 }
 
 /// Why a list is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WrapsError {
-    /// It does not decode, is of another version, names a party twice, or
-    /// its name is too long.
+    /// It does not decode, is of another version, names a party twice, has
+    /// a root wrap with no record of that root, or its name is too long.
     Malformed,
     /// Its signature is bad, or its writer is not in the account's key log.
     NotTheAccounts,
+    /// It is the list of another backup.
+    OtherBackup,
+    /// A computer that is not established changed the recorded root.
+    RootChanged,
     /// A party has no key it can be sealed to.
     BadKey,
     /// The writer did not sign.
@@ -141,6 +149,8 @@ impl fmt::Display for WrapsError {
         f.write_str(match self {
             WrapsError::Malformed => "the list of wraps is malformed",
             WrapsError::NotTheAccounts => "the list of wraps is not the account's",
+            WrapsError::OtherBackup => "the list of wraps is another backup's",
+            WrapsError::RootChanged => "a computer on probation changed the root",
             WrapsError::BadKey => "a party has no key to seal to",
             WrapsError::Signing => "the list of wraps could not be signed",
         })
@@ -160,7 +170,8 @@ pub struct Wraps {
     /// The backup key's number.
     #[serde(rename = "key")]
     pub key: u64,
-    /// The root the account's computers seal to, if one is recorded.
+    /// The root the account's computers seal to, if one is recorded. The
+    /// list then holds exactly one wrap to it.
     #[serde(rename = "root")]
     pub root: Option<RootRecord>,
     #[serde(rename = "to")]
@@ -169,7 +180,8 @@ pub struct Wraps {
 
 impl Wraps {
     /// The list for key number `key` of the backup `backup`, sealing
-    /// `backup_key` to each of `to`, signed by `by`.
+    /// `backup_key` to each computer of `to` and to `root`, if one is
+    /// given, signed by `by`.
     ///
     /// # Errors
     ///
@@ -183,10 +195,14 @@ impl Wraps {
         by: &dyn Signer,
     ) -> Result<Signed, WrapsError> {
         let aad = aad(backup, key)?;
-        let wraps = to
-            .iter()
+        let computers = to.iter().map(|to| computer_key(*to));
+        let root_key = root
+            .as_ref()
+            .map(|record| Some((Opener::Root(record.number), record.public.to_vec())));
+        let wraps = computers
+            .chain(root_key)
             .map(|party| {
-                let (opener, public) = sealing_key(*party).ok_or(WrapsError::BadKey)?;
+                let (opener, public) = party.ok_or(WrapsError::BadKey)?;
                 let sealed = hpke::seal((opener.kem(), &public), (INFO, &aad), backup_key);
                 let sealed = sealed.ok_or(WrapsError::BadKey)?;
                 Ok(Wrap {
@@ -206,31 +222,6 @@ impl Wraps {
         list.well_formed()?;
         let payload = to_cbor(&list).map_err(|_| WrapsError::Malformed)?;
         Signed::seal(WRAPS, payload, by).map_err(|_| WrapsError::Signing)
-    }
-
-    /// The list `signed` holds, if a computer in the account's key log
-    /// (`state`) wrote it. Its root is kept only if a computer in the log
-    /// recorded it that is `established`, as one on probation never sets
-    /// the root; otherwise it is dropped.
-    ///
-    /// # Errors
-    ///
-    /// [`WrapsError`] for a list that is not the account's or not well
-    /// formed.
-    pub fn read(
-        signed: &Signed,
-        state: &State,
-        established: &dyn Fn(&PublicKey) -> bool,
-    ) -> Result<Self, WrapsError> {
-        if signed.verify(WRAPS).is_err() || !state.keys.contains_key(signed.signer()) {
-            return Err(WrapsError::NotTheAccounts);
-        }
-        let mut list: Wraps = from_cbor(signed.payload()).map_err(|_| WrapsError::Malformed)?;
-        list.well_formed()?;
-        list.root = list.root.filter(|root| {
-            root.holds() && state.keys.contains_key(&root.by) && established(&root.by)
-        });
-        Ok(list)
     }
 
     /// The backup key, opened by `opener` with its key `with`, or `None`
@@ -270,38 +261,110 @@ impl Wraps {
         })
     }
 
+    /// The list without its root and the wrap to it.
+    fn without_root(mut self) -> Self {
+        self.root = None;
+        self.to.retain(|wrap| !matches!(wrap.to, Opener::Root(_)));
+        self
+    }
+
     fn well_formed(&self) -> Result<(), WrapsError> {
         let mut seen = std::collections::BTreeSet::new();
         let unique = self.to.iter().all(|wrap| seen.insert(wrap.to));
-        let ok = self.version == VERSION && self.backup.len() <= MAX_NAME && unique;
+        let roots: Vec<u64> = self
+            .to
+            .iter()
+            .filter_map(|wrap| match wrap.to {
+                Opener::Root(number) => Some(number),
+                Opener::Computer(_) => None,
+            })
+            .collect();
+        let recorded: Vec<u64> = self.root.iter().map(|root| root.number).collect();
+        let ok =
+            self.version == VERSION && self.backup.len() <= MAX_NAME && unique && roots == recorded;
         ok.then_some(()).ok_or(WrapsError::Malformed)
     }
 }
 
-/// The parties of a key log: each computer with a P-256 encryption key.
+/// What a reader knows of the account: its key log, and which of the
+/// computers in it are established (past probation).
+#[derive(Clone, Copy)]
+pub struct Account<'a> {
+    pub state: &'a State,
+    pub established: &'a dyn Fn(&PublicKey) -> bool,
+}
+
+impl Account<'_> {
+    /// The list of the backup `backup` that `signed` holds, if a computer
+    /// in the key log wrote it. Its root, and the wrap to it, are kept only
+    /// if an established computer in the log recorded it, as one on
+    /// probation never sets the root; otherwise both are dropped.
+    ///
+    /// # Errors
+    ///
+    /// [`WrapsError`] for a list that is not the account's, is another
+    /// backup's or is not well formed.
+    pub fn read(&self, signed: &Signed, backup: &str) -> Result<Wraps, WrapsError> {
+        let writer = signed.signer();
+        if signed.verify(WRAPS).is_err() || !self.is_member(writer) {
+            return Err(WrapsError::NotTheAccounts);
+        }
+        let list: Wraps = from_cbor(signed.payload()).map_err(|_| WrapsError::Malformed)?;
+        list.well_formed()?;
+        if list.backup != backup {
+            return Err(WrapsError::OtherBackup);
+        }
+        let kept = list.root.as_ref().is_some_and(|root| {
+            root.holds() && self.is_member(&root.by) && (self.established)(&root.by)
+        });
+        Ok(if kept { list } else { list.without_root() })
+    }
+
+    /// The list `signed` holds as the one that follows `previous`, which
+    /// a service or a computer already kept for the same backup. A computer
+    /// on probation may write it, but not add, change or drop the root.
+    ///
+    /// # Errors
+    ///
+    /// As [`Account::read`], and [`WrapsError::RootChanged`] when a
+    /// computer that is not established changed the root.
+    pub fn read_after(&self, signed: &Signed, previous: &Wraps) -> Result<Wraps, WrapsError> {
+        let list = self.read(signed, &previous.backup)?;
+        let same_root = list.root == previous.root;
+        if same_root || (self.established)(signed.signer()) {
+            Ok(list)
+        } else {
+            Err(WrapsError::RootChanged)
+        }
+    }
+
+    fn is_member(&self, key: &PublicKey) -> bool {
+        self.state.keys.contains_key(key)
+    }
+}
+
+/// The computers of a key log that have a P-256 encryption key.
 #[must_use]
 pub fn computers(state: &State) -> Vec<To<'_>> {
     state
         .keys
         .iter()
-        .filter_map(|(key, enc)| Some(To::Computer(key, enc.as_deref()?)))
-        .filter(|to| sealing_key(*to).is_some())
+        .filter_map(|(key, encryption)| {
+            let encryption = encryption.as_deref()?;
+            Some(To { key, encryption })
+        })
+        .filter(|to| computer_key(*to).is_some())
         .collect()
 }
 
-/// Who a party is, and the public key a wrap for it is sealed to.
-fn sealing_key(to: To<'_>) -> Option<(Opener, Vec<u8>)> {
-    match to {
-        To::Computer(key, encryption) => {
-            let point = match encryption.split_first() {
-                Some((&P256_ENCRYPTION, point)) => p256::PublicKey::from_sec1_bytes(point).ok()?,
-                _ => return None,
-            };
-            let public = point.to_encoded_point(false).as_bytes().to_vec();
-            Some((Opener::Computer(key.fingerprint()), public))
-        }
-        To::Root(record) => Some((Opener::Root(record.number), record.public.to_vec())),
-    }
+/// Who a computer is, and the public key a wrap for it is sealed to.
+fn computer_key(to: To<'_>) -> Option<(Opener, Vec<u8>)> {
+    let point = match to.encryption.split_first() {
+        Some((&P256_ENCRYPTION, point)) => p256::PublicKey::from_sec1_bytes(point).ok()?,
+        _ => return None,
+    };
+    let public = point.to_encoded_point(false).as_bytes().to_vec();
+    Some((Opener::Computer(to.key.fingerprint()), public))
 }
 
 fn aad(backup: &str, key: u64) -> Result<Vec<u8>, WrapsError> {

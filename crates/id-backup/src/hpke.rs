@@ -62,11 +62,12 @@ impl Secret {
     /// The secret `bytes` of `kem`, or `None` for P-256 bytes that are no
     /// scalar.
     #[must_use]
-    pub fn new(kem: Kem, bytes: [u8; 32]) -> Option<Self> {
-        let secret = Secret {
+    pub fn new(kem: Kem, bytes: &[u8; 32]) -> Option<Self> {
+        let mut secret = Secret {
             kem,
-            bytes: Zeroizing::new(bytes),
+            bytes: Zeroizing::new([0; 32]),
         };
+        secret.bytes.copy_from_slice(bytes);
         (kem == Kem::X25519 || secret.p256().is_some()).then_some(secret)
     }
 
@@ -78,7 +79,7 @@ impl Secret {
             let mut bytes = Zeroizing::new([0u8; 32]);
             // The system generator failing is not a state this library can run in.
             random.fill(bytes.as_mut_slice()).expect("system random");
-            if let Some(secret) = Secret::new(kem, *bytes) {
+            if let Some(secret) = Secret::new(kem, &bytes) {
                 return secret;
             }
         }

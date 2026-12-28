@@ -145,5 +145,10 @@ recorded it (domain `backup-wraps-root`).
 
 A reader refuses a list its writer's key is not in the key log for, and
 keeps a root only if a computer that is established in the account
-recorded it, so a computer that has just joined cannot add a way in.
+recorded it, so a computer that has just joined cannot add a way in;
+it drops the root's wrap with it. A service or a computer that already
+keeps a list takes the next one with `Account::read_after`, which refuses
+a list from a computer on probation that adds, changes or drops the
+root. Lists are checked against the key log as it is when they are read,
+so a list is written again before its writer leaves the account.
 Examples: `crates/id-core/tests/vectors/backup-wraps.txt`.

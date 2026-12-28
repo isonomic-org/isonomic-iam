@@ -24,7 +24,7 @@ impl Computer {
     pub fn new(n: u8) -> Self {
         Computer {
             pair: Ed25519KeyPair::from_seed_unchecked(&[n; 32]).expect("seed"),
-            encryption: Secret::new(Kem::P256, [n; 32]).expect("a P-256 secret"),
+            encryption: Secret::new(Kem::P256, &[n; 32]).expect("a P-256 secret"),
         }
     }
 

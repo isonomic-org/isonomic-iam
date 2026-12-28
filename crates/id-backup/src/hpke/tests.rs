@@ -52,7 +52,7 @@ fn bytes(hex: &str) -> Vec<u8> {
 
 fn secret(kem: Kem, hex: &str) -> Secret {
     let bytes: [u8; 32] = bytes(hex).try_into().expect("32 bytes");
-    Secret::new(kem, bytes).expect("a secret")
+    Secret::new(kem, &bytes).expect("a secret")
 }
 
 #[test]

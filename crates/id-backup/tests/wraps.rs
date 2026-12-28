@@ -10,7 +10,7 @@ mod common;
 use common::{hex, read, state, unhex, vectors, writing, Computer};
 use id_backup::hpke::Agreement;
 use id_backup::wallet::{root, KeyOf};
-use id_backup::wraps::{computers, Opener, RootRecord, To, Wraps, WrapsError};
+use id_backup::wraps::{computers, Account, Opener, RootRecord, To, Wraps, WrapsError};
 use id_backup::Root;
 use id_core::backup::WRAPS;
 use id_core::{to_cbor, PublicKey, Signed, Signer};
@@ -28,8 +28,8 @@ const HEADER: &str = "\
 # 1, and the backup key is 32 bytes of 0x42.
 #
 # list NAME HEX: the signed list, as an envelope.
-# read NAME OUTCOME: ok root, ok no-root (its root is dropped), or the
-# refusal.
+# read NAME OUTCOME: ok root, ok no-root (its root and the wrap to it are
+# dropped), or the refusal. Each is read as capsule-1's list.
 # open NAME OPENER KEY: what OPENER (a computer, root or other) opens, or
 # none.
 ";
@@ -66,8 +66,16 @@ fn world() -> World {
     }
 }
 
-fn established(w: &World) -> impl Fn(&PublicKey) -> bool + '_ {
-    move |key| *key == w.a.public_key()
+/// Reads `signed` as capsule-1's list, with a and b in the log and a
+/// established.
+fn read_list(w: &World, signed: &Signed) -> Result<Wraps, WrapsError> {
+    let log = state(&[&w.a, &w.b]);
+    let established = |key: &PublicKey| *key == w.a.public_key();
+    let account = Account {
+        state: &log,
+        established: &established,
+    };
+    account.read(signed, BACKUP.0)
 }
 
 fn record(w: &World, by: &Computer) -> RootRecord {
@@ -77,12 +85,7 @@ fn record(w: &World, by: &Computer) -> RootRecord {
 /// A list `by` writes for a and b, and for the root `root` records.
 fn written(w: &World, by: &Computer, root: Option<RootRecord>) -> Signed {
     let log = state(&[&w.a, &w.b]);
-    let mut to = computers(&log);
-    let record = root.clone();
-    if let Some(record) = &record {
-        to.push(To::Root(record));
-    }
-    Wraps::write(BACKUP, &BACKUP_KEY, (&to, root), by).expect("written")
+    Wraps::write(BACKUP, &BACKUP_KEY, (&computers(&log), root), by).expect("written")
 }
 
 /// A list signed as it is, however it is made.
@@ -92,14 +95,15 @@ fn sealed(by: &Computer, list: &Wraps) -> Signed {
 
 fn lists(w: &World) -> Vec<(&'static str, Signed)> {
     let good = written(w, &w.a, Some(record(w, &w.a)));
-    let log = state(&[&w.a, &w.b]);
-    let read = Wraps::read(&good, &log, &|_| true).expect("read");
+    let read = read_list(w, &good).expect("read");
     let mut later = read.clone();
     later.version = 2;
     let mut twice = read.clone();
     twice.to.push(read.to[0].clone());
     let mut changed = read.clone();
     changed.to[0].ciphertext[0] ^= 1;
+    let mut unrecorded = read.clone();
+    unrecorded.root = None;
     let mut forged = record(w, &w.a);
     forged.by = w.b.public_key();
     vec![
@@ -112,16 +116,21 @@ fn lists(w: &World) -> Vec<(&'static str, Signed)> {
         ("later-version", sealed(&w.a, &later)),
         ("named-twice", sealed(&w.a, &twice)),
         ("wrap-changed", sealed(&w.a, &changed)),
+        ("root-wrap-unrecorded", sealed(&w.a, &unrecorded)),
+        (
+            "other-backup",
+            Wraps::write(("capsule-2", 1), &BACKUP_KEY, (&[], None), &w.a).expect("written"),
+        ),
     ]
 }
 
 fn read_outcome(w: &World, signed: &Signed) -> String {
-    let log = state(&[&w.a, &w.b]);
-    match Wraps::read(signed, &log, &established(w)) {
+    match read_list(w, signed) {
         Ok(list) if list.root.is_some() => "ok root".into(),
         Ok(_) => "ok no-root".into(),
         Err(WrapsError::Malformed) => "malformed".into(),
         Err(WrapsError::NotTheAccounts) => "not-the-accounts".into(),
+        Err(WrapsError::OtherBackup) => "other-backup".into(),
         Err(e) => format!("{e:?}"),
     }
 }
@@ -147,11 +156,10 @@ const OPENERS: [&str; 5] = ["a", "b", "c", "root", "other"];
 
 fn write(w: &World) {
     let mut out = String::from(HEADER);
-    let log = state(&[&w.a, &w.b]);
     for (name, signed) in lists(w) {
         out += &format!("\nlist {name} {}", hex(&signed.to_bytes().expect("bytes")));
         out += &format!("\nread {name} {}", read_outcome(w, &signed));
-        if let Ok(list) = Wraps::read(&signed, &log, &established(w)) {
+        if let Ok(list) = read_list(w, &signed) {
             for opener in OPENERS {
                 out += &format!("\nopen {name} {opener} {}", opened(w, &list, opener));
             }
@@ -167,7 +175,6 @@ fn lists_of_wraps_are_what_the_vectors_say() {
     if writing() {
         write(&w);
     }
-    let log = state(&[&w.a, &w.b]);
     let mut lists = std::collections::BTreeMap::new();
     let mut checked = 0;
     for fields in read("backup-wraps.txt") {
@@ -186,7 +193,7 @@ fn lists_of_wraps_are_what_the_vectors_say() {
                 checked += 1;
             }
             "open" => {
-                let list = Wraps::read(&lists[&name], &log, &established(&w)).expect("read");
+                let list = read_list(&w, &lists[&name]).expect("read");
                 assert_eq!(
                     opened(&w, &list, &fields[2]),
                     fields[3],
@@ -198,7 +205,7 @@ fn lists_of_wraps_are_what_the_vectors_say() {
             other => panic!("unknown line {other}"),
         }
     }
-    assert!(checked >= 9 + 4 * OPENERS.len(), "{checked}");
+    assert!(checked >= 11 + 5 * OPENERS.len(), "{checked}");
 }
 
 #[test]
@@ -206,7 +213,7 @@ fn each_party_opens_its_own_wrap_and_nothing_else_does() {
     let w = world();
     let log = state(&[&w.a, &w.b]);
     let signed = written(&w, &w.a, Some(record(&w, &w.a)));
-    let list = Wraps::read(&signed, &log, &established(&w)).expect("read");
+    let list = read_list(&w, &signed).expect("read");
     assert!(list.only_for(&log));
     assert!(!list.only_for(&state(&[&w.a])));
     let key = hex(&BACKUP_KEY);
@@ -227,11 +234,42 @@ fn each_party_opens_its_own_wrap_and_nothing_else_does() {
 fn a_list_with_no_one_to_seal_to_is_refused() {
     let w = world();
     let no_key = PublicKey::new(id_core::KeyAlg::Ed25519, vec![9; 32]).expect("a key");
-    let to = [To::Computer(&no_key, b"\x01not a key")];
+    let to = [To {
+        key: &no_key,
+        encryption: b"\x01not a key",
+    }];
     let refused = Wraps::write(BACKUP, &BACKUP_KEY, (&to, None), &w.a);
     assert_eq!(refused, Err(WrapsError::BadKey));
     let long = "x".repeat(256);
     let refused = Wraps::write((&long, 1), &BACKUP_KEY, (&[], None), &w.a);
     assert_eq!(refused, Err(WrapsError::Malformed));
     assert_eq!(w.c.encryption.public_key().len(), 65);
+}
+
+#[test]
+fn only_an_established_computer_changes_the_root() {
+    let w = world();
+    let log = state(&[&w.a, &w.b]);
+    let established = |key: &PublicKey| *key == w.a.public_key();
+    let account = Account {
+        state: &log,
+        established: &established,
+    };
+    let kept = written(&w, &w.a, Some(record(&w, &w.a)));
+    let previous = account.read(&kept, BACKUP.0).expect("read");
+    // b, on probation, writes the list again: with the same root it may.
+    let same = written(&w, &w.b, Some(record(&w, &w.a)));
+    assert!(account.read_after(&same, &previous).is_ok());
+    // Without the root, or with its own, it may not.
+    let dropped = written(&w, &w.b, None);
+    let changed = written(&w, &w.b, Some(record(&w, &w.b)));
+    for list in [&dropped, &changed] {
+        assert_eq!(
+            account.read_after(list, &previous),
+            Err(WrapsError::RootChanged)
+        );
+    }
+    // a, established, may drop it.
+    let by_a = written(&w, &w.a, None);
+    assert!(account.read_after(&by_a, &previous).is_ok());
 }

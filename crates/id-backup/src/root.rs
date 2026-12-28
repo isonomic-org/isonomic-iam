@@ -69,7 +69,7 @@ impl Root {
     #[must_use]
     pub fn wrap_key(&self) -> Secret {
         // Every 32 bytes are an X25519 secret.
-        Secret::new(Kem::X25519, *self.wrap_seed()).expect("an X25519 secret")
+        Secret::new(Kem::X25519, &self.wrap_seed()).expect("an X25519 secret")
     }
 
     /// The key that signs an undo, a purge and a pointer rewrite of the
