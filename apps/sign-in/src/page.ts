@@ -463,12 +463,18 @@ export class SignInPage {
 
   /** Asks the wallet for the one signature that admits the computer's key,
    * checks who signed it, and hands it to the relay. If the relay's answer
-   * was lost before, the same signature is handed over again. False when
-   * the request or the admission's deadline is too near to hand it over. */
+   * was lost before, the same signature is handed over again, or, once too
+   * near its deadline, a new one if the account shows the first is not in.
+   * False when the request is too near its end to hand one over. */
   private async admit(who: Extract<SignedIn, { method: "wallet" }>): Promise<boolean> {
+    const late = (deadline: bigint) => deadline < BigInt(this.d.now() + DEADLINE_MARGIN_SECONDS);
+    if (this.handed && late(this.handed.signed.admission.deadline)) {
+      if (await this.numberUsed(who, this.handed.signed.admission)) return false;
+      this.handed = null;
+    }
+    if (!this.handed && late(this.deadline())) return false;
     const signed = this.handed?.signed ?? (await this.sign(who));
-    const late = Number(signed.admission.deadline) < this.d.now() + DEADLINE_MARGIN_SECONDS;
-    if (this.expired() || late) return false;
+    if (this.expired() || late(signed.admission.deadline)) return false;
     this.handed = { signed, taken: false };
     try {
       await this.d.relay.submit(signed);
@@ -483,9 +489,18 @@ export class SignInPage {
     return true;
   }
 
+  /** Whether the account is past `a`'s number: it, or another, is in. */
+  private async numberUsed(who: Extract<SignedIn, { method: "wallet" }>, a: Admission): Promise<boolean> {
+    const now = await this.d.relay.accounts(who.wallet);
+    return now.find((c) => c.account === a.account)?.nextSequence !== a.sequence;
+  }
+
+  private deadline(): bigint {
+    return BigInt(Math.min(this.d.now() + this.d.config.admissionSeconds, this.request!.expires));
+  }
+
   private async sign(who: Extract<SignedIn, { method: "wallet" }>): Promise<SignedAdmission> {
     const r = this.request!;
-    const deadline = Math.min(this.d.now() + this.d.config.admissionSeconds, r.expires);
     const admission: Admission = {
       account: who.chosen.account,
       wallet: who.wallet,
@@ -493,7 +508,7 @@ export class SignInPage {
       key: r.key,
       encryptionKey: r.encryptionKey,
       sequence: who.chosen.nextSequence,
-      deadline: BigInt(deadline),
+      deadline: this.deadline(),
       chainId: BigInt(this.d.config.chainId),
       contract: this.d.config.admissionContract,
     };

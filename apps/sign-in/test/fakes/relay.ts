@@ -33,7 +33,11 @@ export class FakeRelay implements Relay {
     const known = this.submitted.some((s) => s.signature === signed.signature);
     if (!known && held && toHex(held.genesis) !== toHex(a.genesis)) throw new RelayError("refused");
     if (!known && held?.nextSequence !== a.sequence) throw new RelayError("refused");
-    if (!this.submitted.some((s) => s.signature === signed.signature)) this.submitted.push(signed);
+    if (!known) {
+      this.submitted.push(signed);
+      // As the chain does: the account's next number moves on.
+      if (held) held.nextSequence += 1n;
+    }
     if (this.loseNextAnswer) {
       this.loseNextAnswer = false;
       throw new RelayError("unavailable");

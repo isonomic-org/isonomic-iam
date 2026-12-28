@@ -187,9 +187,11 @@ the fee. The page uses two of its calls (`src/relay.ts`):
   `408`, `410` and `429` means it was not taken; any other answer, `503`
   included, says nothing, and the page lets the person try again. The
   relay takes nothing within 60 seconds of an admission's deadline and
-  answers `410` then, even for one it took before, so the page hands
-  nothing over within 90 seconds of it (`DEADLINE_MARGIN_SECONDS`) and
-  says the key may be in if it handed it over before.
+  answers `410` then, even for one it took before. So the page hands
+  nothing over within 90 seconds of it (`DEADLINE_MARGIN_SECONDS`). For one
+  whose answer was lost, it reads the account again: if its number moved
+  on, it says the key may be in; if not, it asks for a new signature while
+  the request has the time.
 
 Tests run the page's client against a stand-in that answers as the relay
 does (`test/fakes/relay-server.ts`), and the flows against a fake relay that
@@ -256,7 +258,7 @@ environment:
 | `chainId` | The accounts' chain. |
 | `admissionContract` | The contract on that chain that takes admissions. The checked-in value is a placeholder for a local chain; `targets/test-chain.json` has the hosted test chain's. |
 | `returnUrl` | The link that brings the app forward, such as `isonomic://sign-in/done`. No token, no code. |
-| `admissionSeconds` | How long a signed admission is valid. |
+| `admissionSeconds` | How long a signed admission is valid; more than 90. |
 | `passkeyDomain` | Optional: the root domain passkeys are bound to, the page's host or a parent of it. |
 
 `SIGN_IN_TARGET=test-chain npm run build` builds the page for the hosted
