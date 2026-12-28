@@ -223,6 +223,22 @@ describe("wallet sign-in", () => {
     assert.equal(w.privy.verifyCalls.length, 0);
   });
 
+  it("frees the account when the lost admission itself is refused", async () => {
+    const other = "0x00000000000000000000000000000000000000b2";
+    w.relay.byWallet.set(w.wallet.address, [walletAccount(), walletAccount(other, 7n)]);
+    w.relay.failNextSubmit = "unavailable";
+    await open();
+    await signInByWallet();
+    click("approve");
+    await waitFor(() => assert.equal(alert(), TEXT.unavailable));
+    // Handed over again, it is refused: it is not in, so the page offers
+    // the accounts again instead of handing the same one over and over.
+    w.relay.failNextSubmit = "refused";
+    click("approve");
+    await waitFor(() => assert.notEqual(w.root.querySelector('input[name="account"]'), null));
+    assert.equal(w.relay.submitted.length, 0);
+  });
+
   it("says nothing of the key when a first admission arrives too late", async () => {
     w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
     w.relay.failNextSubmit = "expired";

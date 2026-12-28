@@ -10,7 +10,7 @@ mod common;
 use common::{hex, read, state, unhex, vectors, writing, Computer};
 use id_backup::hpke::Agreement;
 use id_backup::wallet::{root, KeyOf};
-use id_backup::wraps::{computers, Account, Opener, RootRecord, To, Wraps, WrapsError};
+use id_backup::wraps::{computers, Account, Opener, RootRecord, To, Wraps, WrapsError, MAX_GAP};
 use id_backup::Root;
 use id_core::backup::WRAPS;
 use id_core::{to_cbor, PublicKey, Signed, Signer};
@@ -336,7 +336,15 @@ fn a_list_follows_only_an_earlier_one_of_the_account() {
     let two = account.read(&two, BACKUP.0).expect("read");
     let back = written_as(&w, (BACKUP.0, 1, 4), &w.a, None);
     assert_eq!(account.read_after(&back, &two), Err(WrapsError::Older));
-    // Nor one that skips ahead, so none can take the last generation.
+    // A reader that missed some generations catches up.
+    let caught_up = written_as(&w, (BACKUP.0, 1, 1 + MAX_GAP), &w.a, None);
+    assert!(account.read_after(&caught_up, &previous).is_ok());
+    // But none skips further, so none can take the last generation.
+    let ahead = written_as(&w, (BACKUP.0, 1, 2 + MAX_GAP), &w.a, None);
+    assert_eq!(
+        account.read_after(&ahead, &previous),
+        Err(WrapsError::Older)
+    );
     let ahead = written_as(&w, (BACKUP.0, 1, u64::MAX), &w.a, None);
     assert_eq!(
         account.read_after(&ahead, &previous),

@@ -10,9 +10,9 @@
 //! established computer recorded. The computer that writes the list signs
 //! it under [`id_core::backup::WRAPS`]; the one that records a root signs
 //! that under [`id_core::backup::WRAPS_ROOT`], naming the backup, so a
-//! record holds for one backup only. Each list has a generation, exactly
-//! one more than the list it replaces, so an earlier list can't be put
-//! back and none can skip ahead. Each wrap is HPKE in base
+//! record holds for one backup only. Each list has a generation, later
+//! than the list it replaces by at most [`MAX_GAP`], so an earlier list
+//! can't be put back and none can skip to the last. Each wrap is HPKE in base
 //! mode, with the info `isonomic-iam/v1/backup-wraps` and, as associated
 //! data, the backup's name and key number:
 //! `len(name) ‖ name ‖ key number`, both numbers 8 bytes big-endian.
@@ -35,6 +35,9 @@ use zeroize::Zeroizing;
 /// The only version of the list. Version 1, with no generation and root
 /// records that did not name the backup, is no longer read.
 pub const VERSION: u8 = 2;
+/// The most generations a list may move on from the one it follows, so a
+/// reader that missed some catches up, but none can reach the last.
+pub const MAX_GAP: u64 = 1 << 16;
 /// The longest backup name, in bytes.
 pub const MAX_NAME: usize = 255;
 /// The scheme byte of a P-256 encryption key in the key log.
@@ -184,7 +187,8 @@ pub struct Wraps {
     /// The backup key's number.
     #[serde(rename = "key")]
     pub key: u64,
-    /// Exactly one more than the generation of the list it replaces.
+    /// Later than the generation of the list it replaces, by at most
+    /// [`MAX_GAP`].
     #[serde(rename = "g")]
     pub generation: u64,
     /// The root the account's computers seal to, if one is recorded. The
@@ -298,10 +302,12 @@ impl Wraps {
         })
     }
 
-    /// Whether it may follow `previous`: of the next generation and no
-    /// earlier key, or `previous` itself, however a reader kept its root.
+    /// Whether it may follow `previous`: of a later generation, by at most
+    /// [`MAX_GAP`], and no earlier key, or `previous` itself, however a
+    /// reader kept its root.
     fn follows(&self, previous: &Wraps) -> bool {
-        let next = previous.generation.checked_add(1) == Some(self.generation);
+        let gap = self.generation.checked_sub(previous.generation);
+        let next = gap.is_some_and(|gap| (1..=MAX_GAP).contains(&gap));
         let same = self.clone().without_root() == previous.clone().without_root();
         (next && self.key >= previous.key) || same
     }

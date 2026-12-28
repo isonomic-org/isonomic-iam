@@ -225,7 +225,7 @@ impl KeyLog {
     /// The log without the first entry `chain` closed unapplied, as a
     /// computer objected or it lapsed, nor any after it, which rest on it,
     /// so that its keys leave the log's end. How many entries it dropped:
-    /// none where the chain took one of those after it.
+    /// none where the chain took one of those after it and did not close it.
     ///
     /// # Errors
     ///
@@ -238,7 +238,10 @@ impl KeyLog {
         let Some(first) = self.entries.iter().position(closed) else {
             return Ok(0);
         };
-        if self.entries[first + 1..].iter().any(|e| seen(e).is_some()) {
+        if self.entries[first + 1..]
+            .iter()
+            .any(|e| seen(e).is_some_and(|s| !s.closed))
+        {
             return Ok(0);
         }
         let dropped = self.entries.split_off(first);

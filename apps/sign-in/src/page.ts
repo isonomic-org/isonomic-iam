@@ -12,7 +12,7 @@ import { h } from "./dom.ts";
 import { TEXT } from "./messages.ts";
 import { PasskeyError, type Passkeys } from "./passkey.ts";
 import { type PrivyAuth, PrivyError, type PrivySession, type VerifyAction } from "./privy.ts";
-import { type AccountChoice, DEADLINE_MARGIN_SECONDS, type Relay, RelayError } from "./relay.ts";
+import { type AccountChoice, DEADLINE_MARGIN_SECONDS, numberFree, type Relay, RelayError } from "./relay.ts";
 import { fingerprint, RequestError, readRequest, type SignInRequest, shortFingerprint } from "./request.ts";
 import { siweMessage, type Wallet, WalletError } from "./wallet.ts";
 
@@ -469,7 +469,7 @@ export class SignInPage {
     const late = (deadline: bigint) => deadline < BigInt(this.d.now() + DEADLINE_MARGIN_SECONDS);
     const lost = this.handed;
     const stale = !!lost && late(lost.signed.admission.deadline);
-    if (stale && (await this.numberUsed(who, lost.signed.admission))) return false;
+    if (stale && !numberFree(await this.d.relay.accounts(who.wallet), lost.signed.admission)) return false;
     if ((!lost || stale) && late(this.deadline())) return false;
     const signed = lost && !stale ? lost.signed : await this.sign(who);
     if (this.expired() || late(signed.admission.deadline)) return false;
@@ -478,7 +478,8 @@ export class SignInPage {
       await this.d.relay.submit(signed);
     } catch (e) {
       // A refusal: this one is not in, but a lost one before it may be.
-      if (e instanceof RelayError && e.problem === "refused") this.handed = lost;
+      if (e instanceof RelayError && e.problem === "refused")
+        this.handed = signed === lost?.signed ? null : lost;
       // Too late: one not handed over before is not in.
       if (e instanceof RelayError && e.problem === "expired") {
         if (!lost) this.handed = null;
@@ -488,13 +489,6 @@ export class SignInPage {
     }
     this.handed.taken = true;
     return true;
-  }
-
-  /** Whether `a`'s number may be used, by it or another: the account is
-   * past it, or not listed. */
-  private async numberUsed(who: Extract<SignedIn, { method: "wallet" }>, a: Admission): Promise<boolean> {
-    const now = await this.d.relay.accounts(who.wallet);
-    return now.find((c) => c.account === a.account)?.nextSequence !== a.sequence;
   }
 
   private deadline(): bigint {

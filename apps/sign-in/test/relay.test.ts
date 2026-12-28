@@ -150,6 +150,9 @@ describe("the test chain's settings", () => {
       { ...hosts, relayUrl: "https://127.0.0.1:8545" },
       { ...hosts, relayUrl: "https://localhost" },
       { ...hosts, relayUrl: "https://[::1]:8443" },
+      { ...hosts, relayUrl: "https://localhost./" },
+      { ...hosts, relayUrl: "https://[::ffff:7f00:1]:8545" },
+      { ...hosts, domain: "app.localhost." },
     ]) {
       assert.throws(() => targetConfig(base, "test-chain", bad), ConfigError);
     }

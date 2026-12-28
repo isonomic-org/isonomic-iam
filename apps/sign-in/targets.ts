@@ -37,7 +37,8 @@ function local(host: string): boolean {
     return true;
   }
   if (name !== host.toLowerCase().replace(/:\d+$/, "")) return true;
-  return /^(localhost|.*\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1?\])$/.test(name);
+  const bare = name.replace(/\.$/, "");
+  return /^(localhost|.*\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1?\]|\[::ffff:(7f|127\.).*\])$/.test(bare);
 }
 
 /** Whether `url` is an https address on another host. */

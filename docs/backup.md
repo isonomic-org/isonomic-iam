@@ -151,14 +151,15 @@ can stay in its secure chip; a root is sealed to with DHKEM(X25519). A
 computer of the account signs the list (domain `backup-wraps`). A root's
 sealing key is in the list only with the signature of the computer that
 recorded it for that backup (domain `backup-wraps-root`). Each list has a
-generation, exactly one more than the list it replaces (list version 2).
+generation, later than the list it replaces by at most `MAX_GAP` (list
+version 2).
 
 A reader refuses a list its writer's key is not in the key log for, and
 keeps a root only if a computer that is established in the account
 recorded it, so a computer that has just joined cannot add a way in;
 it drops the root's wrap with it. A service or a computer that already
 keeps a list takes the next one with `Account::read_after`. It takes the
-list of the next generation and no earlier key, or the same list again; one
+list of a later generation and no earlier key, or the same list again; one
 that seals only to computers in the key log; and, from a computer on
 probation, only one that keeps the root and the wrap to it as they are and,
 while there is a root, the same key. Such a computer writes a list again
