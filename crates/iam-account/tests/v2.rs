@@ -335,6 +335,9 @@ fn a_computer_objects_to_what_the_login_asks_for() {
     assert_eq!(offline[0].open, None);
     let refused = log.object(&offline[0], &chain, &one);
     assert_eq!(refused, Err(StepError::NothingToApprove));
+    // A request is open only under its own number.
+    let other = log.read(&holds_open(&log, 5)).expect("read").waiting;
+    assert_eq!(other[0].open, None);
     // The chain took it, and it is not open: it waits no more.
     let mut closed = ChainView {
         open: None,

@@ -7,7 +7,7 @@ use super::{Entry, Id, LogError};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What the chain says of an entry it took: the account's next admission
-/// and request numbers then, and, for one that waited, whether it carried
+/// and request numbers when it took it, before the entry, and, for one that waited, whether it carried
 /// it out. A removal or a recovery ends the admissions before it, and a
 /// request a computer objected to uses its number with no entry in the log.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -27,8 +27,10 @@ pub trait OnChain {
     /// the log back puts two entries at one position.
     fn seen(&self, head: &Id) -> Option<Seen>;
     /// The request the chain holds open, by its number and the digest of
-    /// the change it asks for, or `None` where none is or it is not known.
-    /// Only it may be objected to.
+    /// the change it asks for, or `None` where none is. A reader that says
+    /// what the chain took ([`OnChain::seen`]) reads this too, as an entry
+    /// the chain took and holds open no more is closed. Only it may be
+    /// objected to.
     fn open_request(&self) -> Option<(u64, Id)>;
 }
 

@@ -37,16 +37,19 @@ impl Waiting {
         let open = chain.open_request();
         let at = |index: usize| {
             let entry = entries.get(index)?;
-            let (joins, leaves) = match &entry.proof {
-                Proof::Admission { admission, .. } => (
-                    Some(Key::Public(admission.device_key.clone()).id()),
-                    Vec::new(),
-                ),
-                Proof::Request(request) => (request.added, request.removed.clone()),
+            // A request names its number; an admission takes the next.
+            let (joins, leaves, number) = match &entry.proof {
+                Proof::Admission { admission, .. } => {
+                    let joins = Key::Public(admission.device_key.clone()).id();
+                    (Some(joins), Vec::new(), None)
+                }
+                Proof::Request(r) => (r.added, r.removed.clone(), Some(r.counter)),
                 Proof::Rotation(_) => return None,
             };
             let digest = entry.body.change(account).digest(account);
-            let open = open.filter(|(_, d)| *d == digest).map(|(n, _)| n);
+            let open = open
+                .filter(|&(n, d)| d == digest && number.is_none_or(|own| own == n))
+                .map(|(n, _)| n);
             // Taken by the chain, and not open: closed.
             let taken = chain.seen(&entry.body.head(account)).is_some();
             (open.is_some() || !taken).then_some(Waiting {
