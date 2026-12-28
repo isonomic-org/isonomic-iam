@@ -4,7 +4,9 @@
 //! An account in version 2 of the format, as a computer holds it.
 #![cfg(feature = "format-v2")]
 
-use iam_account::v2::{KeyLog, LoadError, Newcomer, SignIn, Signs, StepError, SAVED_VERSION};
+use iam_account::v2::{
+    KeyLog, LoadError, Newcomer, SignIn, Signs, StepError, Waiting, SAVED_VERSION,
+};
 use id_core::{from_cbor, to_cbor, KeyAlg, PublicKey};
 use id_eth::admission::{Admission, Commit, Contract, GenesisRecord, Key, Kind};
 use id_eth::change::is_signed_by_key;
@@ -254,7 +256,12 @@ fn the_email_login_asks_to_add_a_computer_which_waits() {
     assert_eq!(view.sign_in_after, Some(Some(SignIn::Login(next))));
     let waiting = view.computers.iter().find(|c| c.id == two.id());
     assert_eq!(waiting.map(|c| c.trusted), Some(false));
+    // It shows as waiting, for the other computers to object to.
+    let joins: Vec<_> = view.waiting.iter().map(|w| (w.index, w.joins)).collect();
+    assert_eq!(joins, [(0, Some(two.id()))]);
     assert!(trust(&log, &took_all(&log)).iter().all(|(_, t)| *t));
+    let done = log.read(&took_all(&log)).expect("read");
+    assert_eq!(done.waiting, []);
 }
 
 #[test]
@@ -289,20 +296,100 @@ fn a_computer_approves_what_the_login_asks_for_at_once() {
     log.push(entry).expect("taken");
     let view = log.read(&()).expect("read");
     assert_eq!(view.replayed.state.keys.head().0, 1);
+    // Approved, it does not wait.
+    assert_eq!(view.waiting, []);
+}
+
+/// The chain where it was before `log`'s first entry, which it holds
+/// open as the request `counter`.
+fn holds_open(log: &KeyLog, counter: u64) -> ChainView {
+    let contract = &log.account().contract;
+    let genesis = log.read(&()).expect("read").replayed.state.keys.genesis();
+    let change = log.entries()[0].body.change(contract);
+    ChainView {
+        head: (0, genesis),
+        open: Some((counter, change.digest(contract))),
+        ..ChainView::default()
+    }
 }
 
 #[test]
 fn a_computer_objects_to_what_the_login_asks_for() {
-    let log = emails();
+    let mut log = emails();
     let (_, entry) = asked_for_two(&log, None);
     // It waits, so there is nothing to approve, but a computer may object.
     let one = Seeded::new(1);
     let nothing = log.approve(entry.clone(), &one);
     assert_eq!(nothing, Err(StepError::NothingToApprove));
-    let (objection, signature) = log.object(&entry, &one).expect("objected");
+    log.push(entry).expect("taken");
+    let chain = holds_open(&log, 0);
+    let view = log.read(&chain).expect("read");
+    let waits = &view.waiting[0];
+    let (objection, signature) = log.object(waits, &chain, &one).expect("objected");
     assert_eq!(objection.counter, 0);
     let digest = objection.digest(&log.account().contract);
     assert!(is_signed_by_key(&digest, &one.public_key(), &signature));
+    // Read offline it is not known to be open, and once the chain closed
+    // it, it is not: there is nothing to object to.
+    let offline = log.read(&()).expect("read").waiting;
+    assert_eq!(offline[0].open, None);
+    let refused = log.object(&offline[0], &chain, &one);
+    assert_eq!(refused, Err(StepError::NothingToApprove));
+    // A request is open only under its own number.
+    let other = log.read(&holds_open(&log, 5)).expect("read").waiting;
+    assert_eq!(other[0].open, None);
+    // Once the chain says it closed it, it waits no more; until then it
+    // stays listed, also where the reader did not give the open request.
+    let mut closed = ChainView {
+        open: None,
+        ..chain
+    };
+    let head = log.entries()[0].body.head(&log.account().contract);
+    closed.seen.insert(head, Seen::default());
+    assert_eq!(log.read(&closed).expect("read").waiting.len(), 1);
+    let closing = Seen {
+        closed: true,
+        ..Seen::default()
+    };
+    closed.seen.insert(head, closing);
+    assert_eq!(log.read(&closed).expect("read").waiting, []);
+    let refused = log.object(waits, &closed, &one);
+    assert_eq!(refused, Err(StepError::NothingToApprove));
+}
+
+#[test]
+fn an_admission_no_computer_approved_waits_and_takes_a_request_number() {
+    let wallet = EthKey::from_seed(&[7; 32]);
+    let mut log = wallets(&wallet);
+    let two = Seeded::new(2);
+    let admitted = admission(&log, &wallet, &two, two.encryption());
+    let entry = log.join(admitted, &newcomer(&two, 102), &two);
+    log.push(entry.expect("an entry")).expect("taken");
+    assert_eq!(
+        log.read(&())
+            .expect("read")
+            .replayed
+            .state
+            .keys
+            .next_request(),
+        1
+    );
+    // The chain holds it open under the number it gave it.
+    let chain = holds_open(&log, 3);
+    let view = log.read(&chain).expect("read");
+    let waiting: Vec<_> = view.waiting.iter().map(|w| (w.open, w.joins)).collect();
+    assert_eq!(waiting, [(Some(3), Some(two.id()))]);
+    let one = Seeded::new(1);
+    let waits = &view.waiting[0];
+    let (objection, _) = log.object(waits, &chain, &one).expect("objected");
+    assert_eq!(objection.counter, 3);
+    // Not under another number.
+    let wrong = Waiting {
+        open: Some(4),
+        ..waits.clone()
+    };
+    let refused = log.object(&wrong, &chain, &one);
+    assert_eq!(refused, Err(StepError::NothingToApprove));
 }
 
 /// The shape of saved bytes, to make bytes the log would never save.

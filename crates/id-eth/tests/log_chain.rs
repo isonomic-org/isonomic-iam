@@ -47,6 +47,10 @@ impl OnChain for NoHead {
     fn seen(&self, head: &[u8; 32]) -> Option<Seen> {
         self.0.seen(head)
     }
+
+    fn open_request(&self) -> Option<(u64, [u8; 32])> {
+        self.0.open_request()
+    }
 }
 
 #[test]

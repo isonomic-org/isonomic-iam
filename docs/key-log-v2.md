@@ -91,4 +91,25 @@ refused (`asked`). It waits on the chain, unless a computer approved it
 before the login signed (`approve_join`). Every statement is
 typed data in the account's domain (`Signs`).
 
+What the apps show comes from one read (`KeyLog::read`, a `View`):
+
+- **Sign-in**: how the person signs in now (`sign_in`), and how they will
+  once what waits applies (`sign_in_after`).
+- **Computers**: each one, and whether its encryption key is trusted yet.
+  A new computer that is not trusted yet shows that it waits.
+- **Waiting**: each entry that waits 48 hours on the chain (`waiting`): the
+  computer it brings in, the ones it takes out, and, when the chain holds
+  it open (`openRequest()`), its request number. A login's request opens
+  one, and so does a wallet's admission that no computer approved, each
+  taking the next number. A computer objects to the open one (`object`);
+  the chain takes the objection only from a computer that may object.
+  One the chain took and closed unapplied (objected to, or lapsed) is no
+  longer listed.
+- **Approving**: a computer approves what the login asks for before the
+  login signs it (`approve_join`), so that it applies at once.
+
+A computer stores the log (`save`) and reads it back (`load`), naming the
+account and genesis it expects, so that a log of another account is
+refused.
+
 `crates/id-eth/tests/vectors/log.txt` pins the digests of a three-entry log.

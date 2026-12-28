@@ -320,6 +320,9 @@ pub struct Replayed {
     pub settled: State,
     /// The indexes, from 0, of the entries the chain has yet to vouch for.
     pub unconfirmed: Vec<usize>,
+    /// Those of them that wait 48 hours, during which a computer may
+    /// object to the one the chain holds open ([`OnChain::open_request`]).
+    pub waiting: Vec<usize>,
     /// The date of the last entry.
     pub at: Timestamp,
     /// The state at each position of the log's branch, from the genesis on.
@@ -376,6 +379,7 @@ pub fn replay(
         branch: vec![state.clone()],
         state,
         unconfirmed: Vec::new(),
+        waiting: Vec::new(),
         at: 0,
         positions: Vec::new(),
     };
@@ -443,12 +447,16 @@ impl Replayed {
         // for after it.
         let kept = |&i: &usize| self.positions.get(i).is_some_and(|&p| p < body.position);
         self.unconfirmed.retain(kept);
+        self.waiting.retain(kept);
         self.positions.push(body.position);
         if !vouched {
             if self.unconfirmed.is_empty() {
                 self.settled = base;
             }
             self.unconfirmed.push(index);
+            if timing == Timing::AfterWait {
+                self.waiting.push(index);
+            }
         } else if self.unconfirmed.is_empty() {
             self.settled = self.state.clone();
         }
@@ -508,6 +516,10 @@ fn apply(
             computer,
             approval,
         } => {
+            // A join that waits takes the login's next request number.
+            if let Some(next) = asked {
+                keys.requests_from(next);
+            }
             let wallet = (admission, wallet_signature.as_slice());
             let approval = approval.as_ref().map(Signature::by);
             keys.join(&change, computer.by(), wallet, admissions, approval)
