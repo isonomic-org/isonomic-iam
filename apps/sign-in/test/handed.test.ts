@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { SignedAdmission } from "../src/admission.ts";
 import { Handed } from "../src/handed.ts";
+import { DEADLINE_MARGIN_SECONDS } from "../src/relay.ts";
 
 /** Only the deadline matters here. */
 const signed = (deadline: number) =>
@@ -33,8 +34,11 @@ describe("what the page handed over", () => {
     h.hand(second, false);
     h.refused(second, 99);
     assert.equal(h.latest, second);
-    // Past the first's deadline, nothing else may land.
-    h.refused(second, 101);
+    // Still within the margin for clocks that differ, it may.
+    h.refused(second, 100 + DEADLINE_MARGIN_SECONDS);
+    assert.equal(h.latest, second);
+    // Past it, nothing else may land.
+    h.refused(second, 101 + DEADLINE_MARGIN_SECONDS);
     assert.equal(h.latest, null);
   });
 
