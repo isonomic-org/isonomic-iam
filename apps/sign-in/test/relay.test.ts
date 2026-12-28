@@ -130,6 +130,8 @@ describe("the test chain's settings", () => {
     assert.equal(passkeys.passkeyDomain, "example");
     const port = targetConfig(base, "test-chain", { ...hosts, relayUrl: "https://relay.example:8443" });
     assert.equal(port.relayUrl, "https://relay.example:8443");
+    const served = targetConfig(base, "test-chain", { ...hosts, domain: "sign-in.example:8443" });
+    assert.equal(served.domain, "sign-in.example:8443");
   });
 
   it("need the page's own host and the relay's address", () => {

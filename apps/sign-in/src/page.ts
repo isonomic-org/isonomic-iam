@@ -477,8 +477,8 @@ export class SignInPage {
     try {
       await this.d.relay.submit(signed);
     } catch (e) {
-      // A refusal is an answer: the key is not in, and the account is free.
-      if (e instanceof RelayError && e.problem === "refused") this.handed = null;
+      // A refusal: this one is not in, but a lost one before it may be.
+      if (e instanceof RelayError && e.problem === "refused") this.handed = lost;
       // Too late: one not handed over before is not in.
       if (e instanceof RelayError && e.problem === "expired") {
         if (!lost) this.handed = null;

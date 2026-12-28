@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { recoverSigner } from "../src/admission.ts";
 import { TEXT } from "../src/messages.ts";
+import { FakeComputer } from "./fakes/computer.ts";
 import { FakeWallet } from "./fakes/wallet.ts";
 import { waitFor } from "./support.ts";
 import {
@@ -198,6 +199,27 @@ describe("wallet sign-in", () => {
     // It was handed over once and may still land: the person is told so.
     assert.equal(field("key-warning"), TEXT.keyMayBeIn);
     assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
+    assert.equal(w.privy.verifyCalls.length, 0);
+  });
+
+  it("keeps warning when a fresh admission is refused after a lost one", async () => {
+    w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
+    w.relay.failNextSubmit = "unavailable";
+    await open(
+      FakeComputer.link(w.computer.verificationUriComplete, await w.computer.request(w.clock.now + 1800)),
+    );
+    await signInByWallet();
+    click("approve");
+    await waitFor(() => assert.equal(alert(), TEXT.unavailable));
+    // Near the first one's deadline a new one is signed for the same
+    // number, and the relay refuses it: the first may have landed.
+    w.clock.now += 550;
+    w.relay.failNextSubmit = "refused";
+    click("approve");
+    await waitFor(() => assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 2));
+    // The page still says the key may be in, and no other account is offered.
+    await waitFor(() => assert.ok(w.root.textContent.includes(TEXT.alreadyAdmitted)));
+    assert.equal(w.root.querySelector('input[name="account"]'), null);
     assert.equal(w.privy.verifyCalls.length, 0);
   });
 

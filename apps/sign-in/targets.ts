@@ -28,7 +28,7 @@ export function hostsFrom(env: Record<string, string | undefined>): Hosts {
   };
 }
 
-/** Whether `host` names this computer, or no host at all. */
+/** Whether `host`, with any port, names this computer, or no host. */
 function local(host: string): boolean {
   let name: string;
   try {
@@ -36,7 +36,7 @@ function local(host: string): boolean {
   } catch {
     return true;
   }
-  if (name !== host.toLowerCase()) return true;
+  if (name !== host.toLowerCase().replace(/:\d+$/, "")) return true;
   return /^(localhost|.*\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1?\])$/.test(name);
 }
 
