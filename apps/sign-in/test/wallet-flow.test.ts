@@ -178,7 +178,7 @@ describe("wallet sign-in", () => {
     w.clock.now += 550;
     click("approve");
     await until("problem");
-    assert.equal(alert(), TEXT.request.expired);
+    assert.equal(alert(), TEXT.lostAdmission);
     assert.equal(field("key-warning"), TEXT.keyMayBeIn);
     assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
     assert.equal(w.privy.verifyCalls.length, 0);
@@ -195,7 +195,7 @@ describe("wallet sign-in", () => {
     w.clock.now += 550;
     click("approve");
     await until("problem");
-    assert.equal(alert(), TEXT.request.expired);
+    assert.equal(alert(), TEXT.lostAdmission);
     // It was handed over once and may still land: the person is told so.
     assert.equal(field("key-warning"), TEXT.keyMayBeIn);
     assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
@@ -215,7 +215,7 @@ describe("wallet sign-in", () => {
     w.clock.now += 550;
     click("approve");
     await until("problem");
-    assert.equal(alert(), TEXT.request.expired);
+    assert.equal(alert(), TEXT.lostAdmission);
     assert.equal(field("key-warning"), TEXT.keyMayBeIn);
     assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
     assert.equal(w.relay.submitted.length, 0);

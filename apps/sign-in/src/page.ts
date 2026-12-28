@@ -470,7 +470,8 @@ export class SignInPage {
     const lost = this.handed.latest;
     if (!lost && late(this.deadline())) return TEXT.request.expired;
     const signed = lost ?? (await this.sign(who));
-    if (this.expired() || late(signed.admission.deadline)) return TEXT.request.expired;
+    const ended = lost ? TEXT.lostAdmission : TEXT.request.expired;
+    if (this.expired() || late(signed.admission.deadline)) return ended;
     this.handed.hand(signed);
     try {
       await this.d.relay.submit(signed);
@@ -480,7 +481,7 @@ export class SignInPage {
       if (lost && problem === "refused") return TEXT.lostAdmission;
       if (problem === "refused" || problem === "expired") {
         if (!lost) this.handed.forget();
-        if (problem === "expired") return TEXT.request.expired;
+        if (problem === "expired") return ended;
       }
       throw e;
     }
