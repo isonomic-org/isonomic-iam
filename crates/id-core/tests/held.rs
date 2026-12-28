@@ -337,6 +337,18 @@ open e0,e1,e2 NOW
 offer recovery3,after-recovery4 c NOW advanced 4
 offer after-recovery4 a NOW advanced 5
 
+# A computer that is not current yet brings its own admission: an entry
+# under a device rotation key (the email login's too) that adds it and
+# takes nothing. Its next entries follow the usual rules; another entry
+# it brings is not its admission.
+open e0,e1,e2 NOW
+offer add-d3 d NOW advanced 4
+open e0,e1,e2 NOW
+offer e0,e1,e2,add-d3,cut-after-d4 d DAYS held 4
+open e0,e1,e2 NOW
+offer cut3 d NOW not-recovery 3
+offer plain3 d NOW not-recovery 3
+
 # Too far ahead, and nothing to attach to.
 open e0,e1,e2 NOW
 offer ahead3 a NOW ahead-3 3
