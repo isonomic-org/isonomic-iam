@@ -11,7 +11,7 @@ import { normalizeAddress } from "../src/address.ts";
 import { type Admission, contractForm, typedData } from "../src/admission.ts";
 import { ConfigError } from "../src/config.ts";
 import { HttpRelay, type RelayError } from "../src/relay.ts";
-import { targetConfig } from "../targets.ts";
+import { hostsFrom, targetConfig } from "../targets.ts";
 import { StandInRelay } from "./fakes/relay-server.ts";
 import { FakeWallet } from "./fakes/wallet.ts";
 
@@ -55,6 +55,17 @@ const problem = (p: Promise<unknown>) =>
   );
 
 describe("the relay client against the relay's own answers", () => {
+  it("says an admission too near its deadline expired, not refused", async () => {
+    const { client, admission, sign } = setup();
+    const signed = await sign(admission());
+    await client.submit(signed);
+    const late = new HttpRelay(
+      "https://relay.test",
+      async () => new Response('{"error":"expired"}', { status: 410 }),
+    );
+    assert.equal(await problem(late.submit(signed)), "expired");
+  });
+
   it("lists the wallet's accounts and hands over an admission once", async () => {
     const { relay, wallet, client, admission, sign } = setup();
     const [choice] = await client.accounts(wallet.address);
@@ -73,7 +84,6 @@ describe("the relay client against the relay's own answers", () => {
     const refusals = [
       admission({ sequence: 3n }),
       admission({ genesis: new Uint8Array(32).fill(11) }),
-      admission({ deadline: NOW + 30n }),
       admission({ chainId: 902n }),
     ];
     for (const a of refusals) {
@@ -107,16 +117,37 @@ describe("the relay client against the relay's own answers", () => {
 describe("the test chain's settings", () => {
   const base = JSON.parse(readFileSync(new URL("../public/config.json", import.meta.url), "utf8"));
 
-  it("name the hosted test chain, with the relay given at build time", () => {
-    const config = targetConfig(base, "test-chain", "https://relay.example/");
+  const hosts = { domain: "sign-in.example", relayUrl: "https://relay.example/" };
+
+  it("name the hosted test chain, with its hosts given at build time", () => {
+    const config = targetConfig(base, "test-chain", hosts);
     assert.equal(config.chainId, 901);
     assert.equal(config.admissionContract, contract);
     assert.equal(config.relayUrl, "https://relay.example");
+    assert.equal(config.domain, "sign-in.example");
+    assert.equal(config.passkeyDomain, undefined);
+    const passkeys = targetConfig(base, "test-chain", { ...hosts, passkeyDomain: "example" });
+    assert.equal(passkeys.passkeyDomain, "example");
   });
 
-  it("need the relay's address", () => {
-    assert.throws(() => targetConfig(base, "test-chain", undefined), ConfigError);
-    assert.throws(() => targetConfig(base, "test-chain", "ftp://relay"), ConfigError);
-    assert.throws(() => targetConfig(base, "../public/config", "https://relay.example"), ConfigError);
+  it("need the page's own host and the relay's address", () => {
+    for (const bad of [
+      { ...hosts, relayUrl: undefined },
+      { ...hosts, relayUrl: "ftp://relay" },
+      { ...hosts, domain: undefined },
+      { ...hosts, domain: "localhost" },
+    ]) {
+      assert.throws(() => targetConfig(base, "test-chain", bad), ConfigError);
+    }
+    assert.throws(() => targetConfig(base, "../public/config", hosts), ConfigError);
+  });
+
+  it("are read from the build's environment", () => {
+    const env = { SIGN_IN_DOMAIN: "a.example", SIGN_IN_RELAY_URL: "https://r.example" };
+    assert.deepEqual(hostsFrom(env), {
+      domain: "a.example",
+      relayUrl: "https://r.example",
+      passkeyDomain: undefined,
+    });
   });
 });

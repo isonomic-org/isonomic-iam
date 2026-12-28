@@ -184,8 +184,12 @@ the fee. The page uses two of its calls (`src/relay.ts`):
 - `POST <relayUrl>/v1/admissions` with `{"typed_data", "signature"}`
   answers `200 {"taken": true}` once it is on the chain, also when it was
   before, so the page may hand the same one over again. A `4xx` other than
-  `408` and `429` means it was not taken; any other answer, `503` included,
-  says nothing, and the page lets the person try again.
+  `408`, `410` and `429` means it was not taken; any other answer, `503`
+  included, says nothing, and the page lets the person try again. The
+  relay takes nothing within 60 seconds of an admission's deadline and
+  answers `410` then, even for one it took before, so the page hands
+  nothing over within 90 seconds of it (`DEADLINE_MARGIN_SECONDS`) and
+  says the key may be in if it handed it over before.
 
 Tests run the page's client against a stand-in that answers as the relay
 does (`test/fakes/relay-server.ts`), and the flows against a fake relay that
@@ -255,11 +259,12 @@ environment:
 | `admissionSeconds` | How long a signed admission is valid. |
 | `passkeyDomain` | Optional: the root domain passkeys are bound to, the page's host or a parent of it. |
 
-`SIGN_IN_TARGET=test-chain SIGN_IN_RELAY_URL=https://… npm run build`
-builds the page for the hosted test chain: `targets/test-chain.json` sets
-its chain id (901) and admission contract, and the relay's address is
-given at build time, as it differs between hosts. The build checks the
-result as the page does at load.
+`SIGN_IN_TARGET=test-chain npm run build` builds the page for the hosted
+test chain: `targets/test-chain.json` sets its chain id (901) and
+admission contract, and where it is served is given at build time, as it
+differs between hosts: `SIGN_IN_DOMAIN` (the page's own host, never this
+computer), `SIGN_IN_RELAY_URL`, and `SIGN_IN_PASSKEY_DOMAIN` for passkeys.
+The build checks the result as the page does at load.
 
 No live Privy app id exists yet. The checked-in `config.json` holds
 `TEST-ONLY-not-a-real-privy-app-id` (`TEST_PRIVY_APP_ID`), and the page

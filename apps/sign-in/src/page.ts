@@ -12,7 +12,7 @@ import { h } from "./dom.ts";
 import { TEXT } from "./messages.ts";
 import { PasskeyError, type Passkeys } from "./passkey.ts";
 import { type PrivyAuth, PrivyError, type PrivySession, type VerifyAction } from "./privy.ts";
-import { type AccountChoice, type Relay, RelayError } from "./relay.ts";
+import { type AccountChoice, DEADLINE_MARGIN_SECONDS, type Relay, RelayError } from "./relay.ts";
 import { fingerprint, RequestError, readRequest, type SignInRequest, shortFingerprint } from "./request.ts";
 import { siweMessage, type Wallet, WalletError } from "./wallet.ts";
 
@@ -463,18 +463,20 @@ export class SignInPage {
 
   /** Asks the wallet for the one signature that admits the computer's key,
    * checks who signed it, and hands it to the relay. If the relay's answer
-   * was lost before, the same signature is handed over again. False, with
-   * nothing handed over, when the request expired while the wallet was
-   * asked. */
+   * was lost before, the same signature is handed over again. False when
+   * the request or the admission's deadline is too near to hand it over. */
   private async admit(who: Extract<SignedIn, { method: "wallet" }>): Promise<boolean> {
     const signed = this.handed?.signed ?? (await this.sign(who));
-    if (this.expired()) return false;
+    const late = Number(signed.admission.deadline) < this.d.now() + DEADLINE_MARGIN_SECONDS;
+    if (this.expired() || late) return false;
     this.handed = { signed, taken: false };
     try {
       await this.d.relay.submit(signed);
     } catch (e) {
       // A refusal is an answer: the key is not in, and the account is free.
       if (e instanceof RelayError && e.problem === "refused") this.handed = null;
+      // Too late to hand over: whether it was taken before stays unknown.
+      if (e instanceof RelayError && e.problem === "expired") return false;
       throw e;
     }
     this.handed.taken = true;

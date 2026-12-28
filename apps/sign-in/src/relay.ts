@@ -23,7 +23,13 @@ export interface AccountChoice {
   label?: string;
 }
 
-export type RelayProblem = "refused" | "unavailable";
+/** `expired`: the relay takes no admission this close to its deadline, and
+ * says nothing then of whether it took it before. */
+export type RelayProblem = "refused" | "expired" | "unavailable";
+
+/** How long before its deadline an admission is still handed over: the
+ * relay's own 60 seconds, and time for the call. */
+export const DEADLINE_MARGIN_SECONDS = 90;
 
 export class RelayError extends Error {
   readonly problem: RelayProblem;
@@ -94,6 +100,7 @@ export class HttpRelay implements Relay {
       throw new RelayError("unavailable");
     }
     // A timeout or a rate limit is not an answer about the admission.
+    if (res.status === 410) throw new RelayError("expired");
     const refused = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
     if (refused) throw new RelayError("refused");
     if (!res.ok) throw new RelayError("unavailable");

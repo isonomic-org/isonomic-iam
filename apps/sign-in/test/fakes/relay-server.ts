@@ -77,8 +77,10 @@ export class StandInRelay {
       normalizeAddress(t.domain.verifyingContract) !== this.contract
     )
       return answer(400, { error: "wrong_contract" });
-    if (!this.ownKey(t, signature, m.wallet)) return answer(400, { error: "bad_signature" });
+    // In the relay's order: the deadline before the signature, both before
+    // whether it was taken already.
     if (BigInt(m.deadline) < this.now() + DEADLINE_MARGIN) return answer(410, { error: "expired" });
+    if (!this.ownKey(t, signature, m.wallet)) return answer(400, { error: "bad_signature" });
     const held = this.accounts.find((a) => a.account === normalizeAddress(m.account));
     const refused = (reason: string) => answer(409, { error: "refused", reason });
     if (!held || held.wallet !== normalizeAddress(m.wallet)) return refused("NotAccountWallet");
