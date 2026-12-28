@@ -104,7 +104,6 @@ id-backup
 rustc_version
 semver
 x25519-dalek
-zeroize_derive
 # The way to a hosted test login only (iam-email-login and email-login-test,
 # feature `hosted`, off by default): an HTTPS client, the one thing here
 # that connects to another computer. It talks only to an email login that
