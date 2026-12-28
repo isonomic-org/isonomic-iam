@@ -10,7 +10,9 @@
 //!   the next entry, under a device's rotation key or an owner's word,
 //!   adding its signing key and one device rotation key for it, replacing
 //!   at most the signer's own, and nothing else. This is how the email
-//!   login's key lets one computer in.
+//!   login's key lets one computer in. Any device rotation key still
+//!   committed can do it, which is why taking a computer out must leave
+//!   out its rotation key too.
 //! - An entry under a device's rotation key that takes something from a
 //!   computer other than the one that brings it (a signing key or its
 //!   encryption key, a device rotation key it does not sign with, a bound
