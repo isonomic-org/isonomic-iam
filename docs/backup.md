@@ -58,7 +58,16 @@ keeps what it applied, what it holds and a branch that forked, and says
 what each offer led to (`Outcome`, or `OfferError` with nothing changed):
 
 - A continuation is applied when a current computer brings it (the caller
-  checked its request), or when a recovery key signed its last entry.
+  checked its request), or when a recovery key signed its last entry. A
+  new computer brings its own admission itself: the next entry, signed
+  under a device's rotation key (the email login's included) or with the
+  word of the owner wallet the log binds, that adds its signing key and
+  one device rotation key for it, replaces at most the signer's own, and
+  does nothing else. It is taken only while nothing is held or forked.
+  The log does not say which device rotation key is the email login's,
+  so any one still committed can let a computer in this way: taking a
+  computer out must leave out its rotation key too.
+  Once applied, the new computer is current and can save.
 - An entry under a device's rotation key that takes something from a
   computer other than the one that brings it (a signing key or its
   encryption key, a device rotation key it does not sign with, a bound

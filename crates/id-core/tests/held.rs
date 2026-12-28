@@ -141,6 +141,37 @@ fn moving_an_agent_to_another_owner_waits_for_a_second_computer() {
 }
 
 #[test]
+fn a_newcomer_brings_an_admission_that_gives_nothing_more() {
+    const T: u64 = 1_767_000_000;
+    let a = computer("a").public_key();
+    let d = computer("d").public_key();
+    let genesis = (vec![Op::add(a)], next(1, 0));
+    let log =
+        Log::create(Kind::Person, None, genesis.0, genesis.1, T, &computer("a")).expect("genesis");
+    let admit = |commit: Vec<Commitment>| entry(&log, vec![Op::add(d.clone())], commit, T, &key(1));
+    let mut two_devices = next(2, 0);
+    two_devices.insert(1, Commitment::device(&key(3).public_key()));
+    let offers = [
+        (admit(next(2, 0)), Ok(Outcome::Advanced)),
+        (admit(two_devices), Ok(Outcome::Advanced)),
+    ];
+    for (n, (offered, expected)) in offers.into_iter().enumerate() {
+        let mut held = HeldLog::open(log.entries(), T, &[]).expect("open");
+        assert_eq!(held.offer(&[offered], Some(&d), T, &[]), expected, "{n}");
+    }
+    // A third new device rotation key is more than an admission commits.
+    let mut three = next(2, 0);
+    three.insert(1, Commitment::device(&key(3).public_key()));
+    three.insert(1, Commitment::device(&key(4).public_key()));
+    let mut held = HeldLog::open(log.entries(), T, &[]).expect("open");
+    let offered = admit(three);
+    assert_eq!(
+        held.offer(&[offered], Some(&d), T, &[]),
+        Err(OfferError::NotRecovery)
+    );
+}
+
+#[test]
 #[ignore = "writes new vectors"]
 fn write_vectors() {
     const T: u64 = 1_767_000_000;
@@ -336,6 +367,22 @@ offer other3,other4 - NOW superseded 4
 open e0,e1,e2 NOW
 offer recovery3,after-recovery4 c NOW advanced 4
 offer after-recovery4 a NOW advanced 5
+
+# A computer that is not current yet brings its own admission: an entry
+# under a device rotation key (the email login's too) that adds it and
+# takes nothing. Its next entries follow the usual rules; another entry
+# it brings is not its admission; and it is not taken while an entry is
+# held.
+open e0,e1,e2 NOW
+offer add-d3 d NOW advanced 4
+open e0,e1,e2 NOW
+offer e0,e1,e2,add-d3,cut-after-d4 d DAYS held 4
+open e0,e1,e2 NOW
+offer cut3 d NOW not-recovery 3
+offer plain3 d NOW not-recovery 3
+open e0,e1,e2 NOW
+offer cut3 a DAYS held 3
+offer add-d3 d DAYS not-recovery 3
 
 # Too far ahead, and nothing to attach to.
 open e0,e1,e2 NOW

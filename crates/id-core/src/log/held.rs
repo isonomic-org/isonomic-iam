@@ -5,7 +5,14 @@
 //! itself: what it applied, what it holds, and a branch that forked.
 //!
 //! - A continuation is applied, when a current computer brings it or a
-//!   recovery key signed its last entry.
+//!   recovery key signed its last entry. A computer that is not current
+//!   yet may bring its own admission, while nothing is held or forked:
+//!   the next entry, under a device's rotation key or an owner's word,
+//!   adding its signing key and one device rotation key for it, replacing
+//!   at most the signer's own, and nothing else. This is how the email
+//!   login's key lets one computer in. Any device rotation key still
+//!   committed can do it, which is why taking a computer out must leave
+//!   out its rotation key too.
 //! - An entry under a device's rotation key that takes something from a
 //!   computer other than the one that brings it (a signing key or its
 //!   encryption key, a device rotation key it does not sign with, a bound
@@ -28,10 +35,13 @@
 //!
 //! Every entry is verified as [`super::replay`] does.
 
-use super::{committed_role, BindingCheck, Entry, LogError, Role, State, DOMAIN, MAX_ENTRIES};
-use crate::{clock, from_cbor, to_cbor, Digest, Error, PublicKey, Signed, Timestamp};
+mod walk;
+
+use super::{BindingCheck, Entry, LogError, State};
+use crate::{from_cbor, to_cbor, Digest, Error, PublicKey, Signed, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use walk::{dated, id, past_recovery, shared, walk, Step};
 
 /// The most entries held at once.
 pub const MAX_HELD: usize = 8;
@@ -106,96 +116,6 @@ impl From<LogError> for OfferError {
     fn from(e: LogError) -> Self {
         OfferError::Log(e)
     }
-}
-
-/// What one entry of a verified chain is: whose rotation key signed it,
-/// the signing keys it takes out or gives another encryption key, whether
-/// it takes anything else that is no signing key's, and its date.
-struct Step {
-    role: Role,
-    cuts: Vec<PublicKey>,
-    rekeys: Vec<PublicKey>,
-    narrows: bool,
-    at: Timestamp,
-}
-
-impl Step {
-    /// Whether it waits for a second computer when `by` brings it: a
-    /// computer may take out or rekey its own signing key at once.
-    fn held(&self, by: Option<&PublicKey>) -> bool {
-        let others = self.cuts.iter().chain(&self.rekeys).any(|k| Some(k) != by);
-        self.role == Role::Device && (self.narrows || others)
-    }
-}
-
-/// Whether `after` takes what `before` had, other than from a signing
-/// key: a device rotation key other than `signer`'s, a bound account or
-/// owner, or the controller.
-fn narrows(before: &State, after: &State, signer: &Digest) -> bool {
-    let devices = |s: &State| -> Vec<Digest> {
-        let device = s.next.iter().filter(|c| c.role == Role::Device);
-        device.map(|c| c.key).collect()
-    };
-    let kept = devices(after);
-    let dropped = devices(before)
-        .into_iter()
-        .any(|k| k != *signer && !kept.contains(&k));
-    let rebound = before
-        .bindings
-        .iter()
-        .any(|(s, b)| after.bindings.get(s) != Some(b));
-    let owners = !before.owners.is_subset(&after.owners);
-    dropped || rebound || owners || before.controller != after.controller
-}
-
-/// Verifies `chain` from its first entry, and says what each entry is.
-fn walk(chain: &[Signed], checks: &[&dyn BindingCheck]) -> Result<(State, Vec<Step>), LogError> {
-    let (first, rest) = chain.split_first().ok_or(LogError::Empty)?;
-    if chain.len() > MAX_ENTRIES {
-        return Err(LogError::TooLong);
-    }
-    let mut state = State::start(first, checks)?;
-    let mut steps = vec![Step {
-        role: Role::Device,
-        cuts: Vec::new(),
-        rekeys: Vec::new(),
-        narrows: false,
-        at: state.at,
-    }];
-    for signed in rest {
-        let signer = signed.signer().fingerprint();
-        let role = committed_role(&state.next, &signer);
-        let before = state.clone();
-        state.step(signed, checks)?;
-        let cuts = before.keys.keys().filter(|k| !state.keys.contains_key(*k));
-        let rekeys = before
-            .keys
-            .iter()
-            .filter(|(k, enc)| state.keys.get(*k).is_some_and(|e| e != *enc));
-        steps.push(Step {
-            role: role.unwrap_or(Role::Device),
-            cuts: cuts.cloned().collect(),
-            rekeys: rekeys.map(|(k, _)| k.clone()).collect(),
-            narrows: narrows(&before, &state, &signer),
-            at: state.at,
-        });
-    }
-    Ok((state, steps))
-}
-
-fn id(signed: &Signed) -> Digest {
-    signed.id(DOMAIN)
-}
-
-/// How many entries two chains share from the start.
-fn shared(a: &[Signed], b: &[Signed]) -> usize {
-    a.iter().zip(b).take_while(|(a, b)| id(a) == id(b)).count()
-}
-
-/// The position after the last entry under a recovery key from `from` on.
-fn past_recovery(steps: &[Step], from: usize) -> Option<usize> {
-    let last = steps[from..].iter().rposition(|s| s.role == Role::Recovery);
-    last.map(|i| from + i + 1)
 }
 
 /// An offer once verified: the whole chain and its steps, where its last
@@ -332,8 +252,8 @@ impl HeldLog {
         if common == chain.len() {
             return Ok(Outcome::Unchanged);
         }
-        let by = by.filter(|k| self.state.keys.contains_key(*k));
         let recovery = past_recovery(&steps, common);
+        let by = self.bringer(by, (&steps, common), recovery);
         if by.is_none() && recovery != Some(chain.len()) {
             return Err(OfferError::NotRecovery);
         }
@@ -355,6 +275,24 @@ impl HeldLog {
         Ok(outcome)
     }
 
+    /// Who brings an offer whose entries from `at` on are `steps`: `by`
+    /// if it is a current computer, or a newcomer whose own admission is
+    /// the first of them, right after the applied log, with no recovery
+    /// entry among them, while nothing is held or forked: a newcomer
+    /// neither settles nor forks what current computers brought.
+    fn bringer<'a>(
+        &self,
+        by: Option<&'a PublicKey>,
+        (steps, at): (&[Step], usize),
+        recovery: Option<usize>,
+    ) -> Option<&'a PublicKey> {
+        let current = |k: &&PublicKey| self.state.keys.contains_key(*k);
+        let quiet = self.held.is_empty() && self.fork.is_none();
+        let next = quiet && at == self.applied.len() && recovery.is_none();
+        let admitted = |k: &&PublicKey| next && steps.get(at).is_some_and(|s| s.admits(k));
+        by.filter(|k| current(k) || admitted(k))
+    }
+
     /// `chain` continues the applied log from position `at`.
     fn follow(&mut self, offered: &Offered<'_>, at: usize) -> Result<Outcome, OfferError> {
         let Offered {
@@ -371,7 +309,7 @@ impl HeldLog {
             return Err(OfferError::Frozen);
         }
         // A recovery entry may have taken the computer that brings them out.
-        let by = by.filter(|k| self.state.keys.contains_key(*k));
+        let by = by.filter(|k| recovery.is_none() || self.state.keys.contains_key(*k));
         let from = recovery.unwrap_or(at);
         if self.competes(chain.get(from).zip(steps.get(from)), by) {
             let fork = self.fork.insert(Fork {
@@ -518,11 +456,4 @@ impl HeldLog {
         }
         Ok(restored)
     }
-}
-
-/// Refuses the first entry from position `from` on dated too far ahead.
-fn dated(steps: &[Step], from: usize, now: Timestamp) -> Result<(), OfferError> {
-    let before = |i: usize| i.checked_sub(1).map_or(0, |i| steps[i].at);
-    let ahead = (from..steps.len()).find(|&i| clock::ahead(steps[i].at, before(i), now));
-    ahead.map_or(Ok(()), |i| Err(OfferError::Ahead(i as u64)))
 }
