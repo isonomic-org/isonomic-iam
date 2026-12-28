@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+id-backup.workspace = true
 id-core.workspace = true
 id-eth.workspace = true
 ring.workspace = true

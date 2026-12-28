@@ -24,9 +24,14 @@ pub const LEAF: &str = "backup-leaf";
 pub const POINTER: &str = "backup-pointer";
 /// The list of the backup's key wraps, which a computer signs.
 pub const WRAPS: &str = "backup-wraps";
+/// A root's sealing key in that list, which the computer that records it
+/// signs.
+pub const WRAPS_ROOT: &str = "backup-wraps-root";
 
 /// Every domain here.
-pub const ALL: [&str; 7] = [OP, OP_BODY, ROOT, LEAF_NAME, LEAF, POINTER, WRAPS];
+pub const ALL: [&str; 8] = [
+    OP, OP_BODY, ROOT, LEAF_NAME, LEAF, POINTER, WRAPS, WRAPS_ROOT,
+];
 
 #[test]
 fn each_domain_is_its_own() {
