@@ -355,6 +355,15 @@ fn a_computer_objects_to_what_the_login_asks_for() {
     assert_eq!(log.read(&closed).expect("read").waiting, []);
     let refused = log.object(waits, &closed, &one);
     assert_eq!(refused, Err(StepError::NothingToApprove));
+    // Its keys stay at the log's end until the log drops it.
+    let before = log.read(&closed).expect("read").computers.len();
+    assert_eq!(log.drop_closed(&()), 0);
+    assert_eq!(log.drop_closed(&closed), 1);
+    assert_eq!(log.entries(), []);
+    let after = log.read(&closed).expect("read");
+    assert!(after.computers.len() < before, "{before} {after:?}");
+    assert_eq!(after.sign_in_after, None);
+    assert_eq!(log.drop_closed(&closed), 0);
 }
 
 #[test]

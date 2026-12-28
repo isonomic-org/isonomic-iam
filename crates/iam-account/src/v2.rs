@@ -222,6 +222,21 @@ impl KeyLog {
         Ok(self)
     }
 
+    /// The log without the first entry `chain` closed unapplied, as a
+    /// computer objected or it lapsed, nor any after it, which rest on it,
+    /// so that its keys leave the log's end. How many entries it dropped.
+    pub fn drop_closed(&mut self, chain: &impl OnChain) -> usize {
+        let contract = &self.account.contract;
+        let closed = |entry: &Entry| {
+            let seen = chain.seen(&entry.body.head(contract));
+            seen.is_some_and(|seen| seen.closed)
+        };
+        let Some(first) = self.entries.iter().position(closed) else {
+            return 0;
+        };
+        self.entries.split_off(first).len()
+    }
+
     /// The account as the log and `chain` say (`()` offline).
     ///
     /// # Errors
