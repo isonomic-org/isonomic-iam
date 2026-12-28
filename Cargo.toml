@@ -7,6 +7,7 @@ default-members = [
     "crates/iam-account",
     "crates/iam-bench",
     "crates/iam-email-login",
+    "crates/id-backup",
     "crates/id-check",
     "crates/id-core",
     "crates/id-eth",
@@ -30,6 +31,7 @@ license = "GPL-3.0-or-later"
 ciborium = { version = "0.2", default-features = false }
 k256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
 p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
 ring = { version = "0.17", default-features = false, features = ["alloc"] }
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
 serde_bytes = { version = "0.11", default-features = false, features = ["alloc"] }
@@ -38,6 +40,7 @@ zeroize = { version = "1", default-features = false, features = ["alloc"] }
 
 iam-account = { path = "crates/iam-account" }
 iam-email-login = { path = "crates/iam-email-login" }
+id-backup = { path = "crates/id-backup" }
 id-check = { path = "crates/id-check" }
 id-core = { path = "crates/id-core" }
 id-eth = { path = "crates/id-eth" }

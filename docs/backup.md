@@ -108,7 +108,42 @@ HKDF-SHA256 of the seed, with the salt of the kit's other keys
 For a seed of 32 bytes of 99, `backup_find` is
 `7ae983eca856360d18162e0bcea47a71bbc02a60a6ca75c04d5fa7eb30c6d308`.
 
-When no computer is left, the account's wallet or email sign-in opens the
-backup, with the recovery kit as the fallback. How the wallet and the email
-sign-in get these three values is not written yet; until it is, only the
-kit has them.
+When no computer is left, the account's wallet opens the backup. A
+computer still in the account can give a new one the backup key after it
+approves it. An email-only account that loses every computer cannot open
+its earlier backups and starts a new one; no copy of the backup key is
+kept anywhere else.
+
+### The wallet's root (`id_backup::wallet`)
+
+The owner wallet signs, with `personal_sign`, the text that
+`KeyOf::message` gives for the account, the chain and a key number. The
+signature must be 65 bytes from the owner wallet itself: a contract
+wallet's signature is refused, as it need not be the same each time.
+From it, `r ‖ s` with `s` in its low form (`v` dropped, so 0/1 and 27/28
+are the same) is the key material, and
+
+    root = HKDF-SHA256(ikm = r ‖ s, salt = "isonomic-backup-root",
+        info = "wallet-v1" ‖ chain id (u64) ‖ account (20 bytes) ‖ n (u64))
+
+The three values above come from `root` as they come from a kit's seed
+(`Root::of_kit_seed`), so the service sees no difference. A wallet must
+give the same signature for the same text; `same_signature` lets an app
+ask twice and compare before it records a root. Examples:
+`crates/id-core/tests/vectors/backup-wallet.txt`.
+
+### The list of key wraps (`id_backup::wraps`)
+
+Each backup key is sealed once per opener, with HPKE base mode
+(RFC 9180: HKDF-SHA256, ChaCha20-Poly1305), with the backup's name and
+the key number as associated data. A computer is sealed to with
+DHKEM(P-256), as its encryption key in the key log is a P-256 key that
+can stay in its secure chip; a root is sealed to with DHKEM(X25519). A
+computer of the account signs the list (domain `backup-wraps`). A root's
+sealing key is in the list only with the signature of the computer that
+recorded it (domain `backup-wraps-root`).
+
+A reader refuses a list its writer's key is not in the key log for, and
+keeps a root only if a computer that is established in the account
+recorded it, so a computer that has just joined cannot add a way in.
+Examples: `crates/id-core/tests/vectors/backup-wraps.txt`.

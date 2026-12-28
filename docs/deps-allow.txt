@@ -93,6 +93,18 @@ core-foundation
 core-foundation-sys
 security-framework
 security-framework-sys
+# Backups (id-backup): X25519 for a root's sealing key, and P-256 key
+# agreement for a computer's (p256's ecdh, which brings hkdf). Pure
+# arithmetic; nothing here opens a socket.
+curve25519-dalek
+curve25519-dalek-derive
+fiat-crypto
+hkdf
+id-backup
+rustc_version
+semver
+x25519-dalek
+zeroize_derive
 # The way to a hosted test login only (iam-email-login and email-login-test,
 # feature `hosted`, off by default): an HTTPS client, the one thing here
 # that connects to another computer. It talks only to an email login that

@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 const ALLOWED: &[(&str, &str)] = &[
     ("apps/sign-in/src/request.ts", "\"isonomic-id/v1/\""),
     ("crates/id-core/src/key.rs", "b\"isonomic-id/v1/\""),
+    ("crates/id-backup/src/root.rs", "b\"isonomic-id/v1\""),
     ("crates/id-eth/src/lib.rs", "Isonomic ID binding v1"),
     ("crates/id-eth/src/lib.rs", "b\"isonomic-id/v1/account\\0\""),
     ("crates/id-eth/src/lib.rs", "b\"isonomic-id/v1\""),

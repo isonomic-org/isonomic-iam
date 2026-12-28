@@ -28,8 +28,8 @@
 //!   Typing the words into a wallet shows an unrelated account, and exposes
 //!   the phrase to that wallet; tell people not to.
 //!
-//! The three backup derivations are the backup design's, while how a
-//! backup is opened without a computer is still to be decided
+//! The kit is one kind of backup root ([`RecoveryKit::backup_root`]), not
+//! in use while there are no kits; the owner wallet brings the other
 //! (`docs/backup.md`).
 //!
 //! The seed carries 256 bits, so nothing is stretched and there is no
@@ -37,8 +37,10 @@
 
 mod phrase;
 
+pub use id_backup::BackupAuthKey;
 pub use phrase::{word_list, Phrase, PhraseError, LIST_SHA256, PHRASE_WORDS};
 
+use id_backup::Root;
 use id_core::log::{Commitment, Role, State, MAX_ENTRIES};
 use id_core::{Error, KeyAlg, PublicKey, Signer};
 use id_eth::EthKey;
@@ -140,36 +142,28 @@ impl RecoveryKit {
             .find(|key| committed.contains(&key.public_key().fingerprint()))
     }
 
-    /// The name the pointer to this kit's backup is found by. The service
-    /// sees it, hashed under the domain [`id_core::backup::POINTER`], so it
-    /// opens nothing.
-    pub fn backup_find(&self) -> [u8; 32] {
-        *self.derive(b"backup-find")
+    /// The root of this kit's backup ([`id_backup::Root`]): the three
+    /// values that open it come from the seed, each with its own info.
+    pub fn backup_root(&self) -> Root {
+        Root::of_kit_seed(&self.seed)
     }
 
-    /// The X25519 secret that computers seal a backup's finder and archive
-    /// key to, as the seed of the sealing key. Never sent anywhere.
+    /// The name the pointer to this kit's backup is found by
+    /// ([`Root::find`]).
+    pub fn backup_find(&self) -> [u8; 32] {
+        self.backup_root().find()
+    }
+
+    /// The X25519 secret that computers seal a backup's keys to
+    /// ([`Root::wrap_seed`]). Never sent anywhere.
     pub fn backup_wrap(&self) -> Zeroizing<[u8; 32]> {
-        self.derive(b"backup-wrap")
+        self.backup_root().wrap_seed()
     }
 
     /// The key that signs an undo, a purge and a pointer rewrite of this
-    /// kit's backup. Its public half is what the service keeps.
+    /// kit's backup ([`Root::auth`]).
     pub fn backup_auth(&self) -> BackupAuthKey {
-        let secret = self.derive(b"backup-auth");
-        let pair = Ed25519KeyPair::from_seed_unchecked(secret.as_slice()).expect("an Ed25519 seed");
-        BackupAuthKey { pair }
-    }
-
-    fn derive(&self, info: &[u8]) -> Zeroizing<[u8; 32]> {
-        let mut out = Zeroizing::new([0u8; 32]);
-        let info = [info];
-        hkdf::Salt::new(hkdf::HKDF_SHA256, SALT)
-            .extract(self.seed.as_slice())
-            .expand(&info, Len32)
-            .and_then(|okm| okm.fill(out.as_mut_slice()))
-            .expect("32 bytes from HKDF");
-        out
+        self.backup_root().auth()
     }
 
     /// The identity's Ethereum key, the same from the same words every time.
@@ -214,30 +208,6 @@ impl Signer for RecoveryKey {
 impl fmt::Debug for RecoveryKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "RecoveryKey({})", self.index)
-    }
-}
-
-/// The key a kit signs for its backup with ([`RecoveryKit::backup_auth`]).
-pub struct BackupAuthKey {
-    pair: Ed25519KeyPair,
-}
-
-impl Signer for BackupAuthKey {
-    fn public_key(&self) -> PublicKey {
-        PublicKey {
-            alg: KeyAlg::Ed25519,
-            bytes: self.pair.public_key().as_ref().to_vec(),
-        }
-    }
-
-    fn sign(&self, framed: &[u8]) -> Result<Vec<u8>, Error> {
-        Ok(self.pair.sign(framed).as_ref().to_vec())
-    }
-}
-
-impl fmt::Debug for BackupAuthKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("BackupAuthKey")
     }
 }
 
