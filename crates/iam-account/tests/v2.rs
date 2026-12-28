@@ -335,10 +335,14 @@ fn a_computer_objects_to_what_the_login_asks_for() {
     assert_eq!(offline[0].open, None);
     let refused = log.object(&offline[0], &chain, &one);
     assert_eq!(refused, Err(StepError::NothingToApprove));
-    let closed = ChainView {
+    // The chain took it, and it is not open: it waits no more.
+    let mut closed = ChainView {
         open: None,
         ..chain
     };
+    let head = log.entries()[0].body.head(&log.account().contract);
+    closed.seen.insert(head, Seen::default());
+    assert_eq!(log.read(&closed).expect("read").waiting, []);
     let refused = log.object(waits, &closed, &one);
     assert_eq!(refused, Err(StepError::NothingToApprove));
 }

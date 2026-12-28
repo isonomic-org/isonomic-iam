@@ -103,6 +103,8 @@ What the apps show comes from one read (`KeyLog::read`, a `View`):
   one, and so does a wallet's admission that no computer approved, each
   taking the next number. A computer objects to the open one (`object`);
   the chain takes the objection only from a computer that may object.
+  One the chain took and closed unapplied (objected to, or lapsed) is no
+  longer listed.
 - **Approving**: a computer approves what the login asks for before the
   login signs it (`approve_join`), so that it applies at once.
 

@@ -4,13 +4,15 @@
 //! What waits 48 hours on the chain, as the apps show it.
 
 use id_eth::admission::{Contract, Key};
-use id_eth::log::{Entry, Proof, Replayed};
+use id_eth::log::{Entry, OnChain, Proof, Replayed};
 
 type Id = [u8; 32];
 
-/// An entry that waits 48 hours on the chain before it applies. While the
-/// chain holds it open, a computer in the account may object to it
-/// ([`super::KeyLog::object`]).
+/// An entry that waits 48 hours on the chain before it applies: not sent
+/// yet, or held open. While the chain holds it open, a computer in the
+/// account may object to it ([`super::KeyLog::object`]). One the chain
+/// took and closed unapplied, as a computer objected or it lapsed, waits
+/// no more.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiting {
     /// Its index in the log, from 0.
@@ -20,18 +22,19 @@ pub struct Waiting {
     /// The computers it takes out.
     pub leaves: Vec<Id>,
     /// The number of the request it is, where the chain holds it open: not
-    /// sent yet, closed, or read offline, it is `None`.
+    /// sent yet, or read offline, it is `None`.
     pub open: Option<u64>,
 }
 
 impl Waiting {
-    /// What waits in the log `entries` of `account`, as `replayed` read
-    /// it, with the request the chain holds `open`.
+    /// What waits in the log `entries` of `account`, as `replayed` read it
+    /// with `chain`.
     pub(super) fn all(
         (entries, account): (&[Entry], &Contract),
         replayed: &Replayed,
-        open: Option<(u64, Id)>,
+        chain: &impl OnChain,
     ) -> Vec<Self> {
+        let open = chain.open_request();
         let at = |index: usize| {
             let entry = entries.get(index)?;
             let (joins, leaves) = match &entry.proof {
@@ -43,11 +46,14 @@ impl Waiting {
                 Proof::Rotation(_) => return None,
             };
             let digest = entry.body.change(account).digest(account);
-            Some(Waiting {
+            let open = open.filter(|(_, d)| *d == digest).map(|(n, _)| n);
+            // Taken by the chain, and not open: closed.
+            let taken = chain.seen(&entry.body.head(account)).is_some();
+            (open.is_some() || !taken).then_some(Waiting {
                 index,
                 joins,
                 leaves,
-                open: open.filter(|(_, d)| *d == digest).map(|(n, _)| n),
+                open,
             })
         };
         replayed

@@ -246,11 +246,7 @@ impl KeyLog {
             sign_in,
             sign_in_after: (after != sign_in).then_some(after),
             computers,
-            waiting: Waiting::all(
-                (&self.entries, &self.account.contract),
-                &replayed,
-                chain.open_request(),
-            ),
+            waiting: Waiting::all((&self.entries, &self.account.contract), &replayed, chain),
             replayed,
         })
     }
