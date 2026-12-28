@@ -174,18 +174,28 @@ and how its first admission reaches the page is not built.
 
 ### The relay
 
-The page uses two calls (`src/relay.ts`), whose HTTP form is provisional
-and changes with the relay, which is separate work:
+The relay is isonomic-chain's admission relay (its
+`docs/admission-relay.md`), which puts an admission on the chain and pays
+the fee. The page uses two of its calls (`src/relay.ts`):
 
 - `GET <relayUrl>/v1/accounts?wallet=0x…` returns
-  `{"accounts": [{"account", "wallet", "genesis", "next_sequence", "label"?}]}`.
+  `{"accounts": [{"account", "wallet", "genesis", "next_sequence"}]}`.
   The page passes over an account whose `next_sequence` is `"0"`.
-- `POST <relayUrl>/v1/admissions` with `{"typed_data", "signature"}`. The
-  same admission sent twice must succeed twice and count once, and a `4xx`
-  other than `408` and `429` must mean it was not taken.
+- `POST <relayUrl>/v1/admissions` with `{"typed_data", "signature"}`
+  answers `200 {"taken": true}` once it is on the chain, also when it was
+  before, so the page may hand the same one over again. A `4xx` other than
+  `408`, `410` and `429` means it was not taken; any other answer, `503`
+  included, says nothing, and the page lets the person try again. The
+  relay takes nothing within 60 seconds of an admission's deadline and
+  answers `410` then, even for one it took before. So the page hands
+  nothing over within 90 seconds of it (`DEADLINE_MARGIN_SECONDS`). For one
+  whose answer was lost, it reads the account again: if its number moved
+  on, it says the key may be in; if not, it asks for a new signature while
+  the request has the time.
 
-Tests use a fake relay that keeps what it is handed and refuses a
-signature its wallet did not make.
+Tests run the page's client against a stand-in that answers as the relay
+does (`test/fakes/relay-server.ts`), and the flows against a fake relay that
+keeps what it is handed and refuses a signature its wallet did not make.
 
 ## A passkey, if the person wants one
 
@@ -246,10 +256,17 @@ environment:
 | `domain` | The host the page is served from, as the wallet shows it in the sign-in message. |
 | `relayUrl` | Where admissions are handed to. |
 | `chainId` | The accounts' chain. |
-| `admissionContract` | The contract on that chain that takes admissions. The checked-in value is a placeholder: no contract is deployed yet. |
+| `admissionContract` | The contract on that chain that takes admissions. The checked-in value is a placeholder for a local chain; `targets/test-chain.json` has the hosted test chain's. |
 | `returnUrl` | The link that brings the app forward, such as `isonomic://sign-in/done`. No token, no code. |
-| `admissionSeconds` | How long a signed admission is valid. |
+| `admissionSeconds` | How long a signed admission is valid; more than 90. |
 | `passkeyDomain` | Optional: the root domain passkeys are bound to, the page's host or a parent of it. |
+
+`SIGN_IN_TARGET=test-chain npm run build` builds the page for the hosted
+test chain: `targets/test-chain.json` sets its chain id (901) and
+admission contract, and where it is served is given at build time, as it
+differs between hosts: `SIGN_IN_DOMAIN` (the page's own host, never this
+computer), `SIGN_IN_RELAY_URL`, and `SIGN_IN_PASSKEY_DOMAIN` for passkeys.
+The build checks the result as the page does at load.
 
 No live Privy app id exists yet. The checked-in `config.json` holds
 `TEST-ONLY-not-a-real-privy-app-id` (`TEST_PRIVY_APP_ID`), and the page

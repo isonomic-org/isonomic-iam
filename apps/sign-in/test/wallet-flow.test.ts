@@ -166,6 +166,24 @@ describe("wallet sign-in", () => {
     assert.equal(w.relay.submitted.length, 1);
   });
 
+  it("hands nothing over again once too near the admission's deadline", async () => {
+    w.relay.byWallet.set(w.wallet.address, [walletAccount()]);
+    w.relay.loseNextAnswer = true;
+    await open();
+    await signInByWallet();
+    click("approve");
+    await waitFor(() => assert.equal(alert(), TEXT.unavailable));
+    // Within the relay's margin of the deadline, ten minutes on.
+    w.clock.now += 550;
+    click("approve");
+    await until("problem");
+    assert.equal(alert(), TEXT.request.expired);
+    // The first may have been taken: the person is told so.
+    assert.equal(field("key-warning"), TEXT.keyMayBeIn);
+    assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 1);
+    assert.equal(w.privy.verifyCalls.length, 0);
+  });
+
   it("nothing can be pressed or changed while the wallet is asked", async () => {
     const other = "0x00000000000000000000000000000000000000b2";
     w.relay.byWallet.set(w.wallet.address, [walletAccount(), walletAccount(other, 7n)]);

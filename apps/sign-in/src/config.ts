@@ -6,6 +6,7 @@
 // environment.
 
 import { type Address, isAddress, normalizeAddress } from "./address.ts";
+import { DEADLINE_MARGIN_SECONDS } from "./relay.ts";
 
 export interface Config {
   /** The Privy app id. */
@@ -84,6 +85,8 @@ export function parseConfig(raw: unknown): Config {
     returnUrl,
     admissionSeconds: int("admissionSeconds"),
   };
+  if (config.admissionSeconds <= DEADLINE_MARGIN_SECONDS)
+    throw new ConfigError(`config.admissionSeconds is not over ${DEADLINE_MARGIN_SECONDS}`);
   if (r.privyClientId !== undefined) config.privyClientId = str("privyClientId");
   if (r.passkeyDomain !== undefined) {
     const root = str("passkeyDomain");

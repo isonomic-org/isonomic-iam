@@ -1,9 +1,9 @@
 // Copyright 2026 Anud Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Where a signed admission goes. The relay that puts it on the chain is
-// separate work; this page needs only the two calls below. The HTTP paths
-// are provisional and change with the relay.
+// Where a signed admission goes: the admission relay of isonomic-chain
+// (its docs/admission-relay.md), which puts it on the chain and pays the
+// fee. This page needs two of its calls.
 
 import { hexToBytes } from "@noble/hashes/utils.js";
 import { type Address, isAddress, normalizeAddress } from "./address.ts";
@@ -23,7 +23,13 @@ export interface AccountChoice {
   label?: string;
 }
 
-export type RelayProblem = "refused" | "unavailable";
+/** `expired`: the relay takes no admission this close to its deadline, and
+ * says nothing then of whether it took it before. */
+export type RelayProblem = "refused" | "expired" | "unavailable";
+
+/** How long before its deadline an admission is still handed over: the
+ * relay's own 60 seconds, and time for the call. */
+export const DEADLINE_MARGIN_SECONDS = 90;
 
 export class RelayError extends Error {
   readonly problem: RelayProblem;
@@ -76,11 +82,14 @@ export class HttpRelay implements Relay {
   }
 
   async submit(signed: SignedAdmission): Promise<void> {
-    await this.send("/v1/admissions", {
+    const res = await this.send("/v1/admissions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ typed_data: typedData(signed.admission), signature: signed.signature }),
     });
+    // Only `taken` says it is on the chain; any other answer says nothing.
+    const body = (await res.json().catch(() => null)) as { taken?: unknown } | null;
+    if (body?.taken !== true) throw new RelayError("unavailable");
   }
 
   private async send(path: string, init: RequestInit): Promise<Response> {
@@ -91,6 +100,7 @@ export class HttpRelay implements Relay {
       throw new RelayError("unavailable");
     }
     // A timeout or a rate limit is not an answer about the admission.
+    if (res.status === 410) throw new RelayError("expired");
     const refused = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
     if (refused) throw new RelayError("refused");
     if (!res.ok) throw new RelayError("unavailable");
