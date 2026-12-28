@@ -16,6 +16,8 @@ export class FakeRelay implements Relay {
   loseNextAnswer = false;
   /** Takes nothing the next time it is handed one, and answers this. */
   failNextSubmit: RelayProblem | null = null;
+  /** Runs once, as the next admission is handed over, before the answer. */
+  onNextSubmit: (() => void) | null = null;
 
   async accounts(wallet: Address): Promise<AccountChoice[]> {
     if (this.failNextAccounts) {
@@ -26,6 +28,9 @@ export class FakeRelay implements Relay {
   }
 
   async submit(signed: SignedAdmission): Promise<void> {
+    const before = this.onNextSubmit;
+    this.onNextSubmit = null;
+    before?.();
     const failed = this.failNextSubmit;
     this.failNextSubmit = null;
     if (failed) throw new RelayError(failed);

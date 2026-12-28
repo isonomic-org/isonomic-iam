@@ -124,7 +124,11 @@ the app then joins the account with the email code is in
    without the computer signed in: an expired code, or a session that ended.
 
 If the relay refuses an admission, the page reads the account again before
-the next try, since another computer may have been let in meanwhile.
+the next try, since another computer may have been let in meanwhile. If the
+account still takes that admission's number next, nothing handed over for
+it is in and the account is free. If not, an admission handed over before
+it, whose answer was lost, may be why, so the page keeps saying the key may
+be in (`src/handed.ts`).
 
 While a step runs, every button and choice on the page is disabled. If the
 answer to an approval is lost and the code is then refused, the request runs

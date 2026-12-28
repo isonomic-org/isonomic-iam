@@ -472,11 +472,15 @@ export class SignInPage {
     if ((!lost || stale) && late(this.deadline())) return false;
     const signed = lost && !stale ? lost : await this.sign(who);
     if (this.expired() || late(signed.admission.deadline)) return false;
-    this.handed.hand(signed, stale);
+    this.handed.hand(signed);
     try {
       await this.d.relay.submit(signed);
     } catch (e) {
-      if (e instanceof RelayError && e.problem === "refused") this.handed.refused(lost, this.d.now());
+      // The account says whether this, or one before it, may be in.
+      if (e instanceof RelayError && e.problem === "refused") {
+        const now = await this.d.relay.accounts(who.wallet);
+        this.handed.refused(lost, numberFree(now, signed.admission));
+      }
       // Too late: one not handed over before is not in.
       if (e instanceof RelayError && e.problem === "expired") {
         if (!lost) this.handed.forget();

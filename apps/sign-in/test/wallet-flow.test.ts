@@ -212,9 +212,12 @@ describe("wallet sign-in", () => {
     click("approve");
     await waitFor(() => assert.equal(alert(), TEXT.unavailable));
     // Near the first one's deadline a new one is signed for the same
-    // number, and the relay refuses it: the first may have landed.
+    // number, and the relay refuses it: the first landed meanwhile.
     w.clock.now += 550;
     w.relay.failNextSubmit = "refused";
+    w.relay.onNextSubmit = () => {
+      w.relay.byWallet.get(w.wallet.address)![0]!.nextSequence += 1n;
+    };
     click("approve");
     await waitFor(() => assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 2));
     // The page still says the key may be in, and no other account is offered.
@@ -239,7 +242,8 @@ describe("wallet sign-in", () => {
     click("approve");
     await waitFor(() => assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 2));
     await waitFor(() => assert.equal(alert(), TEXT.unavailable));
-    // The second, handed again, is refused: the first may be why.
+    // The second, handed again, is refused: the first landed.
+    w.relay.byWallet.get(w.wallet.address)![0]!.nextSequence += 1n;
     w.relay.failNextSubmit = "refused";
     click("approve");
     await waitFor(() => assert.ok(w.root.textContent.includes(TEXT.alreadyAdmitted)));
