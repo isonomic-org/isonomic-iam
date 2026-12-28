@@ -212,6 +212,44 @@ fn a_computer_signs_out_by_its_rotation_key() {
     assert_eq!(gone, Err(StepError::NotInAccount));
 }
 
+#[test]
+fn dropping_a_closed_entry_drops_what_rests_on_it() {
+    let wallet = EthKey::from_seed(&[7; 32]);
+    let mut log = wallets(&wallet);
+    let two = Seeded::new(2);
+    let admitted = admission(&log, &wallet, &two, two.encryption());
+    let entry = log.join(admitted, &newcomer(&two, 102), &two);
+    log.push(entry.expect("an entry")).expect("taken");
+    let entry = log.sign_out(&two.id(), &Seeded::new(102), 2_000);
+    log.push(entry.expect("an entry")).expect("taken");
+    let contract = log.account().contract;
+    let heads: Vec<_> = log
+        .entries()
+        .iter()
+        .map(|e| e.body.head(&contract))
+        .collect();
+    let genesis = log.read(&()).expect("read").replayed.state.keys.genesis();
+    let mut chain = ChainView {
+        head: (0, genesis),
+        ..ChainView::default()
+    };
+    let closing = Seen {
+        closed: true,
+        ..Seen::default()
+    };
+    chain.seen.insert(heads[0], closing);
+    // Where the chain took what rests on it, nothing is dropped.
+    let mut took = chain.clone();
+    took.seen.insert(heads[1], Seen::default());
+    assert_eq!(log.clone().drop_closed(&took), Ok(0));
+    // Where it closed that too, or never saw it, both go.
+    let mut both = chain.clone();
+    both.seen.insert(heads[1], closing);
+    assert_eq!(log.clone().drop_closed(&both), Ok(2));
+    assert_eq!(log.drop_closed(&chain), Ok(2));
+    assert_eq!(log.entries(), []);
+}
+
 const LOGIN: u8 = 50;
 const NEXT_LOGIN: u8 = 51;
 

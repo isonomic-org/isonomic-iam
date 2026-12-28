@@ -55,6 +55,8 @@ export class SignInPage {
   /** The admission handed to the relay, and whether the relay said it took it.
    * From then on the account is settled: the key may be in it already. */
   private handed: { signed: SignedAdmission; taken: boolean } | null = null;
+  /** One handed over before the one in `handed`, for its number, may land. */
+  private replaced = false;
   /** An approval was sent to Privy and its answer was lost. */
   private approveUnknown = false;
   private readonly adding: AddPasskey;
@@ -472,6 +474,7 @@ export class SignInPage {
     if (stale && !numberFree(await this.d.relay.accounts(who.wallet), lost.signed.admission)) return false;
     if ((!lost || stale) && late(this.deadline())) return false;
     const signed = lost && !stale ? lost.signed : await this.sign(who);
+    if (stale) this.replaced = true;
     if (this.expired() || late(signed.admission.deadline)) return false;
     this.handed = { signed, taken: false };
     try {
@@ -479,7 +482,7 @@ export class SignInPage {
     } catch (e) {
       // A refusal: this one is not in, but a lost one before it may be.
       if (e instanceof RelayError && e.problem === "refused")
-        this.handed = signed === lost?.signed ? null : lost;
+        this.handed = signed === lost?.signed && !this.replaced ? null : lost;
       // Too late: one not handed over before is not in.
       if (e instanceof RelayError && e.problem === "expired") {
         if (!lost) this.handed = null;

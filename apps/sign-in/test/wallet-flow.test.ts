@@ -223,6 +223,30 @@ describe("wallet sign-in", () => {
     assert.equal(w.privy.verifyCalls.length, 0);
   });
 
+  it("keeps warning when a replacement is lost too and then refused", async () => {
+    const other = "0x00000000000000000000000000000000000000b2";
+    w.relay.byWallet.set(w.wallet.address, [walletAccount(), walletAccount(other, 7n)]);
+    w.relay.failNextSubmit = "unavailable";
+    await open(
+      FakeComputer.link(w.computer.verificationUriComplete, await w.computer.request(w.clock.now + 1800)),
+    );
+    await signInByWallet();
+    click("approve");
+    await waitFor(() => assert.equal(alert(), TEXT.unavailable));
+    // Near the first's deadline a second is signed, and its answer is lost.
+    w.clock.now += 550;
+    w.relay.failNextSubmit = "unavailable";
+    click("approve");
+    await waitFor(() => assert.equal(w.wallet.calls.filter((c) => c === "eth_signTypedData_v4").length, 2));
+    await waitFor(() => assert.equal(alert(), TEXT.unavailable));
+    // The second, handed again, is refused: the first may be why.
+    w.relay.failNextSubmit = "refused";
+    click("approve");
+    await waitFor(() => assert.ok(w.root.textContent.includes(TEXT.alreadyAdmitted)));
+    assert.equal(w.root.querySelector('input[name="account"]'), null);
+    assert.equal(w.privy.verifyCalls.length, 0);
+  });
+
   it("frees the account when the lost admission itself is refused", async () => {
     const other = "0x00000000000000000000000000000000000000b2";
     w.relay.byWallet.set(w.wallet.address, [walletAccount(), walletAccount(other, 7n)]);

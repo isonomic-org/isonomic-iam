@@ -105,7 +105,8 @@ What the apps show comes from one read (`KeyLog::read`, a `View`):
   the chain takes the objection only from a computer that may object.
   One the chain took and closed unapplied (objected to, or lapsed) is no
   longer listed, and `drop_closed` takes it, and any entry after it, out
-  of the log, so its keys leave the log's end.
+  of the log, so its keys leave the log's end; an entry that follows an
+  earlier position, as a recovery that sets the log back, stays.
 - **Approving**: a computer approves what the login asks for before the
   login signs it (`approve_join`), so that it applies at once.
 
