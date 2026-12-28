@@ -148,7 +148,8 @@ keeps a root only if a computer that is established in the account
 recorded it, so a computer that has just joined cannot add a way in;
 it drops the root's wrap with it. A service or a computer that already
 keeps a list takes the next one with `Account::read_after`, which refuses
-a list from a computer on probation that adds, changes or drops the
-root. Lists are checked against the key log as it is when they are read,
+a list of an earlier key, and one from a computer on probation that adds,
+changes or drops the root or the wrap to it. Such a computer writes a list
+again with `Wraps::rewrite`, which keeps both as they are. Lists are checked against the key log as it is when they are read,
 so a list is written again before its writer leaves the account.
 Examples: `crates/id-core/tests/vectors/backup-wraps.txt`.

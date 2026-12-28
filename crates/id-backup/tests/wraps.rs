@@ -257,18 +257,36 @@ fn only_an_established_computer_changes_the_root() {
     };
     let kept = written(&w, &w.a, Some(record(&w, &w.a)));
     let previous = account.read(&kept, BACKUP.0).expect("read");
-    // b, on probation, writes the list again: with the same root it may.
-    let same = written(&w, &w.b, Some(record(&w, &w.a)));
+    // b, on probation, writes the list again: keeping the root it may.
+    let same = previous
+        .rewrite(&BACKUP_KEY, &computers(&log), &w.b)
+        .expect("written");
     assert!(account.read_after(&same, &previous).is_ok());
-    // Without the root, or with its own, it may not.
+    // Without the root, with its own, or sealing afresh to a's, it may not.
+    let resealed = written(&w, &w.b, Some(record(&w, &w.a)));
     let dropped = written(&w, &w.b, None);
     let changed = written(&w, &w.b, Some(record(&w, &w.b)));
-    for list in [&dropped, &changed] {
+    for list in [&dropped, &changed, &resealed] {
         assert_eq!(
             account.read_after(list, &previous),
             Err(WrapsError::RootChanged)
         );
     }
+    // Nor copy the record and seal something else to the root.
+    let mut list = previous.clone();
+    let root_wrap = list
+        .to
+        .iter_mut()
+        .find(|wrap| matches!(wrap.to, Opener::Root(_)));
+    root_wrap.expect("a root wrap").ciphertext[0] ^= 1;
+    assert_eq!(
+        account.read_after(&sealed(&w.b, &list), &previous),
+        Err(WrapsError::RootChanged)
+    );
+    // No one goes back to an earlier key.
+    let two = Wraps::write((BACKUP.0, 2), &BACKUP_KEY, (&[], None), &w.a).expect("written");
+    let two = account.read(&two, BACKUP.0).expect("read");
+    assert_eq!(account.read_after(&kept, &two), Err(WrapsError::Older));
     // a, established, may drop it.
     let by_a = written(&w, &w.a, None);
     assert!(account.read_after(&by_a, &previous).is_ok());
