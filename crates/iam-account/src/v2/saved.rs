@@ -11,9 +11,8 @@ use serde::{Deserialize, Serialize};
 type Id = [u8; 32];
 use std::fmt;
 
-/// The version of [`KeyLog::save`]'s bytes. Version 2 counts a wallet's
-/// admission that waits as a request, as the account contract does.
-pub const SAVED_VERSION: u64 = 2;
+/// The version of [`KeyLog::save`]'s bytes.
+pub const SAVED_VERSION: u64 = 1;
 
 /// The most bytes a saved log takes. A log only grows, so this is far
 /// above what an account writes in its life.

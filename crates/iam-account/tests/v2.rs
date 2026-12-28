@@ -338,13 +338,20 @@ fn a_computer_objects_to_what_the_login_asks_for() {
     // A request is open only under its own number.
     let other = log.read(&holds_open(&log, 5)).expect("read").waiting;
     assert_eq!(other[0].open, None);
-    // The chain took it, and it is not open: it waits no more.
+    // Once the chain says it closed it, it waits no more; until then it
+    // stays listed, also where the reader did not give the open request.
     let mut closed = ChainView {
         open: None,
         ..chain
     };
     let head = log.entries()[0].body.head(&log.account().contract);
     closed.seen.insert(head, Seen::default());
+    assert_eq!(log.read(&closed).expect("read").waiting.len(), 1);
+    let closing = Seen {
+        closed: true,
+        ..Seen::default()
+    };
+    closed.seen.insert(head, closing);
     assert_eq!(log.read(&closed).expect("read").waiting, []);
     let refused = log.object(waits, &closed, &one);
     assert_eq!(refused, Err(StepError::NothingToApprove));

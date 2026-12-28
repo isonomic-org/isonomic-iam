@@ -50,9 +50,9 @@ impl Waiting {
             let open = open
                 .filter(|&(n, d)| d == digest && number.is_none_or(|own| own == n))
                 .map(|(n, _)| n);
-            // Taken by the chain, and not open: closed.
-            let taken = chain.seen(&entry.body.head(account)).is_some();
-            (open.is_some() || !taken).then_some(Waiting {
+            // Listed until the chain says it closed it.
+            let seen = chain.seen(&entry.body.head(account));
+            (!seen.is_some_and(|seen| seen.closed)).then_some(Waiting {
                 index,
                 joins,
                 leaves,
