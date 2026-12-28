@@ -6,9 +6,11 @@
 //!
 //! - A continuation is applied, when a current computer brings it or a
 //!   recovery key signed its last entry. A computer that is not current
-//!   yet may bring its own admission: the next entry, under a device's
-//!   rotation key or an owner's word, adding its signing key and taking
-//!   nothing. The email login's key lets one computer in this way.
+//!   yet may bring its own admission, while nothing is held or forked:
+//!   the next entry, under a device's rotation key or an owner's word,
+//!   adding its signing key and one device rotation key for it, replacing
+//!   at most the signer's own, and nothing else. This is how the email
+//!   login's key lets one computer in.
 //! - An entry under a device's rotation key that takes something from a
 //!   computer other than the one that brings it (a signing key or its
 //!   encryption key, a device rotation key it does not sign with, a bound
@@ -274,7 +276,8 @@ impl HeldLog {
     /// Who brings an offer whose entries from `at` on are `steps`: `by`
     /// if it is a current computer, or a newcomer whose own admission is
     /// the first of them, right after the applied log, with no recovery
-    /// entry among them.
+    /// entry among them, while nothing is held or forked: a newcomer
+    /// neither settles nor forks what current computers brought.
     fn bringer<'a>(
         &self,
         by: Option<&'a PublicKey>,
@@ -282,7 +285,8 @@ impl HeldLog {
         recovery: Option<usize>,
     ) -> Option<&'a PublicKey> {
         let current = |k: &&PublicKey| self.state.keys.contains_key(*k);
-        let next = at == self.applied.len() && recovery.is_none();
+        let quiet = self.held.is_empty() && self.fork.is_none();
+        let next = quiet && at == self.applied.len() && recovery.is_none();
         let admitted = |k: &&PublicKey| next && steps.get(at).is_some_and(|s| s.admits(k));
         by.filter(|k| current(k) || admitted(k))
     }

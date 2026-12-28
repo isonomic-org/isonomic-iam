@@ -10,13 +10,15 @@ use crate::{clock, Digest, PublicKey, Signed, Timestamp};
 
 /// What one entry of a verified chain is: whose rotation key signed it,
 /// the signing keys it adds, takes out or gives another encryption key,
-/// whether it takes anything else that is no signing key's, and its date.
+/// whether it takes anything else that is no signing key's, whether it
+/// gives more than an admission does, and its date.
 pub(super) struct Step {
     pub(super) role: Role,
     pub(super) adds: Vec<PublicKey>,
     pub(super) cuts: Vec<PublicKey>,
     pub(super) rekeys: Vec<PublicKey>,
     pub(super) narrows: bool,
+    pub(super) widens: bool,
     pub(super) at: Timestamp,
 }
 
@@ -35,7 +37,7 @@ impl Step {
     pub(super) fn admits(&self, by: &PublicKey) -> bool {
         let only_by = matches!(self.adds.as_slice(), [added] if added == by);
         let takes = !self.cuts.is_empty() || !self.rekeys.is_empty() || self.narrows;
-        self.role == Role::Device && only_by && !takes
+        self.role == Role::Device && only_by && !takes && !self.widens
     }
 }
 
@@ -59,6 +61,26 @@ fn narrows(before: &State, after: &State, signer: &Digest) -> bool {
     dropped || rebound || owners || before.controller != after.controller
 }
 
+/// Whether `after` gives what `before` did not, beyond what an admission
+/// commits: one device rotation key for the computer it lets in, and one
+/// for the signer in place of its own. A new recovery key, binding, owner
+/// or controller is more.
+fn widens(before: &State, after: &State, signer: &Digest) -> bool {
+    let fresh: Vec<_> = after
+        .next
+        .iter()
+        .filter(|c| !before.next.contains(c))
+        .collect();
+    let committed = |s: &State| s.next.iter().any(|c| c.key == *signer);
+    let replaced = committed(before) && !committed(after);
+    let devices = fresh.iter().all(|c| c.role == Role::Device);
+    let rebound = before.bindings != after.bindings || before.owners != after.owners;
+    fresh.len() > 1 + usize::from(replaced)
+        || !devices
+        || rebound
+        || before.controller != after.controller
+}
+
 /// Verifies `chain` from its first entry, and says what each entry is.
 pub(super) fn walk(
     chain: &[Signed],
@@ -75,6 +97,7 @@ pub(super) fn walk(
         cuts: Vec::new(),
         rekeys: Vec::new(),
         narrows: false,
+        widens: false,
         at: state.at,
     }];
     for signed in rest {
@@ -94,6 +117,7 @@ pub(super) fn walk(
             cuts: cuts.cloned().collect(),
             rekeys: rekeys.map(|(k, _)| k.clone()).collect(),
             narrows: narrows(&before, &state, &signer),
+            widens: widens(&before, &state, &signer),
             at: state.at,
         });
     }
