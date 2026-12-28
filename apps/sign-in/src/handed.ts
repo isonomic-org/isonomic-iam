@@ -29,15 +29,6 @@ export class Handed {
     if (this.last) this.last.taken = true;
   }
 
-  /** The relay refused the latest; `before` was the latest before it was
-   * handed, and `free` is whether the account, read again since, still
-   * takes the refused one's number next. Then nothing handed over for it
-   * is in. Otherwise `before`, if any, may be why, and is kept. */
-  refused(before: SignedAdmission | null, free: boolean): void {
-    if (free || !before) this.forget();
-    else this.hand(before);
-  }
-
   /** Nothing handed over is in. */
   forget(): void {
     this.last = null;

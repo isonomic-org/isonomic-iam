@@ -58,6 +58,8 @@ export const TEXT = {
   deniedBody: "The computer was not let in. You can close this page.",
   keyMayBeIn:
     "Your wallet had already signed, so this computer's key may be in your account. If you do not want it there, remove the computer in the Isonomic app.",
+  lostAdmission:
+    "The wallet's signature was handed over before and may have let this computer in, so it is not signed again. Start the sign-in again on the computer.",
   problemTitle: "This sign-in cannot go on",
   maybeSignedIn:
     "The computer may already be signed in. Check the app on the computer. If you do not want it signed in, remove it in the Isonomic app.",

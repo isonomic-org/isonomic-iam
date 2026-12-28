@@ -223,9 +223,10 @@ impl KeyLog {
     }
 
     /// The log without the first entry `chain` closed unapplied, as a
-    /// computer objected or it lapsed, nor any later entry that rests on
-    /// it, so that its keys leave the log's end. An entry that follows an
-    /// earlier position, as a recovery that sets the log back does, stays.
+    /// computer objected or it lapsed, nor any later entry that does not
+    /// follow a position that stays, so that its keys leave the log's end.
+    /// An entry that follows an earlier position, as a recovery that sets
+    /// the log back does, stays.
     /// How many entries it dropped: none where the chain took one that
     /// rests on it and did not close it.
     ///
@@ -240,14 +241,14 @@ impl KeyLog {
         let Some(first) = self.entries.iter().position(closed) else {
             return Ok(0);
         };
-        // The closed entry, and each later one whose previous head is one
-        // of those dropped.
-        let mut heads = std::collections::BTreeSet::new();
+        // The closed entry goes, and each later one that does not follow
+        // the genesis or an entry that stays.
+        let mut kept = std::collections::BTreeSet::from([self.id]);
         let rests: Vec<bool> = (self.entries.iter().enumerate())
             .map(|(index, entry)| {
-                let rests = index == first || (index > first && heads.contains(&entry.body.prev));
-                if rests {
-                    heads.insert(entry.body.head(contract));
+                let rests = index == first || (index > first && !kept.contains(&entry.body.prev));
+                if !rests {
+                    kept.insert(entry.body.head(contract));
                 }
                 rests
             })
