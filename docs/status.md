@@ -1,6 +1,6 @@
 # Status
 
-Updated 28 Dec 2026.
+Updated 29 Dec 2026.
 
 ## Summary
 
@@ -10,10 +10,9 @@ Version 1 has been frozen since 15 Nov 2026.
 verified chains, the Ethereum binding, the Mac key store (tested on the Intel
 Mac), the recovery kit, signed approvals for "ask first", owners' consents to
 moving an agent, streams with signed checkpoints, the account crate's first
-part, email
-sign-in (`iam-email-login`, with a test service), wallet sign-in against a
-local chain (`id_eth::wallet`, `wallet-login-test`, the sign-in page), the
-typed-data admission the account contracts take (`id_eth::admission`), and
+part, email sign-in (`iam-email-login`, with a test service), wallet sign-in
+on a local chain (`wallet-login-test`), typed admissions for the account
+contracts (`id_eth::admission`), the sign-in page's relay client, and
 the backup service's side: domains, the signed request and the key log a
 service holds (`docs/backup.md`). Fifteen fuzz targets run for a few seconds
 each in CI.
@@ -21,22 +20,41 @@ each in CI.
 **Version 2 of the key log**, in step with the account contracts, is built
 behind the feature `format-v2` (`docs/key-log-v2.md`): the log's replay,
 its check against the chain, the account's key log on a computer, joining
-by email, and saving it. No app uses it yet.
+by email, and saving it. A computer can see pending requests and object
+to them (#131). `KeyLog::drop_closed` removes a closed request and the
+entries that depend on it. A recovery from an earlier point survives.
+If the chain accepted a dependent entry that remains open, nothing is
+removed (#136, #137).
+
+**Backups.** A new computer can present its own admission to the service
+holding the log (#133). If no computer remains, the owner's wallet
+signature can reopen a backup set up for wallet recovery (#132).
+`id-backup` binds the recorded root to that backup and checks the
+generation of the signed key list against the previous list (#136).
+
+**Wallet sign-in.** The browser page can list accounts and submit a signed
+admission through a relay (#135). Its default configuration is local.
+The optional `test-chain` target sets chain ID 901 and the admissions
+contract. The build needs the page's domain and a separate HTTPS relay
+URL (see [Sign-in](sign-in.md)). The Rust helper `wallet-login-test`
+still talks only to a local node.
+
+The page's `relay.test.ts` uses a stand-in to check repeat submissions,
+refusals and busy replies. `wallet-flow.test.ts` covers lost replies and
+the warning that a key may already be in the account. The page keeps
+that warning if a replacement is refused after the first reply was lost
+(#136, #137).
 
 **Open.**
 
 - **A full security review** of accounts, sign-in and the key log, before
   launch.
-- **Opening a backup with no computer left**, by the owner wallet's
-  signature (`id-backup`), and a new computer saving to a backup service on
-  its own admission: pull requests #132 and #133, for #106.
-- **What waits on the chain** in version 2, and objecting to it: #131.
-- **The wallet relay.** The sign-in page hands admissions to a relay
-  (`docs/sign-in.md`). The relay is built in isonomic-chain; a hosted one
-  for the test chain is not up yet.
+- **Hosted wallet sign-in.** An end-to-end sign-in through a live relay
+  on chain 901 remains unverified.
 - **The account crate, part 2**: the account's address on the chain, the
   operations that create it and its key-change statements.
-- **Not decided:** the account factory, so no smart-account address is bound.
+- **Account address binding.** `id-eth` computes addresses but does not
+  pin a factory or bind a smart-account address.
 - **The email login's key in version 2.** No real email account is made
   before the log names that key and the entries it may sign, and taking an
   email account out of the email login waits for it too.
@@ -132,6 +150,7 @@ The earlier vectors are unchanged; `vectors.txt` gained the `dual` and
 | `id-grants` | Format, narrowing, revocation, chain verification |
 | `id-check` | The check function, tested over real key logs; a cache of verified chains |
 | `id-eth` | Key derivation, address, two-way binding, account address arithmetic |
+| `id-backup` | Signed lists of sealed backup keys and wallet recovery. See `docs/backup.md`. |
 | `id-recovery` | The recovery kit: a 24-word phrase, recovery keys derived from it, the key a log is waiting for found without stored state, the Ethereum key restored. Pinned by `vectors/kit/vectors.txt`. |
 | `id-stream` | Rows chained by digest, signed checkpoints over a stream's head, verified from row 0 or from a trusted earlier point. Pinned by `vectors/stream/vectors.txt`; described in `docs/streams.md`. |
 | `iam-account` | The account on a computer, part 1: local, email account or wallet account. A new computer gets in by the email code, by an approval from a computer in the account, by a wallet account's own wallet (test builds only, the format is a draft), or by the kit. The signed notice the others show, the managed key's entries, the review of entries written elsewhere, removing a computer, signing out, "Only this device", the chain status line, and export and import. Every refusal has plain words and a fixed code. Described in `docs/accounts.md`. |
