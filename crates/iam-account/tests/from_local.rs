@@ -255,11 +255,25 @@ fn both_logs_must_continue_the_held_history() {
     };
     refused(account.clone(), kept.clone());
 
-    // The original kit can also extend each earlier log on another branch.
-    p.log = account.log;
-    local.log = kept.log;
-    p.by_kit(vec![Op::add(new_key(&p, "alternate"))]);
-    local.by_kit(vec![Op::add(new_key(&local, "alternate"))]);
+    // Extend each earlier log with the original kit and a distinct
+    // rotation key, leaving the first branch's keys in the store.
+    let fork = |p: &mut Person, mut log: Log| {
+        let rotation = key(&p.store, "alternate rotation");
+        let kit = key(&p.store, "alternate kit");
+        let next = vec![
+            Commitment::device(&rotation.public_key()),
+            Commitment::recovery(&kit.public_key()),
+        ];
+        let ops = vec![Op::add(new_key(p, "alternate"))];
+        let at = log.state().at + 10;
+        log.append(ops, next, at, &p.kit, common::CHECKS)
+            .expect("alternate branch");
+        p.log = log;
+        p.rotation = rotation;
+        p.kit = kit;
+    };
+    fork(&mut p, account.log);
+    fork(&mut local, kept.log);
     refused(p.state(account.account.clone()), local.state(local.local()));
     p.append(vec![Op::add(new_key(&p, "later"))]);
     local.append(vec![Op::add(new_key(&local, "later"))]);
@@ -282,7 +296,7 @@ fn encryption_cannot_reuse_a_signing_or_committed_rotation_key() {
         Some(AccountError::SharedWithLocal)
     );
 
-    let local = local_with(&p, &own, &[3; 33]);
+    let local = local_with(&Person::new(), &own, &[3; 33]);
     let joined = local.join_from_local(account, &device).expect("joins");
     let point = VerifyingKey::from_sec1_bytes(&own.public_key().bytes).expect("point");
     let enc = [&[2u8][..], point.to_encoded_point(true).as_bytes()].concat();
