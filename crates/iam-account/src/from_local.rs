@@ -21,9 +21,9 @@
 //! signs in instead ([`crate::Account::sign_in_with_email`],
 //! [`crate::Account::connect_wallet`]).
 
-use crate::{AccountError, AccountState};
+use crate::{anchor_status, AccountError, AccountState, Anchor, AnchorStatus};
 use id_core::log::{Entry, Log, LogError, Op};
-use id_core::{from_cbor, Digest, PublicKey};
+use id_core::{from_cbor, Digest, KeyAlg, PublicKey};
 use p256::ecdsa::VerifyingKey;
 use std::collections::BTreeSet;
 
@@ -61,9 +61,12 @@ impl JoinedFromLocal {
     ///
     /// # Errors
     ///
-    /// As for [`AccountState::join_from_local`], but for the device key.
+    /// As for [`AccountState::join_from_local`], except the device check.
+    /// A different ID gives [`AccountError::OtherIdentity`], and a log
+    /// missing or changing any held entry gives [`AccountError::BadEntry`].
     pub fn with_account(self, account: AccountState) -> Result<Self, AccountError> {
         pair(&self.kept, &account)?;
+        continuation(&self.account, &account)?;
         Ok(JoinedFromLocal { account, ..self })
     }
 
@@ -71,9 +74,12 @@ impl JoinedFromLocal {
     ///
     /// # Errors
     ///
-    /// As for [`AccountState::join_from_local`], but for the device key.
+    /// As for [`AccountState::join_from_local`], except the device check.
+    /// A different ID gives [`AccountError::OtherIdentity`], and a log
+    /// missing or changing any held entry gives [`AccountError::BadEntry`].
     pub fn with_kept(self, kept: AccountState) -> Result<Self, AccountError> {
         pair(&kept, &self.account)?;
+        continuation(&self.kept, &kept)?;
         Ok(JoinedFromLocal { kept, ..self })
     }
 }
@@ -109,6 +115,21 @@ impl AccountState {
     }
 }
 
+/// Each verified entry commits to its predecessor, so the held head at
+/// its original position proves the whole prefix, even on a longer log.
+fn continuation(held: &AccountState, new: &AccountState) -> Result<(), AccountError> {
+    let state = held.log.state();
+    new.account.same_identity(state)?;
+    let anchor = Anchor {
+        position: state.seq,
+        head: state.head,
+    };
+    match anchor_status(&new.log, Some(anchor)) {
+        AnchorStatus::Anchored | AnchorStatus::Pending { .. } => Ok(()),
+        _ => Err(AccountError::BadEntry),
+    }
+}
+
 /// Whether `local` and `account` may be held side by side.
 fn pair(local: &AccountState, account: &AccountState) -> Result<(), AccountError> {
     if local.account.kind().is_account() {
@@ -131,9 +152,9 @@ fn pair(local: &AccountState, account: &AccountState) -> Result<(), AccountError
 /// A key a log has ever named.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Named {
-    /// A signing or rotation key, by fingerprint.
+    /// A signing, rotation or P-256 encryption key, by fingerprint.
     Key(Digest),
-    /// An encryption key, in one encoding ([`canonical`]).
+    /// Any other encryption key, as written.
     Encryption(Vec<u8>),
     /// An outside account, such as a wallet, by scheme and as the scheme
     /// writes it: one the log binds, or the chain account a vouch names.
@@ -157,7 +178,7 @@ fn ever(log: &Log) -> Result<BTreeSet<Named>, AccountError> {
                 Op::AddKey { key, enc } => {
                     named.insert(Named::Key(key.fingerprint()));
                     let enc = enc.filter(|e| !e.is_empty());
-                    named.extend(enc.map(|e| Named::Encryption(canonical(&e))));
+                    named.extend(enc.map(|e| encryption_key(&e)));
                 }
                 Op::RemoveKey(key) => {
                     named.insert(Named::Key(key.fingerprint()));
@@ -175,15 +196,17 @@ fn ever(log: &Log) -> Result<BTreeSet<Named>, AccountError> {
 /// The scheme byte of a P-256 encryption key, before its point.
 const P256_ENCRYPTION: u8 = 0x02;
 
-/// An encryption key in one encoding: a P-256 one's point uncompressed,
-/// however it was written; any other as written.
-fn canonical(enc: &[u8]) -> Vec<u8> {
-    let point = match enc.split_first() {
-        Some((&P256_ENCRYPTION, point)) => VerifyingKey::from_sec1_bytes(point).ok(),
-        _ => None,
-    };
-    point.map_or_else(
-        || enc.to_vec(),
-        |p| [&[P256_ENCRYPTION][..], p.to_encoded_point(false).as_bytes()].concat(),
-    )
+/// Use the signing key fingerprint for either encoding of a P-256 point
+/// so that a rotation commitment alone also reveals reuse across roles.
+fn encryption_key(enc: &[u8]) -> Named {
+    if let Some((&P256_ENCRYPTION, point)) = enc.split_first() {
+        if let Ok(key) = VerifyingKey::from_sec1_bytes(point) {
+            let public = PublicKey {
+                alg: KeyAlg::P256,
+                bytes: key.to_encoded_point(false).as_bytes().to_vec(),
+            };
+            return Named::Key(public.fingerprint());
+        }
+    }
+    Named::Encryption(enc.to_vec())
 }

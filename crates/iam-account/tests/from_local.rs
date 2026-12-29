@@ -207,3 +207,92 @@ fn a_later_state_that_shares_a_key_is_refused() {
     assert_eq!(kept.account, local.account);
     assert!(account.log.state().keys.contains_key(&device));
 }
+
+#[test]
+fn replacements_keep_each_identity() {
+    let (p, account) = email_state();
+    let device = p.log.state().keys.keys().next().expect("device");
+    let joined = local_state()
+        .join_from_local(account, device)
+        .expect("joins");
+    let (_, other) = email_state();
+    assert_eq!(
+        joined.clone().with_account(other).err(),
+        Some(AccountError::OtherIdentity)
+    );
+    assert_eq!(
+        joined.with_kept(local_state()).err(),
+        Some(AccountError::OtherIdentity)
+    );
+}
+
+#[test]
+fn both_logs_must_continue_the_held_history() {
+    let (mut p, account) = email_state();
+    let mut local = Person::new();
+    let kept = local.state(local.local());
+    let first = p.log.state().keys.keys().next().expect("device");
+    let joined = kept
+        .clone()
+        .join_from_local(account.clone(), first)
+        .expect("joins");
+    let joined = joined
+        .with_account(account.clone())
+        .expect("same account log")
+        .with_kept(kept.clone())
+        .expect("same local log");
+    p.append(vec![Op::add(new_key(&p, "joined"))]);
+    local.append(vec![Op::add(new_key(&local, "second"))]);
+    let joined = joined
+        .with_account(p.state(account.account.clone()))
+        .expect("account extension")
+        .with_kept(local.state(local.local()))
+        .expect("local extension");
+    let refused = |account, kept| {
+        let error = Some(AccountError::BadEntry);
+        assert_eq!(joined.clone().with_account(account).err(), error);
+        assert_eq!(joined.clone().with_kept(kept).err(), error);
+    };
+    refused(account.clone(), kept.clone());
+
+    // The original kit can also extend each earlier log on another branch.
+    p.log = account.log;
+    local.log = kept.log;
+    p.by_kit(vec![Op::add(new_key(&p, "alternate"))]);
+    local.by_kit(vec![Op::add(new_key(&local, "alternate"))]);
+    refused(p.state(account.account.clone()), local.state(local.local()));
+    p.append(vec![Op::add(new_key(&p, "later"))]);
+    local.append(vec![Op::add(new_key(&local, "later"))]);
+    refused(p.state(account.account), local.state(local.local()));
+}
+
+#[test]
+fn encryption_cannot_reuse_a_signing_or_committed_rotation_key() {
+    use p256::ecdsa::VerifyingKey;
+
+    let (mut p, base) = email_state();
+    let own = key(&p.store, "local device");
+    let device = new_key(&p, "joined");
+    let account = account_with(&mut p, &base, Op::add(device.clone()));
+    let rotation = p.rotation.public_key();
+    let enc = [&[2u8][..], rotation.bytes.as_slice()].concat();
+    let local = local_with(&p, &own, &enc);
+    assert_eq!(
+        local.join_from_local(account.clone(), &device).err(),
+        Some(AccountError::SharedWithLocal)
+    );
+
+    let local = local_with(&p, &own, &[3; 33]);
+    let joined = local.join_from_local(account, &device).expect("joins");
+    let point = VerifyingKey::from_sec1_bytes(&own.public_key().bytes).expect("point");
+    let enc = [&[2u8][..], point.to_encoded_point(true).as_bytes()].concat();
+    let add = Op::AddKey {
+        key: new_key(&p, "later"),
+        enc: Some(ByteBuf::from(enc)),
+    };
+    let later = account_with(&mut p, &base, add);
+    assert_eq!(
+        joined.with_account(later).err(),
+        Some(AccountError::SharedWithLocal)
+    );
+}
