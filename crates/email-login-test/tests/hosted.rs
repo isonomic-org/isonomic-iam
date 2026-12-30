@@ -9,7 +9,9 @@ mod common;
 use common::*;
 use email_login_test::{HostedError, HostedService, TestLogin, WalletLogError};
 use iam_account::{Email, Reach};
-use iam_email_login::{Client, LoginError, Refusal, Verified, MAX_BYTES};
+use iam_email_login::{
+    Answer, Call, Client, LoginError, Refusal, Reply, Request, Service, Verified, MAX_BYTES,
+};
 use id_core::log::{Commitment, Kind, Log, Op};
 use id_core::Signer;
 use id_eth::{EthBinding, EthKey};
@@ -253,23 +255,85 @@ fn a_redirect_is_not_followed() {
     assert!(asked.lock().expect("list").is_empty());
 }
 
-#[test]
-fn an_answer_that_is_too_long_is_none() {
-    let mut first = true;
-    let (to, _) = serve(move |_, _, _| {
-        let body = match std::mem::take(&mut first) {
-            true => TEST_MODE.into(),
-            false => vec![0; MAX_BYTES + 2],
-        };
-        (200, String::new(), body)
+/// Answer the mode check first, then the signed request for a code.
+fn answering(status: u16, body: Vec<u8>) -> HostedService {
+    let (to, _) = serve(move |what, _, request| {
+        if what == "GET /v1/attestation" {
+            return (200, String::new(), TEST_MODE.into());
+        }
+        if what != "POST /v1/signin/challenges" || Request::open(request).is_err() {
+            return (
+                200,
+                String::new(),
+                Reply::encode(Answer::Refused(Refusal::TestAddressOnly)).expect("reply"),
+            );
+        }
+        (status, String::new(), body.clone())
     });
-    let mut service = HostedService::connect(&to, KEY).expect("connect");
+    HostedService::connect(&to, KEY).expect("connect")
+}
+
+#[test]
+fn only_an_answer_status_carries_a_refusal() {
     let store = store();
     let device = key(&store, "d");
     let client = Client::new(&device, Reach::default());
     let email = Email::parse("ana@home.test").expect("email");
-    let asked = client.begin(&mut service, &email, now());
-    assert_eq!(asked, Err(LoginError::Unreachable));
+    let refusal = Reply::encode(Answer::Refused(Refusal::BadRequest)).expect("reply");
+    for (status, expected) in [
+        (400, LoginError::Refused(Refusal::BadRequest)),
+        (429, LoginError::Unreachable),
+        (503, LoginError::Unreachable),
+    ] {
+        let mut service = answering(status, refusal.clone());
+        let result = client.begin(&mut service, &email, now());
+        assert_eq!(result, Err(expected), "HTTP {status}");
+    }
+    for status in [200, 400] {
+        let mut service = answering(status, vec![0xff]);
+        let result = client.begin(&mut service, &email, now());
+        assert_eq!(result, Err(LoginError::BadAnswer), "HTTP {status}");
+    }
+}
+
+#[test]
+fn the_reader_allows_one_byte_more_than_the_decoder() {
+    let store = store();
+    let device = key(&store, "d");
+    let call = Call::Begin {
+        email: "ana@home.test".into(),
+    };
+    let request = Request::seal(call, now(), &device).expect("seal");
+    // At the limit the decoder tries to read CBOR. One byte over it
+    // rejects the size before looking at the same invalid first byte.
+    for size in [MAX_BYTES, MAX_BYTES + 1] {
+        let body = vec![0xff; size];
+        let mut service = answering(200, body.clone());
+        let received = service.call(&request).expect("read body");
+        assert_eq!(received, body);
+        let error = Reply::decode(&received).expect_err("invalid reply");
+        if size == MAX_BYTES {
+            assert!(matches!(error, id_core::Error::Malformed(_)));
+        } else {
+            assert_eq!(error, id_core::Error::TooLarge);
+        }
+    }
+}
+
+#[test]
+fn an_answer_that_is_too_long_is_none() {
+    let store = store();
+    let device = key(&store, "d");
+    let client = Client::new(&device, Reach::default());
+    let email = Email::parse("ana@home.test").expect("email");
+    for (size, expected) in [
+        (MAX_BYTES + 1, LoginError::BadAnswer),
+        (MAX_BYTES + 2, LoginError::Unreachable),
+    ] {
+        let mut service = answering(200, vec![0; size]);
+        let asked = client.begin(&mut service, &email, now());
+        assert_eq!(asked, Err(expected), "{size} bytes");
+    }
 }
 
 /// Over `https://` nothing is sent in the clear, not even to something that
