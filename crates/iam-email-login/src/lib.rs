@@ -51,7 +51,7 @@ mod notice;
 mod refusal;
 mod wire;
 
-pub use client::{Client, Held, Joined, Verified};
+pub use client::{Client, Held, Joined, PendingSignOut, Verified};
 pub use code::{
     Challenge, Code, TypedCode, ADMISSIONS_PER_DAY, APPROVAL_SECS, CLOCK_SKEW_SECS, CODES_PER_DAY,
     CODES_PER_HOUR, CODE_DIGITS, CODE_SECS, CODE_TRIES, RESEND_SECS,

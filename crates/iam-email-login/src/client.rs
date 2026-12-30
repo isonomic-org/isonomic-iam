@@ -3,6 +3,9 @@
 
 //! The steps a computer takes with the email login.
 
+mod pending;
+pub use pending::PendingSignOut;
+
 use crate::wire::entry_of;
 use crate::{
     AccountCopy, AdmissionRecord, Answer, Approval, Call, Challenge, Code, Found, LoginError,
@@ -297,13 +300,7 @@ impl<'a> Client<'a> {
             Answer::Account(copy) => Held::read(copy)?,
             _ => return Err(LoginError::BadAnswer),
         };
-        let (old, new) = (have.entries(), held.log.entries());
-        if !agree(old, new) {
-            return Err(LoginError::Fork);
-        }
-        if new.len() < old.len() {
-            return Err(LoginError::Behind);
-        }
+        continuation(have, &held.log)?;
         Ok(held)
     }
 
@@ -490,6 +487,16 @@ pub(crate) use id_core::clock::ahead;
 pub(crate) fn agree(a: &[Signed], b: &[Signed]) -> bool {
     let id = |entry: &Signed| entry.id(id_core::log::DOMAIN);
     a.iter().zip(b).all(|(a, b)| a == b || id(a) == id(b))
+}
+
+fn continuation(have: &Log, fetched: &Log) -> Result<(), LoginError> {
+    if !agree(have.entries(), fetched.entries()) {
+        return Err(LoginError::Fork);
+    }
+    if fetched.entries().len() < have.entries().len() {
+        return Err(LoginError::Behind);
+    }
+    Ok(())
 }
 
 fn no_owner(log: &Log) -> Result<(), LoginError> {
