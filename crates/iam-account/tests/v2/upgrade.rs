@@ -15,7 +15,7 @@ fn signed_upgrades_cannot_enter_or_restore_a_key_log() {
     };
     let recovery = Seeded::new(90);
     let original = opened(Commit::Recovery(recovery.id()), contract, false);
-    let refusal = LogError::Entry(0, EntryError::Change(ChangeError::NotUpgradeable));
+
     for (slot, signer, replacement) in [
         (
             0,
@@ -54,6 +54,12 @@ fn signed_upgrades_cannot_enter_or_restore_a_key_log() {
             }
         };
 
+        let error = if slot == 1 {
+            ChangeError::NotUpgradeable
+        } else {
+            ChangeError::DeviceLimit
+        };
+        let refusal = LogError::Entry(0, EntryError::Change(error));
         let upgrade = signed(Some([17; 20]));
         assert_eq!(
             log.push(upgrade.clone()).expect_err("upgrade refused"),
@@ -62,20 +68,66 @@ fn signed_upgrades_cannot_enter_or_restore_a_key_log() {
         assert_eq!(log, original);
 
         // A matching account, genesis and saved version do not prove past authority.
-        let bytes = resaved(&log, |saved| saved.entries.push(upgrade));
+        let bytes = resaved(&log, |saved| saved.entries.push(upgrade.clone()));
         let mine = (log.account(), &log.id());
-        assert_eq!(KeyLog::load(&bytes, mine), Err(LoadError::Log(refusal)));
+        let refused = KeyLog::load(&bytes, mine).expect_err("no upgrade fallback");
+        assert_eq!(refused, LoadError::Log(refusal));
+        assert_eq!(refused.unverifiable_history(), slot == 1);
+        assert_eq!(
+            KeyLog::load(&bytes, (log.account(), &[9; 32])),
+            Err(LoadError::OtherAccount)
+        );
+
+        let mut corrupt = upgrade;
+        if let Proof::Rotation(by) = &mut corrupt.proof {
+            by.signature[0] ^= 1;
+        }
+        let bad = resaved(&log, |saved| saved.entries.push(corrupt));
+        let invalid = KeyLog::load(&bad, mine).expect_err("invalid signature");
+        assert_eq!(
+            invalid,
+            LoadError::Log(LogError::Entry(
+                0,
+                EntryError::Change(ChangeError::NotSigned)
+            ))
+        );
+        assert!(!invalid.unverifiable_history());
+        let malformed = KeyLog::load(&bytes[..bytes.len() - 1], mine).expect_err("truncated");
+        assert_eq!(malformed, LoadError::Malformed);
+        assert!(!malformed.unverifiable_history());
         let prior = resaved(&log, |saved| {
             saved.v = SAVED_VERSION - 1;
             saved.entries.push(signed(Some([17; 20])));
         });
-        assert_eq!(
-            KeyLog::load(&prior, mine),
-            Err(LoadError::Version(SAVED_VERSION - 1))
-        );
+        let unsupported = KeyLog::load(&prior, mine).expect_err("unsupported version");
+        assert_eq!(unsupported, LoadError::Version(SAVED_VERSION - 1));
+        assert!(unsupported.unverifiable_history());
+        assert!(unsupported.to_string().contains("read-only"));
 
         // The refusal consumed neither the rotation key nor the log position.
-        log.push(signed(None)).expect("ordinary rotation");
+        let ordinary = signed(None);
+        let mut zero = ordinary.clone();
+        zero.body.new_implementation = Some([0; 20]);
+        assert_eq!(ordinary.body.head(&contract), zero.body.head(&contract));
+        assert_eq!(
+            ordinary.body.change(&contract).digest(&contract),
+            zero.body.change(&contract).digest(&contract)
+        );
+        let mut explicit = log.clone();
+        explicit
+            .push(zero)
+            .expect("same signature and zero address");
+        log.push(ordinary).expect("ordinary rotation");
+        assert_eq!(
+            log.read(&()).expect("ordinary").replayed,
+            explicit.read(&()).expect("zero").replayed
+        );
+        let saved = explicit.save().expect("saved");
+        assert_ne!(saved, log.save().expect("saved"));
+        let loaded =
+            KeyLog::load(&saved, (original.account(), &original.id())).expect("explicit zero");
+        assert_eq!(loaded, explicit);
+        assert_eq!(loaded.save().expect("round trip"), saved);
         assert_eq!(log.entries().len(), 1);
         assert_eq!(log.id(), original.id());
     }

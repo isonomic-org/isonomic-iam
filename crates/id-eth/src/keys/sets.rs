@@ -141,11 +141,6 @@ impl KeySets {
                 _ => {}
             }
         }
-        // All rotation, admission and login paths pass here before applying keys.
-        // A signed implementation field is never proof of a delayed upgrade.
-        if change.new_implementation.is_some() {
-            return Err(ChangeError::NotUpgradeable);
-        }
         Ok(After { ids, next })
     }
 
@@ -163,6 +158,11 @@ impl KeySets {
         let next = self.position.checked_add(1);
         if change.position == 0 || next.is_some_and(|next| change.position > next) {
             return Err(ChangeError::NotNext);
+        }
+        // Only a recovery statement could have named code under older rules.
+        // Its signature cannot establish which implementation governed it.
+        if change.changes_code() {
+            return Err(ChangeError::NotUpgradeable);
         }
         Ok(())
     }
@@ -197,7 +197,8 @@ impl KeySets {
             [key] => is_computer(key),
             _ => false,
         };
-        if !others.all(|id| after.has(&id))
+        if change.changes_code()
+            || !others.all(|id| after.has(&id))
             || !keeps(|c| !matches!(c, Commit::Recovery(_)))
             || !only_one
         {
@@ -237,7 +238,10 @@ impl KeySets {
         };
         let ids = self.signers.iter().map(Key::id);
         let removed: BTreeSet<Id> = ids.filter(|id| !after.has(id)).collect();
-        if (added.is_none() && removed.is_empty()) || (after.ids.is_empty() && !self.at_wallet) {
+        if change.changes_code()
+            || (added.is_none() && removed.is_empty())
+            || (after.ids.is_empty() && !self.at_wallet)
+        {
             return limit;
         }
         let may_go = |commit: &Commit| match commit {

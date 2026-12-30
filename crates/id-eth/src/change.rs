@@ -44,11 +44,16 @@ pub struct KeyChange {
     pub signers_after: Vec<Key>,
     /// The commitments after it.
     pub next_after: Vec<Commit>,
-    /// Retained for signed bytes. A key change must leave this absent.
+    /// An absent value and the zero address both sign as unchanged code.
     pub new_implementation: Option<Address>,
 }
 
 impl KeyChange {
+    /// Match the address word in the signed statement without rewriting the entry.
+    pub(crate) fn changes_code(&self) -> bool {
+        self.new_implementation.unwrap_or_default() != [0; 20]
+    }
+
     /// The struct hash it is signed by, under the account's domain
     /// (`Contract::separator` with [`DOMAIN_NAME`] and [`DOMAIN_VERSION`]).
     #[must_use]
