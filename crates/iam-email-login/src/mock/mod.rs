@@ -19,6 +19,7 @@ mod saved;
 mod wallet_email;
 
 use crate::client::{ahead, CHECKS};
+pub use crate::is_test_address;
 use crate::{
     AccountCopy, AdmissionRecord, Answer, Call, ChallengeId, Code, Found, Refusal, Reply, Request,
     CLOCK_SKEW_SECS, CODES_PER_DAY, CODES_PER_HOUR, CODE_SECS, CODE_TRIES, MAX_BYTES, RESEND_SECS,
@@ -115,14 +116,6 @@ fn fits(copy: AccountCopy, room: usize) -> bool {
 
 fn refuse<T>(why: Refusal) -> Result<T, Refusal> {
     Err(why)
-}
-
-/// True for an address that can be nobody's: under `.test`, or at
-/// `example.com`. Both are reserved, so no mail is ever delivered there.
-#[must_use]
-pub fn is_test_address(email: &Email) -> bool {
-    let domain = email.as_str().rsplit('@').next().unwrap_or_default();
-    domain == "example.com" || domain.ends_with(".test")
 }
 
 /// What accounts and limits are kept under. Capital letters do not make

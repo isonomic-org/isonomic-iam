@@ -480,11 +480,13 @@ impl<'a> Client<'a> {
     }
 }
 
-pub(crate) use id_core::clock::ahead;
+pub use id_core::clock::ahead;
 
 /// Whether two logs hold the same entries as far as both go. An entry is
 /// what was signed: the same one signed twice has two signatures.
-pub(crate) fn agree(a: &[Signed], b: &[Signed]) -> bool {
+/// This does not verify signatures or require equal lengths.
+#[must_use]
+pub fn agree(a: &[Signed], b: &[Signed]) -> bool {
     let id = |entry: &Signed| entry.id(id_core::log::DOMAIN);
     a.iter().zip(b).all(|(a, b)| a == b || id(a) == id(b))
 }
