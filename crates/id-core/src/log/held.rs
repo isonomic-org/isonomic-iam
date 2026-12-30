@@ -37,7 +37,7 @@
 
 mod walk;
 
-use super::{BindingCheck, Entry, LogError, State};
+use super::{BindingCheck, Entry, LogError, Op, State};
 use crate::{from_cbor, to_cbor, Digest, Error, PublicKey, Signed, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -304,7 +304,7 @@ impl HeldLog {
             checks,
         } = *offered;
         if let Some(end) = recovery {
-            self.adopt(&chain[..end], now, checks)?;
+            self.adopt(&chain[..end], &steps[..end], now, checks)?;
         } else if self.fork.is_some() {
             return Err(OfferError::Frozen);
         }
@@ -326,6 +326,7 @@ impl HeldLog {
                 return Ok(Outcome::Held(id(signed)));
             }
             self.state.step(signed, checks)?;
+            self.forget_interrupted(signed, step)?;
             self.applied.push(signed.clone());
             self.held.clear();
             self.settle(now);
@@ -359,8 +360,11 @@ impl HeldLog {
     ) -> Result<bool, OfferError> {
         let fingerprint = by.fingerprint();
         if let Some(h) = self.held.iter().find(|h| id(&h.entry) == id(signed)) {
-            let joined = self.since.get(by).copied().unwrap_or(Timestamp::MAX);
-            let senior = joined.saturating_add(CONFIRM_AFTER_SECS) <= h.since;
+            let senior = self
+                .since
+                .get(by)
+                .and_then(|joined| h.since.min(now).checked_sub(*joined))
+                .is_some_and(|age| age >= CONFIRM_AFTER_SECS);
             return Ok(h.by != fingerprint && !step.cuts.contains(by) && senior);
         }
         self.held.retain(|h| h.by != fingerprint);
@@ -398,14 +402,36 @@ impl HeldLog {
     fn adopt(
         &mut self,
         chain: &[Signed],
+        steps: &[Step],
         now: Timestamp,
         checks: &[&dyn BindingCheck],
     ) -> Result<(), LogError> {
         self.state = walk(chain, checks)?.0;
+        // Recovery can apply several entries at once or replace a branch.
+        // Only admissions continuous through the shared prefix keep their age.
+        let common = shared(&self.applied, chain);
+        for (signed, step) in chain.iter().zip(steps).skip(common) {
+            self.forget_interrupted(signed, step)?;
+        }
         self.applied = chain.to_vec();
         self.held.clear();
         self.fork = None;
         self.settle(now);
+        Ok(())
+    }
+
+    /// A signing key can leave and return even within one verified entry.
+    /// Comparing only the keys before and after would miss that interruption.
+    fn forget_interrupted(&mut self, signed: &Signed, step: &Step) -> Result<(), LogError> {
+        for key in &step.adds {
+            self.since.remove(key);
+        }
+        let entry: Entry = from_cbor(signed.payload()).map_err(|_| LogError::Malformed(0))?;
+        for op in entry.ops {
+            if let Op::RemoveKey(key) = op {
+                self.since.remove(&key);
+            }
+        }
         Ok(())
     }
 

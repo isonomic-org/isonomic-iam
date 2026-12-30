@@ -110,6 +110,95 @@ fn entry(log: &Log, ops: Vec<Op>, next: Vec<Commitment>, at: u64, signer: &Ed) -
 }
 
 #[test]
+fn readmission_restarts_seniority_across_recovery_and_storage() {
+    const T: u64 = 1_767_000_000;
+    let [a, b, c, d] = ["a", "b", "c", "d"].map(|name| computer(name).public_key());
+    let keys = [&a, &b, &c, &d].into_iter().cloned().map(Op::add).collect();
+    let base =
+        Log::create(Kind::Person, None, keys, next(1, 0), T, &computer("a")).expect("genesis");
+    let later = T + CONFIRM_AFTER_SECS;
+    for separate in [false, true] {
+        let mut log = base.clone();
+        let mut held = HeldLog::open(log.entries(), T, &[]).expect("open");
+        let mut ops = vec![Op::RemoveKey(b.clone())];
+        if separate {
+            log.append(ops, next(2, 0), T, &key(1), &[])
+                .expect("remove");
+            ops = Vec::new();
+        }
+        ops.push(Op::add(b.clone()));
+        log.append(ops, next(3, 1), T, &key(200), &[])
+            .expect("recover");
+        assert_eq!(
+            held.offer(&log.entries()[1..], None, later, &[]),
+            Ok(Outcome::Advanced)
+        );
+        let cut = entry(&log, vec![Op::RemoveKey(d.clone())], next(4, 1), T, &key(3));
+        let offered = &[cut];
+        for age in [0, CONFIRM_AFTER_SECS - 1, CONFIRM_AFTER_SECS] {
+            let now = later + age;
+            let mut pending = held.clone();
+            let first = pending.offer(offered, Some(&a), now, &[]);
+            assert!(matches!(first, Ok(Outcome::Held(_))));
+            let bytes = pending.to_bytes().expect("store");
+            let mut restored = HeldLog::from_bytes(&bytes, &[]).expect("restore");
+            assert_eq!(restored.offer(offered, Some(&a), now, &[]), first);
+            let second = restored.offer(offered, Some(&b), now, &[]);
+            if age < CONFIRM_AFTER_SECS {
+                assert_eq!(second, first);
+                assert_eq!(restored, pending);
+                assert_eq!(
+                    restored.offer(offered, Some(&c), now, &[]),
+                    Ok(Outcome::Advanced)
+                );
+            } else {
+                assert_eq!(second, Ok(Outcome::Advanced));
+            }
+        }
+    }
+}
+
+#[test]
+fn switching_to_a_separate_admission_of_the_same_key_resets_its_age() {
+    const T: u64 = 1_767_000_000;
+    let [a, b, c] = ["a", "b", "c"].map(|name| computer(name).public_key());
+    let keys = vec![Op::add(a.clone()), Op::add(c.clone())];
+    let mut log =
+        Log::create(Kind::Person, None, keys, next(1, 0), T, &computer("a")).expect("genesis");
+    let mut held = HeldLog::open(log.entries(), T, &[]).expect("open");
+    let admit = vec![Op::add(b.clone())];
+    let original = entry(&log, admit.clone(), next(2, 0), T, &key(1));
+    assert_eq!(
+        held.offer(&[original], Some(&a), T, &[]),
+        Ok(Outcome::Advanced)
+    );
+    log.append(admit, next(3, 1), T, &key(200), &[])
+        .expect("recover");
+    let now = T + CONFIRM_AFTER_SECS;
+    assert_eq!(
+        held.offer(&log.entries()[1..], None, now, &[]),
+        Ok(Outcome::Switched)
+    );
+    let cut = [entry(&log, vec![Op::RemoveKey(c)], next(4, 1), T, &key(3))];
+    let first = held.offer(&cut, Some(&a), now, &[]);
+    assert!(matches!(first, Ok(Outcome::Held(_))));
+    assert_eq!(held.offer(&cut, Some(&b), now, &[]), first);
+}
+
+#[test]
+fn a_clock_at_its_limit_does_not_grant_seniority() {
+    let [a, b, c] = ["a", "b", "c"].map(|name| computer(name).public_key());
+    let keys = vec![Op::add(a.clone()), Op::add(b.clone()), Op::add(c.clone())];
+    let log =
+        Log::create(Kind::Person, None, keys, next(1, 0), 1, &computer("a")).expect("genesis");
+    let mut held = HeldLog::open(log.entries(), u64::MAX - 1, &[]).expect("open");
+    let cut = [entry(&log, vec![Op::RemoveKey(c)], next(2, 0), 1, &key(1))];
+    let first = held.offer(&cut, Some(&a), u64::MAX, &[]);
+    assert!(matches!(first, Ok(Outcome::Held(_))));
+    assert_eq!(held.offer(&cut, Some(&b), u64::MAX, &[]), first);
+}
+
+#[test]
 fn moving_an_agent_to_another_owner_waits_for_a_second_computer() {
     const T: u64 = 1_767_000_000;
     let owner = |n: u8| {
