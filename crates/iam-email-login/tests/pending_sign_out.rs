@@ -282,9 +282,11 @@ fn readmission_conflicts_even_if_the_key_is_removed_again() {
         let mut next = log.state().next.clone();
         next.retain(|c| *c != dev(&rotation));
         next.push(dev(&fresh));
-        log.append(vec![op], next, now, &rotation, &[]).expect("change");
+        log.append(vec![op], next, now, &rotation, &[])
+            .expect("change");
         rotation = fresh;
-        peer.update(&mut mock, &joined.log, &log, now).expect("update");
+        peer.update(&mut mock, &joined.log, &log, now)
+            .expect("update");
         let result = peer
             .fetch_sign_out_evidence(&mut mock, &first.log, now)
             .expect("peer copy")

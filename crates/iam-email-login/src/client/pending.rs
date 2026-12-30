@@ -83,8 +83,7 @@ impl PendingSignOut<'_> {
         let held = leaving.fetch(service, base, at)?;
         leaving.in_log(&held.log)?;
         reject_readmission(self.committed, &held.log, &self.device)?;
-        if held.managed == self.rotation
-            || !is_device_commitment(held.log.state(), &self.rotation)
+        if held.managed == self.rotation || !is_device_commitment(held.log.state(), &self.rotation)
         {
             return Err(LoginError::NotThisAccount);
         }
@@ -94,11 +93,12 @@ impl PendingSignOut<'_> {
         if self.attempt.is_none() || held.log.entries().len() > base.entries().len() {
             let mut proposal = held.log.clone();
             let next = sign_out_next(proposal.state(), &self.rotation);
-            sign_out_entry(&mut proposal, leaving.device, next, at, rotation, CHECKS)
-                .map_err(|error| match error {
+            sign_out_entry(&mut proposal, leaving.device, next, at, rotation, CHECKS).map_err(
+                |error| match error {
                     AccountError::Log(error) => LoginError::Log(error),
                     _ => LoginError::NotThisAccount,
-                })?;
+                },
+            )?;
             self.attempt = Some((held.log, proposal));
         }
         let (before, proposal) = self.attempt.as_ref().ok_or(LoginError::BadAnswer)?;
@@ -191,8 +191,8 @@ impl SignOutEvidence {
         if actual != removal {
             return Err(LoginError::Fork);
         }
-        let before = Log::open(latest.entries()[..index].to_vec(), CHECKS)
-            .map_err(LoginError::Log)?;
+        let before =
+            Log::open(latest.entries()[..index].to_vec(), CHECKS).map_err(LoginError::Log)?;
         let rotation = removal.signer().fingerprint();
         if !before.state().keys.contains_key(&peer)
             || !before.state().keys.contains_key(device)
