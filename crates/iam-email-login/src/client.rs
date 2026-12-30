@@ -4,7 +4,7 @@
 //! The steps a computer takes with the email login.
 
 mod pending;
-pub use pending::PendingSignOut;
+pub use pending::{PendingSignOut, SignOutEvidence};
 
 use crate::wire::entry_of;
 use crate::{
