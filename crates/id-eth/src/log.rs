@@ -112,7 +112,7 @@ pub struct Body {
     /// The encryption key of each signing key it adds, by key ID.
     #[serde(with = "bytes::pairs")]
     pub encryption: Vec<(Id, Vec<u8>)>,
-    /// The account's new code, which only a recovery key may name.
+    /// Retained for signed bytes. A key change must leave this absent.
     #[serde(with = "serde_bytes")]
     pub new_implementation: Option<Address>,
 }

@@ -44,7 +44,7 @@ pub struct KeyChange {
     pub signers_after: Vec<Key>,
     /// The commitments after it.
     pub next_after: Vec<Commit>,
-    /// The account's new code, which only a recovery key may name.
+    /// Retained for signed bytes. A key change must leave this absent.
     pub new_implementation: Option<Address>,
 }
 

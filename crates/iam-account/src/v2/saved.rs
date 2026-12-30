@@ -75,6 +75,10 @@ impl KeyLog {
     /// so the caller names the account it expects, from what it knows
     /// apart from the bytes, and a log of any other is refused.
     ///
+    /// The saved version describes only the encoding. It cannot establish
+    /// which implementation governed an entry. Keep the original bytes
+    /// read-only if replay refuses an upgrade. Never retry with weaker rules.
+    ///
     /// # Errors
     ///
     /// When they are no log of this version, the log is of another

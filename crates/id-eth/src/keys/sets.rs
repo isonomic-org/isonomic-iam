@@ -141,6 +141,11 @@ impl KeySets {
                 _ => {}
             }
         }
+        // All rotation, admission and login paths pass here before applying keys.
+        // A signed implementation field is never proof of a delayed upgrade.
+        if change.new_implementation.is_some() {
+            return Err(ChangeError::NotUpgradeable);
+        }
         Ok(After { ids, next })
     }
 
@@ -182,7 +187,7 @@ impl KeySets {
             let mut kind = self.next.iter().filter(|c| is_kind(c));
             kind.all(|c| c.fingerprint() == signer || after.next.contains(c))
         };
-        if change.new_implementation.is_some() || !keeps(|c| matches!(c, Commit::Recovery(_))) {
+        if !keeps(|c| matches!(c, Commit::Recovery(_))) {
             return Err(ChangeError::RecoveryOnly);
         }
         let mut others = self.signers.iter().map(Key::id).filter(|id| *id != own);
@@ -232,10 +237,7 @@ impl KeySets {
         };
         let ids = self.signers.iter().map(Key::id);
         let removed: BTreeSet<Id> = ids.filter(|id| !after.has(id)).collect();
-        if change.new_implementation.is_some()
-            || (added.is_none() && removed.is_empty())
-            || (after.ids.is_empty() && !self.at_wallet)
-        {
+        if (added.is_none() && removed.is_empty()) || (after.ids.is_empty() && !self.at_wallet) {
             return limit;
         }
         let may_go = |commit: &Commit| match commit {
