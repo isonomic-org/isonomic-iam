@@ -51,7 +51,7 @@ mod notice;
 mod refusal;
 mod wire;
 
-pub use client::{Client, Held, Joined, PendingSignOut, SignOutEvidence, Verified};
+pub use client::{agree, ahead, Client, Held, Joined, PendingSignOut, SignOutEvidence, Verified};
 pub use code::{
     Challenge, Code, TypedCode, ADMISSIONS_PER_DAY, APPROVAL_SECS, CLOCK_SKEW_SECS, CODES_PER_DAY,
     CODES_PER_HOUR, CODE_DIGITS, CODE_SECS, CODE_TRIES, RESEND_SECS,
@@ -69,7 +69,15 @@ pub use wire::{
     Request, APPROVAL_DOMAIN, DOMAIN, MAX_BYTES, VERSION,
 };
 
+use iam_account::Email;
 use std::fmt;
+
+/// Whether the address is under `.test` or at `example.com`.
+#[must_use]
+pub fn is_test_address(email: &Email) -> bool {
+    let domain = email.as_str().rsplit('@').next().unwrap_or_default();
+    domain == "example.com" || domain.ends_with(".test")
+}
 
 /// The email login could not be reached. Computers already in an account
 /// keep working; signing in with email waits.
