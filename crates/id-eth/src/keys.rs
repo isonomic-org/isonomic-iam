@@ -97,13 +97,13 @@ pub enum ChangeError {
     /// Two logins, a login committed as something else as well, or an
     /// account that is its own login.
     BadLogin,
-    /// Only a recovery key changes the recovery keys or the account's code.
+    /// Only a recovery key changes the recovery keys.
     RecoveryOnly,
     /// A computer may change its own keys and add one computer, no more.
     DeviceLimit,
     /// A login may add one computer and remove some, no more, and says which.
     LoginLimit,
-    /// A wallet's own account has no code to replace.
+    /// Key changes cannot authorize an implementation change.
     NotUpgradeable,
     /// The wallet is not the account's login.
     NotLogin,
@@ -136,7 +136,7 @@ impl fmt::Display for ChangeError {
             ChangeError::RecoveryOnly => "only a recovery key can change this",
             ChangeError::DeviceLimit => "a computer can change its own keys and add one computer",
             ChangeError::LoginLimit => "a sign-in can add one computer and remove others",
-            ChangeError::NotUpgradeable => "a wallet's own account has no code to replace",
+            ChangeError::NotUpgradeable => "a key change cannot authorize an upgrade",
             ChangeError::NotLogin => "this wallet is not the account's sign-in",
             ChangeError::NotAdmitted => "the wallet did not let this computer in",
             ChangeError::AdmissionSpent => "the wallet's admission was used up",
@@ -274,9 +274,6 @@ impl KeySets {
         match own {
             Some(own) => self.check_device(change, &after, signer, own)?,
             None => self.check_back(change)?,
-        }
-        if change.new_implementation.is_some() && self.at_wallet {
-            return Err(ChangeError::NotUpgradeable);
         }
         let mut keys = self.with(change, after);
         keys.used.insert(signer);

@@ -159,6 +159,11 @@ impl KeySets {
         if change.position == 0 || next.is_some_and(|next| change.position > next) {
             return Err(ChangeError::NotNext);
         }
+        // Only a recovery statement could have named code under older rules.
+        // Its signature cannot establish which implementation governed it.
+        if change.changes_code() {
+            return Err(ChangeError::NotUpgradeable);
+        }
         Ok(())
     }
 
@@ -182,7 +187,7 @@ impl KeySets {
             let mut kind = self.next.iter().filter(|c| is_kind(c));
             kind.all(|c| c.fingerprint() == signer || after.next.contains(c))
         };
-        if change.new_implementation.is_some() || !keeps(|c| matches!(c, Commit::Recovery(_))) {
+        if !keeps(|c| matches!(c, Commit::Recovery(_))) {
             return Err(ChangeError::RecoveryOnly);
         }
         let mut others = self.signers.iter().map(Key::id).filter(|id| *id != own);
@@ -192,7 +197,8 @@ impl KeySets {
             [key] => is_computer(key),
             _ => false,
         };
-        if !others.all(|id| after.has(&id))
+        if change.changes_code()
+            || !others.all(|id| after.has(&id))
             || !keeps(|c| !matches!(c, Commit::Recovery(_)))
             || !only_one
         {
@@ -232,7 +238,7 @@ impl KeySets {
         };
         let ids = self.signers.iter().map(Key::id);
         let removed: BTreeSet<Id> = ids.filter(|id| !after.has(id)).collect();
-        if change.new_implementation.is_some()
+        if change.changes_code()
             || (added.is_none() && removed.is_empty())
             || (after.ids.is_empty() && !self.at_wallet)
         {

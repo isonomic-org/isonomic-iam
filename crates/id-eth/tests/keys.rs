@@ -444,3 +444,53 @@ fn a_refused_recovery_is_signed_again_by_the_same_key() {
         .expect("taken");
     assert_holds(&after, change(back));
 }
+
+#[test]
+fn neither_admission_nor_login_can_authorize_an_upgrade() {
+    let (start, wallet) = wallets_account();
+    let mut keys = start.clone();
+    let admission = admission(&keys, &wallet, 2, 0);
+    let mut change = next_change(&keys, &[], Some(2));
+    change.new_implementation = Some([17; 20]);
+    let word = (&admission, &wallet, &ADMISSIONS);
+    assert_eq!(
+        join(&mut keys, &change, 2, word, Some(1)),
+        Err(ChangeError::LoginLimit)
+    );
+    assert_eq!(keys, start);
+
+    let removed = [Computer::new(1).id()];
+    let mut request = LoginChange {
+        counter: 0,
+        deadline: 1,
+        at_once: false,
+        removed: removed.to_vec(),
+        added: None,
+        change: next_change(&keys, &removed, None),
+    };
+    request.change.new_implementation = Some([17; 20]);
+    let signature = wallet.sign_login_change(&request, keys.account());
+    let login = Key::Wallet(wallet.address());
+    assert_eq!(
+        keys.request(&request, (&login, &signature), None),
+        Err(ChangeError::LoginLimit)
+    );
+    assert_eq!(keys, start);
+
+    let mut outcomes = Vec::new();
+    for implementation in [None, Some([0; 20])] {
+        let mut admitted = start.clone();
+        change.new_implementation = implementation;
+        assert_eq!(
+            join(&mut admitted, &change, 2, word, Some(1)),
+            Ok(Timing::AtOnce)
+        );
+        request.change.new_implementation = implementation;
+        let signature = wallet.sign_login_change(&request, keys.account());
+        let removed = keys
+            .request(&request, (&login, &signature), None)
+            .expect("valid request");
+        outcomes.push((admitted, removed));
+    }
+    assert_eq!(outcomes[0], outcomes[1]);
+}

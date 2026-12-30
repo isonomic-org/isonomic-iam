@@ -509,3 +509,6 @@ fn a_saved_log_of_another_account_is_refused() {
     let other = (log.account(), &theirs.id());
     assert_eq!(KeyLog::load(&bytes, other), Err(LoadError::OtherAccount));
 }
+
+#[path = "v2/upgrade.rs"]
+mod upgrade;

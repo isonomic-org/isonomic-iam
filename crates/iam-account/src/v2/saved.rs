@@ -5,7 +5,8 @@
 
 use super::KeyLog;
 use id_core::{from_cbor_within, to_cbor_within};
-use id_eth::log::{Account, Entry, Genesis, LogError};
+use id_eth::keys::ChangeError;
+use id_eth::log::{Account, Entry, EntryError, Genesis, LogError};
 use serde::{Deserialize, Serialize};
 
 type Id = [u8; 32];
@@ -39,8 +40,28 @@ pub enum LoadError {
     Log(LogError),
 }
 
+impl LoadError {
+    /// Verification stopped at an unsupported version or a recovery upgrade.
+    /// Keep the input read-only. This does not authenticate its origin or
+    /// establish that the remaining entries are valid.
+    #[must_use]
+    pub fn unverifiable_history(&self) -> bool {
+        matches!(
+            self,
+            Self::Version(_)
+                | Self::Log(LogError::Entry(
+                    _,
+                    EntryError::Change(ChangeError::NotUpgradeable)
+                ))
+        )
+    }
+}
+
 impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.unverifiable_history() {
+            f.write_str("unverifiable history, keep the original bytes read-only: ")?;
+        }
         match self {
             LoadError::Malformed => f.write_str("the saved log does not decode"),
             LoadError::Version(v) => write!(f, "the saved log is of version {v}"),
@@ -75,6 +96,10 @@ impl KeyLog {
     /// so the caller names the account it expects, from what it knows
     /// apart from the bytes, and a log of any other is refused.
     ///
+    /// The saved version describes only the encoding. It cannot establish
+    /// which implementation governed an entry. Keep the original bytes
+    /// read-only if replay refuses an upgrade. Never retry with weaker rules.
+    ///
     /// # Errors
     ///
     /// When they are no log of this version, the log is of another
@@ -88,11 +113,16 @@ impl KeyLog {
         if saved.account != *account {
             return Err(LoadError::OtherAccount);
         }
-        let log = KeyLog::new(saved.genesis, saved.account, saved.entries);
-        let log = log.map_err(LoadError::Log)?;
-        if log.id() != *genesis {
+        // Check identity before an unsupported entry can mask a mismatch.
+        let at = account.at_wallet.then_some(&account.contract.address);
+        let id = saved
+            .genesis
+            .record
+            .genesis(at)
+            .map_err(|e| LoadError::Log(LogError::Genesis(Some(e))))?;
+        if id != *genesis {
             return Err(LoadError::OtherAccount);
         }
-        Ok(log)
+        KeyLog::new(saved.genesis, saved.account, saved.entries).map_err(LoadError::Log)
     }
 }
