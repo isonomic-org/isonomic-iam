@@ -8,8 +8,11 @@
 mod common;
 
 use common::*;
+use iam_account::managed::{commit_managed_entry, commitment};
 use iam_email_login::mock::MockService;
-use iam_email_login::{LoginError, Refusal, Verified, RESEND_SECS};
+use iam_email_login::{LoginError, Refusal, Verified, CODE_TRIES, RESEND_SECS};
+use id_core::log::{Kind, Log, Op, Role};
+use id_core::Signer;
 
 fn service() -> MockService {
     let mut mock = MockService::new(T0);
@@ -142,4 +145,89 @@ fn pending_code_and_resend_wait_survive_restart_for_the_same_device() {
     c.begin(&mut waiting, &alias, T0 + RESEND_SECS)
         .expect("resend when due");
     assert_eq!(waiting.outbox().len(), 1);
+}
+
+#[test]
+fn lookup_after_refusals_and_restart_keeps_an_account_without_a_kit() {
+    let mut mock = service();
+    let keys = store();
+    let first = computer(&keys, "first");
+    let mut log = Log::create(
+        Kind::Person,
+        None,
+        vec![Op::add(first.device.public_key())],
+        vec![dev(&first.rotation)],
+        T0,
+        &first.device,
+    )
+    .expect("one computer without a recovery key");
+    let original = log.id().clone();
+    let address = email(" İna@Home.TEST ");
+    let alias = email("i\u{307}NA@home.test");
+    assert_eq!(address.as_str(), "İna@home.test");
+    let (challenge, found) = sign_in(&mut mock, &first.device, &address);
+    assert!(matches!(found, Verified::NoAccount));
+    let c = client(&first.device);
+    let managed = c.new_account(&mut mock, &challenge, &log, T0).expect("new");
+    let next = vec![dev(&key(&keys, "next")), commitment(managed)];
+    commit_managed_entry(&mut log, managed, next, T0, &first.rotation, &[]).expect("commit");
+    c.register(&mut mock, &challenge, &log, managed, T0)
+        .expect("register");
+
+    let unchanged = |mock: &MockService| {
+        assert_eq!(mock.account_of(&address), Some(&original));
+        assert_eq!(mock.account_of(&alias), Some(&original));
+        assert_eq!(mock.log_of(&original), Some(log.entries()));
+        assert_eq!(mock.managed_keys(), 1);
+        assert!(mock.outbox().is_empty());
+    };
+    assert_eq!(mock.take_mail().len(), 1);
+    unchanged(&mock);
+    let second = key(&keys, "returning");
+    let returning = client(&second);
+    let pending = returning.begin(&mut mock, &alias, T0).expect("alias");
+    assert_eq!(mock.outbox().len(), 1);
+    assert_eq!(mock.outbox()[0].to, "i\u{307}na@home.test");
+    let code = mock.last_code(&address).expect("same mailbox");
+    let mut restored = reopen(&mock.save().expect("save pending code"));
+    unchanged(&restored);
+
+    // This address fits as typed, but its local part grows to 65 bytes.
+    let too_long = email(&format!("İ{}@home.test", "a".repeat(62)));
+    assert_eq!(
+        returning.begin(&mut restored, &too_long, T0).err(),
+        Some(LoginError::Refused(Refusal::BadEmail))
+    );
+    assert!(restored.account_of(&too_long).is_none());
+    unchanged(&restored);
+    assert_eq!(
+        returning.begin(&mut restored, &address, T0).err(),
+        Some(LoginError::Refused(Refusal::TooSoon(RESEND_SECS)))
+    );
+    unchanged(&restored);
+    assert_eq!(
+        returning
+            .verify(&mut restored, &pending, &wrong(&code), T0)
+            .err(),
+        Some(LoginError::Refused(Refusal::WrongCode(CODE_TRIES - 1)))
+    );
+    unchanged(&restored);
+
+    let mut reopened = reopen(&restored.save().expect("save after refusals"));
+    unchanged(&reopened);
+    assert_eq!(
+        returning
+            .verify(&mut reopened, &pending, &wrong(&code), T0)
+            .err(),
+        Some(LoginError::Refused(Refusal::WrongCode(CODE_TRIES - 2)))
+    );
+    unchanged(&reopened);
+    let found = returning
+        .verify(&mut reopened, &pending, &code, T0)
+        .expect("original code");
+    let held = account(found);
+    assert_eq!(held.managed, managed);
+    assert_eq!(held.log.entries(), log.entries());
+    assert!(held.log.state().next.iter().all(|k| k.role == Role::Device));
+    unchanged(&reopened);
 }
