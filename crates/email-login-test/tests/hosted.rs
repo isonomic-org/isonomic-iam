@@ -243,6 +243,18 @@ fn only_a_service_in_test_mode_is_taken() {
             r#"{"mode":null,"mo\u0064e":"test"}"#,
             NotInTestMode,
         ),
+        (
+            200,
+            "",
+            r#"{"mode":"test","other":"\ud800"}"#,
+            NotInTestMode,
+        ),
+        (
+            200,
+            "",
+            r#"{"extra":{"v":1e999},"mode":"test"}"#,
+            NotInTestMode,
+        ),
         (200, "", r#"["test"]"#, NotInTestMode),
         (200, "", r#"{"mode":["test"]}"#, NotInTestMode),
         (200, "", r#"{"attestation":null}"#, NotInTestMode),

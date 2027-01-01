@@ -186,6 +186,9 @@ fn declares_test_mode(body: &[u8]) -> bool {
     #[derive(serde::Deserialize)]
     struct Declaration {
         mode: String,
+        // Parse extensions as JSON too, so malformed values cannot pass unnoticed.
+        #[serde(flatten)]
+        _other: std::collections::BTreeMap<String, serde_json::Value>,
     }
     body.trim_ascii_start().starts_with(b"{")
         && serde_json::from_slice::<Declaration>(body).is_ok_and(|d| d.mode == "test")
