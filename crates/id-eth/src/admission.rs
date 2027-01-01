@@ -5,11 +5,7 @@
 //! `AccountAdmissions` takes it, and the first record of an account, whose
 //! hash the wallet's signature names.
 //!
-//! **A draft, and not in use yet.** This is version 2 of the account
-//! format. The key log here is version 1 and takes [`crate::WalletJoin`]; no
-//! entry of it takes an [`Admission`]. Both formats are the contracts' to
-//! change until they are deployed. Every value is checked against examples
-//! the contracts gave out (`tests/vectors/admissions.txt`).
+//! Wallet admission uses the account contract format in version 2 only.
 
 use crate::abi::{number, right, Word, DOMAIN_TYPE};
 use crate::change::is_signed_by_wallet;

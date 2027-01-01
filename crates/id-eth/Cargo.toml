@@ -17,7 +17,6 @@ serde_bytes.workspace = true
 sha3.workspace = true
 
 [dev-dependencies]
-id-core = { workspace = true, features = ["wallet-join-draft"] }
 id-keys.workspace = true
 
 [lints]

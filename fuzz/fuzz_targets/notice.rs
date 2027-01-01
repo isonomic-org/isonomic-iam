@@ -97,12 +97,7 @@ fn as_fields(w: &World, data: &[u8]) {
         _ => entries[usize::from(*pick >> 1) % n].id(log::DOMAIN),
     };
     let computer = w.keys[usize::from(*named) % w.keys.len()].public_key();
-    let ways = [
-        JoinWay::EmailCode,
-        JoinWay::RecoveryKit,
-        JoinWay::Approval,
-        JoinWay::Wallet,
-    ];
+    let ways = [JoinWay::EmailCode, JoinWay::RecoveryKit, JoinWay::Approval];
     let way = ways[usize::from(*way) % ways.len()];
     let signer = &w.keys[usize::from(*by) % w.keys.len()];
     let notice = Notice {

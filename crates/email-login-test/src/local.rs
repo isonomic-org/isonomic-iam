@@ -49,10 +49,7 @@ impl LocalService {
     }
 
     /// The key log of the account `wallet` owns, verified here, or `None`
-    /// when the wallet has none. A new computer adds itself to it with
-    /// [`iam_account::Account::join_by_wallet`], for the chain
-    /// [`crate::TEST_CHAIN`], and leaves the longer log with
-    /// [`LocalService::keep_wallet_log`]. Only then is it signed in.
+    /// when the wallet has none. A lookup alone grants no signing rights.
     ///
     /// # Errors
     ///

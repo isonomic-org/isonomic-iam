@@ -3,7 +3,7 @@
 
 //! The words and codes of every account refusal, and the fixed words the account shows.
 
-use iam_account::{AccountError, AccountKind, JoinRefused, WalletRefusal};
+use iam_account::{AccountError, AccountKind, JoinRefused};
 use id_core::log::LogError;
 use std::collections::BTreeMap;
 use std::error::Error as _;
@@ -164,12 +164,6 @@ fn errors() -> Vec<(AccountError, &'static str, &'static str)> {
             "the wallet is bound as an owner, not as one more key",
             "owner_wallet",
         ),
-        // Each reason has its own code; tests/wallet_join.rs lists them all.
-        (
-            AccountError::WalletJoin(WalletRefusal::ContractWallet),
-            "a contract wallet cannot be checked offline",
-            "wallet_join_contract_wallet",
-        ),
         (
             AccountError::Log(LogError::NotCommitted(4)),
             "entry 4 is signed by a key the entry before it did not commit to",
@@ -188,7 +182,6 @@ fn log_errors() -> Vec<LogError> {
         LogError::BrokenChain(31),
         LogError::GenesisSigner,
         LogError::NotCommitted(43),
-        LogError::NotVouched(47),
         LogError::Reused(57),
         LogError::RecoveryChanged(61),
         LogError::KeptForRecovery(67),
@@ -231,12 +224,11 @@ fn variant(e: &AccountError) -> (&'static str, Option<u64>) {
         AccountError::BadCode => ("BadCode", None),
         AccountError::Join(_) => ("Join", None),
         AccountError::OnlyThisDevice => ("OnlyThisDevice", None),
-        AccountError::WalletJoin(_) => ("WalletJoin", None),
         AccountError::Log(e) => ("Log", position(e)),
     }
 }
 
-const VARIANTS: usize = 23;
+const VARIANTS: usize = 22;
 
 fn position(e: &LogError) -> Option<u64> {
     match e {
@@ -244,7 +236,6 @@ fn position(e: &LogError) -> Option<u64> {
         | LogError::BadSignature(n)
         | LogError::BrokenChain(n)
         | LogError::NotCommitted(n)
-        | LogError::NotVouched(n)
         | LogError::Reused(n)
         | LogError::RecoveryChanged(n)
         | LogError::KeptForRecovery(n)

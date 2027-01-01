@@ -17,15 +17,12 @@ mod abi;
 pub mod admission;
 pub mod call;
 pub mod change;
-mod join;
 pub mod keys;
 pub mod log;
 pub mod user_op;
 pub mod wallet;
 
-pub use join::{WalletJoin, WALLET_JOIN_HEADER};
-
-use id_core::log::{Binding, BindingCheck, Newcomer, State};
+use id_core::log::{Binding, BindingCheck, State};
 use id_core::PrincipalId;
 use k256::ecdsa::{RecoveryId, Signature, SigningKey, VerifyingKey};
 use ring::hkdf;
@@ -70,9 +67,7 @@ pub fn binding_message(id: &PrincipalId) -> Vec<u8> {
     format!("Isonomic ID binding v1\n{id}").into_bytes()
 }
 
-/// What an owner wallet signs in place of [`binding_message`]. The last line
-/// is what lets its signature add computers later ([`WalletJoin`]); a wallet
-/// bound without it never can.
+/// Historical owner binding bytes. Ownership alone cannot sign a log entry.
 pub fn owner_message(id: &PrincipalId) -> Vec<u8> {
     let mut message = binding_message(id);
     message.extend_from_slice(b"\nThis wallet may add computers");
@@ -220,8 +215,7 @@ impl EthKey {
         self.binding(&binding_message(id))
     }
 
-    /// As [`EthKey::bind`], and the key agrees to be the identity's owner:
-    /// its signature alone can add a computer later ([`WalletJoin`]).
+    /// Bind as the owner, distinct from binding an additional key.
     pub fn bind_owner(&self, id: &PrincipalId) -> Binding {
         self.binding(&owner_message(id))
     }
@@ -250,10 +244,6 @@ impl BindingCheck for EthBinding {
     fn owns(&self, id: &PrincipalId, binding: &Binding) -> bool {
         signed(binding, &owner_message(id))
     }
-
-    fn vouches(&self, id: &PrincipalId, binding: &Binding, newcomer: &Newcomer<'_>) -> bool {
-        self.owns(id, binding) && join::signed_for(id, binding, newcomer)
-    }
 }
 
 /// The Ethereum address bound to an identity, if it has one.
@@ -262,10 +252,7 @@ pub fn bound_address(state: &State) -> Option<Address> {
     binding.subject.as_slice().try_into().ok()
 }
 
-/// The Ethereum address that owns an identity now, if one does: the wallet
-/// whose signature alone can add a computer. A wallet bound as the owner
-/// stops being it once the recovery kit signs an entry, until it is bound
-/// again.
+/// Current owner address. A recovery entry clears ownership unless renewed.
 pub fn owner_address(state: &State) -> Option<Address> {
     bound_address(state).filter(|_| state.owners.contains(SCHEME))
 }

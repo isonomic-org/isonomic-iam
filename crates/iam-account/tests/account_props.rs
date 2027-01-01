@@ -96,15 +96,10 @@ fn email(text: &str) -> Email {
 // ---------------------------------------------------------------------------
 // Who lets a new computer in
 
-const WAYS: [JoinWay; 4] = [
-    JoinWay::EmailCode,
-    JoinWay::RecoveryKit,
-    JoinWay::Approval,
-    JoinWay::Wallet,
-];
+const WAYS: [JoinWay; 3] = [JoinWay::EmailCode, JoinWay::RecoveryKit, JoinWay::Approval];
 
 /// The plain rule: the email code alone only for an email account with
-/// strict sign-in off; the wallet's signature only for a wallet account;
+/// strict sign-in off;
 /// the kit and an approval for every account.
 fn expected_admission(
     kind: AccountKind,
@@ -118,8 +113,6 @@ fn expected_admission(
         (AccountKind::Wallet, JoinWay::EmailCode) => {
             Err(AccountError::WrongKind(AccountKind::Wallet))
         }
-        (AccountKind::Wallet, JoinWay::Wallet) => Ok(KeyHolder::Wallet),
-        (AccountKind::Email, JoinWay::Wallet) => Err(AccountError::WrongKind(AccountKind::Email)),
         (_, JoinWay::RecoveryKit) => Ok(KeyHolder::RecoveryKit),
         (_, JoinWay::Approval) => Ok(KeyHolder::Computer),
     }
@@ -221,9 +214,9 @@ impl Model {
                 let want = match self.kind {
                     AccountKind::Local => Err(AccountError::NotSignedIn),
                     _ if computers > 1 || kit => Ok(SignOutGuard::Proceed),
-                    AccountKind::Wallet => Ok(SignOutGuard::WarnWalletBringsBack),
+                    AccountKind::Wallet => Ok(SignOutGuard::KeepLastComputer),
                     AccountKind::Email if !self.strict => Ok(SignOutGuard::WarnEmailBringsBack),
-                    AccountKind::Email => Ok(SignOutGuard::SaveKitFirst),
+                    AccountKind::Email => Ok(SignOutGuard::KeepLastComputer),
                 };
                 assert_eq!(account.sign_out_guard(computers, kit), want);
             }

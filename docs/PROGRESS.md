@@ -1,5 +1,12 @@
 # Progress
 
+## 1 Jan 2027, version 1 requires a committed signer
+
+The test-only wallet join was removed to restore frozen rule 2 and its
+vectors. Earlier entries below describe historical builds. Wallet
+admission now has one contract format in version 2. Version 1 keeps
+owner checks and protects the last computer without asking for a kit.
+
 ## 27 Dec 2026, the key log in version 2 (draft)
 
 - `id_eth::log` replays it, trusting what the chain vouched for;

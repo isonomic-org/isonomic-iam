@@ -1,5 +1,8 @@
 # Accounts
 
+These library rules include compatibility with older recovery keys.
+New users need no recovery kit. Optional passkeys are deferred.
+
 What a person has on a computer, how they sign in, and what each choice
 means. The crate is `iam-account`; the names in `code` are its items, and
 `cargo doc -p iam-account --open` has the detail. The crate is pure: it
@@ -13,15 +16,14 @@ decides and the engine acts, so nothing here opens a connection.
 | Sign-up | None | An email address | A wallet |
 | Needs a network | Never | To sign in | To sign in |
 | Held for the person by Isonomic | Nothing | The email login keeps the address and one key of the account | Nothing |
-| A new computer gets in with | Nothing: there is no account to join | The email code, unless Strict sign-in is on | The wallet's signature, the recovery kit, or an approval from a computer already in |
+| A new computer gets in with | Nothing: there is no account to join | The email code, unless Strict sign-in is on | An approval from a computer already in |
 
 **Local.** A computer makes its own identity on first run and can stay that
 way for good. Nothing is registered anywhere and nothing goes on the chain.
 The account page shows no chain line.
 
 **Email account.** The person types an address and the code sent to it.
-There is no password. A passkey creates no account; once added, it can take
-the place of the code on the sign-in page. The email login then holds one key of the account, inside a secure
+There is no password. The email login holds one key of the account inside a secure
 enclave. That key is what lets it sign a new computer in. The address
 itself is never written into the account's key log or onto the chain.
 
@@ -46,18 +48,12 @@ can have both:
 
 ## Adding a new computer
 
-A new computer gets into an account in one of four ways (`JoinWay`):
+A new computer gets into an account in one of three ways (`JoinWay`):
 
 1. **The email code.** The email login checks the code and signs the
    computer in with the key it holds.
 2. **The recovery kit.** The person types the 24 words on the new computer.
 3. **An approval** signed by a computer already in the account.
-4. **The owner wallet's signature**, for a wallet account: the wallet
-   signs one message naming the account, the wallet, the new computer's
-   key, the log's next position, a deadline and the chain, and the
-   computer checks it offline (`Account::admit_by_wallet`). A contract
-   wallet cannot be checked offline and is refused. `docs/wallet-join.md`
-   has the message, which is a draft, and every refusal.
 
 Which of them an account accepts (`Account::admit`):
 
@@ -65,11 +61,9 @@ Which of them an account accepts (`Account::admit`):
 | --- | --- | --- | --- | --- |
 | Email account, Strict sign-in off | Yes | Yes | Yes | No |
 | Email account, Strict sign-in on | No | Yes | Yes | No |
-| Wallet account | No | Yes | Yes | Yes |
+| Wallet account | No | Yes | Yes | No |
 
-The wallet's signature is enough on its own: `Account::join_by_wallet`
-checks it and writes the entry that adds the computer, signed by the new
-computer's key and carrying the wallet's signature.
+A wallet binds an owner address. Wallet admission belongs to version 2.
 
 Whichever way is used, every computer already in the account shows
 **"A new computer signed in to your account"** as soon as it reads the
@@ -116,7 +110,7 @@ A switch on an email account, **off by default** (`Account::with_strict_sign_in`
   recovery kit or an approval from a computer already in the account.
 
 A wallet account has no such switch: the email code never lets a
-computer in, and its own wallet's signature stands in for the code. Turning the switch on or off is a step that needs the network, so it
+computer in. Turning the switch on or off is a step that needs the network, so it
 waits while "Only this device" is on.
 
 Strict sign-in also changes what signing out of the last computer means;
@@ -135,16 +129,12 @@ recovery kit the person saved. They are not equals.
 - **Nothing outranks the kit.** Only the kit can replace the kit. A stolen
   computer can add itself to the account; it cannot lock the kit out, so
   the kit can always remove it. The same holds for the email login's key.
-- **A computer, the email login and the wallet are equals.** The email
-  login's key counts as one more device of the account, and the wallet's
-  signature as one device's, no more. None outranks another, and none can
-  reach the kit's standing. Once the kit is used, the wallet lets nobody in
-  until it is bound as the owner again (`docs/wallet-join.md`).
+- The email login holds a device key. Owner bindings grant no signing
+  rights in version 1. A recovery entry clears them unless renewed.
 - **The kit works under every rule.** It lets a new computer in whether
   Strict sign-in is on or off, and for a wallet account.
 
-So the kit is the last word on who is in the account, which is why the
-person is asked to save it and why Isonomic never holds it.
+The legacy recovery path applies only where the person already has a kit.
 
 One limit: when two histories of the same account are found, the person is
 shown the fork and decides. The kit does not win that automatically, since
@@ -183,9 +173,9 @@ in (`Account::sign_out_guard`):
 | Situation | What the person sees |
 | --- | --- |
 | Another computer stays in the account, or the kit is saved | Signing out goes ahead. |
-| Last computer, no kit, wallet account | A warning: the wallet brings the account back. If the log no longer has it as the owner, the kit is to be saved first (`Account::sign_out_guard_checked`). |
+| Last computer, no kit, wallet account | Keep this computer signed in. |
 | Last computer, no kit, email account with Strict sign-in off | A warning: signing in by email brings the account back. |
-| Last computer, no kit, email account with Strict sign-in on | The kit is to be saved first. Nothing else would bring the account back. |
+| Last computer, no kit, email account with Strict sign-in on | Keep this computer signed in. |
 | Last computer, no kit, a log with no room left for another computer's entry | The same, for every account (`Account::sign_out_guard_checked`). |
 
 The computer checks that it holds the device key it takes out, so its own

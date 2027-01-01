@@ -143,7 +143,6 @@ class Log:
 
     def __init__(self, lines, name, count):
         self.keys, self.eth, self.owner, self.seq = set(), None, None, -1
-        self.owned = False
         self.next, self.at, self.head = [], 0, None
         for n in range(count):
             self.entry(Envelope(lines.hex(f"{name}.{n}"), "log"), n)
@@ -162,28 +161,8 @@ class Log:
         message = self.binding() + b"\nThis wallet may add computers"
         return eth_recover(message, proof["p"]) == proof["a"]
 
-    def vouched(self, body, env, nxt, n):
-        """Rule 2, the other way in: the owner wallet's word for one new device."""
-        word = fields(body["vch"], ("s", "a", "exp", "c", "p"))
-        need(word["s"] == "eth" and self.eth is not None, "rule 2: a wallet the log binds")
-        need(self.owned and self.kind == "person", "rule 2: the wallet is a person's owner now")
-        need(len(body["ops"]) == 1 and set(body["ops"][0]) == {"add"}, "rule 2: one add alone")
-        need(key_of(body["ops"][0]["add"]["k"]) == env.key, "rule 2: signed by the key it adds")
-        need(env.key not in self.keys, "rule 2: a new device")
-        need(nxt[:-1] == self.next and nxt[-1][1] == "device", "rule 2: one more commitment")
-        need(nxt[-1][0] not in [k for k, _ in self.next], "rule 2: a new rotation key")
-        need(body["at"] <= word["exp"] and len(word["a"]) == 20, "rule 2: deadline and account")
-        need(int.from_bytes(word["p"][32:64], "big") <= K256.n // 2, "rule 2: one signature form")
-        message = "\n".join((
-            "Add a computer to your Isonomic Account", "Format: draft 1, not final",
-            f"Account: 0x{word['a'].hex()}", f"Wallet: 0x{self.eth['a'].hex()}",
-            f"Identity: {self.id}", f"Computer key: {env.key[0]} {env.key[1].hex()}",
-            f"Rotation key: {nxt[-1][0].hex()}", f"Position: {n}",
-            f"Valid until: {word['exp']}", f"Chain: {word['c']}"))
-        need(eth_recover(message.encode(), word["p"]) == self.eth["a"], "rule 2: the wallet's word")
-
     def entry(self, env, n):
-        body = fields(env.body, ("v", "seq", "ops", "next", "at"), ("prev", "gen", "vch"))
+        body = fields(env.body, ("v", "seq", "ops", "next", "at"), ("prev", "gen"))
         need(body["v"] == 1 and body["seq"] == n, "version 1, in order")
         need(body["at"] >= self.at, "time goes backwards")
         need(n < 4096, "more than 4096 entries")
@@ -198,19 +177,13 @@ class Log:
             self.kind, self.owner = gen["kind"], gen.get("ctl")
             self.first, self.proofs = env.id, []
             self.id = "did:iso:" + self.first.hex()
-            need("vch" not in body, "rule 1: no wallet's word in the first entry")
         else:
             need("gen" not in body and body.get("prev") == self.head, "names the entry before")
             roles = {r for k, r in self.next if k == signer}
-            if "vch" in body:
-                need(not roles, "rule 2: a wallet's word has no use here")
-                self.vouched(body, env, nxt, n)
-            else:
-                need(roles, "rule 2: signed by a committed rotation key")
+            need(roles, "rule 2: signed by a committed rotation key")
             need(signer not in [k for k, _ in nxt], "rule 3: commits again to its signer")
             before = sorted(k for k, r in self.next if r == "recovery")
             need("recovery" in roles or recovery == before, "rule 4: only a recovery key")
-            self.owned = self.owned and "recovery" not in roles
             need("recovery" in roles or n < 4096 - 64, "rule 6: kept for a recovery key")
         for op in body["ops"]:
             need(isinstance(op, dict) and len(op) == 1, "one change per item")
@@ -221,7 +194,7 @@ class Log:
                 self.keys.discard(key_of(arg))
             elif what == "bind":
                 need(fields(arg, ("s", "a", "p"))["s"] == "eth", "a known binding scheme")
-                self.eth, self.owned = arg, self.agreed(arg)
+                self.eth = arg
                 self.proofs.append((n, arg))
             else:
                 raise Bad(f"a change with no check here: {what}")
@@ -234,8 +207,7 @@ def check_v1(lines):
     agent = Log(lines, "agent", 1)
     sub = Log(lines, "subagent", 1)
     dual = Log(lines, "dual", 2)
-    joined = Log(lines, "joined", 3)
-    logs = {log.id: log for log in (person, agent, sub, dual, joined)}
+    logs = {log.id: log for log in (person, agent, sub, dual)}
 
     # The story the file tells, from the documented seeds of its keys.
     need((person.kind, agent.kind, sub.kind, dual.kind)
@@ -252,11 +224,6 @@ def check_v1(lines):
          "the dual log's commitments")
     need(person.eth["a"] == lines.hex("person.eth"), "person.eth is the bound address")
     need(person.eth["a"] == eth_from_seed(bytes([9]) * 32), "the address of the documented seed")
-    need(joined.eth["a"] == eth_from_seed(bytes([35]) * 32), "the owner wallet's seed")
-    need(joined.keys == {("ed25519", ed_public(bytes([n]) * 32)) for n in (30, 36)},
-         "the first device and the one the owner wallet let in")
-    need(joined.next == [(seed_fingerprint(32), "device"), (seed_fingerprint(34), "recovery"),
-                         (seed_fingerprint(33), "device")], "the joined log's commitments")
 
     # The grant chain, owner's grant first, checked at NOW.
     doc = (1_700_000_000_000).to_bytes(6, "big") + bytes([7]) * 10

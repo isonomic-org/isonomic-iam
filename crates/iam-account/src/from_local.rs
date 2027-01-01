@@ -157,13 +157,13 @@ enum Named {
     /// Any other encryption key, as written.
     Encryption(Vec<u8>),
     /// An outside account, such as a wallet, by scheme and as the scheme
-    /// writes it: one the log binds, or the chain account a vouch names.
+    /// writes it, including earlier bindings.
     Outside(String, Vec<u8>),
 }
 
 /// Every key `log` has named in any entry: the keys that signed, those
 /// added or removed with their encryption keys, the rotation keys
-/// committed to, and the outside accounts bound or vouching. One long gone
+/// committed to, and the outside accounts bound. One long gone
 /// from one log still links the two.
 fn ever(log: &Log) -> Result<BTreeSet<Named>, AccountError> {
     let mut named = BTreeSet::new();
@@ -172,7 +172,6 @@ fn ever(log: &Log) -> Result<BTreeSet<Named>, AccountError> {
             from_cbor(signed.payload()).map_err(|_| AccountError::Log(LogError::Malformed(n)))?;
         named.insert(Named::Key(signed.signer().fingerprint()));
         named.extend(entry.next.iter().map(|c| Named::Key(c.key)));
-        named.extend(entry.vouch.map(|v| Named::Outside(v.scheme, v.account)));
         for op in entry.ops {
             match op {
                 Op::AddKey { key, enc } => {

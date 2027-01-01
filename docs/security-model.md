@@ -39,13 +39,10 @@ Nobody else can. In particular:
 
 - **A wallet linked to an email account does not add a computer.** It proves
   that the address belongs to the person, and nothing more.
-- **A wallet account's wallet adds one only if it agreed to** when it was
-  bound to the account (`docs/wallet-join.md`). Whoever controls that wallet
-  can then add a computer, as whoever reads the email can with Strict
-  sign-in off.
-- **A passkey creates no account and is no key of one.** For an email account
-  it can take the place of the email code on the sign-in page, where that
-  code is enough. There is no password.
+- **An owner binding grants no signing rights in version 1.** Each change
+  needs a committed rotation key. Wallet admission uses the version 2
+  contract format (`docs/wallet-join.md`).
+- Optional passkeys are deferred.
 - **An email address on a wallet account adds nobody.** It only helps the
   person find the account.
 

@@ -20,7 +20,6 @@ serde_bytes.workspace = true
 format-v2 = []
 
 [dev-dependencies]
-id-core = { workspace = true, features = ["wallet-join-draft"] }
 id-keys.workspace = true
 
 [lints]

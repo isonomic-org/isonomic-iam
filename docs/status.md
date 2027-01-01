@@ -1,6 +1,6 @@
 # Status
 
-Updated 29 Dec 2026.
+Updated 1 Jan 2027.
 
 ## Summary
 
@@ -127,18 +127,17 @@ grant chain, as bytes, with the IDs, the Ethereum address and the decisions
 they must produce. Every later version must reproduce them. A change to any
 of these needs `needs-master`.
 
-Three rules changed after the freeze. The owner approved each as a version 1
+Two rules changed after the freeze. The owner approved each as a version 1
 change with no new version number, because nothing had shipped on version 1:
 
 - 6 Dec 2026: a rotation key committed under both roles signs as a recovery
   key, whatever the order of its commitments (spec, key log rule 4).
 - 23 Dec 2026: the last 64 of a log's 4096 entries are the recovery kit's
   (rule 6).
-- 23 Dec 2026: an entry may be signed by the device key it adds when a wallet
-  the log binds for it vouches (rule 2). A draft: only test builds take it.
 
-The earlier vectors are unchanged; `vectors.txt` gained the `dual` and
-`joined` logs.
+The test-only wallet exception to rule 2 was withdrawn to keep version 1
+frozen. Its vectors were removed. Test builds now use the same rule.
+Wallet admission uses the version 2 contract format.
 
 ## Built
 
@@ -153,7 +152,7 @@ The earlier vectors are unchanged; `vectors.txt` gained the `dual` and
 | `id-backup` | Signed lists of sealed backup keys and wallet recovery. See `docs/backup.md`. |
 | `id-recovery` | The recovery kit: a 24-word phrase, recovery keys derived from it, the key a log is waiting for found without stored state, the Ethereum key restored. Pinned by `vectors/kit/vectors.txt`. |
 | `id-stream` | Rows chained by digest, signed checkpoints over a stream's head, verified from row 0 or from a trusted earlier point. Pinned by `vectors/stream/vectors.txt`; described in `docs/streams.md`. |
-| `iam-account` | The account on a computer, part 1: local, email account or wallet account. A new computer gets in by the email code, by an approval from a computer in the account, by a wallet account's own wallet (test builds only, the format is a draft), or by the kit. The signed notice the others show, the managed key's entries, the review of entries written elsewhere, removing a computer, signing out, "Only this device", the chain status line, and export and import. Every refusal has plain words and a fixed code. Described in `docs/accounts.md`. |
+| `iam-account` | The account on a computer, part 1: local, email account or wallet account. A new computer gets in by the email code, by an approval from a computer in the account, or by the kit. The signed notice the others show, the managed key's entries, the review of entries written elsewhere, removing a computer, signing out, "Only this device", the chain status line, and export and import. Every refusal has plain words and a fixed code. Described in `docs/accounts.md`. |
 | `iam-email-login` | The computer's side of the email login, with a stand-in service for tests. Described in its own text. |
 | `email-login-test` | That stand-in as a program, for test accounts on one computer, and an app's way to it or, over HTTPS, to a test login elsewhere. Not shipped. |
 | `wallet-login-test` | Wallet sign-in against a chain on this computer, for test accounts. Not shipped. |

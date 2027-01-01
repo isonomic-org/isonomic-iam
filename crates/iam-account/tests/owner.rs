@@ -143,12 +143,12 @@ fn an_email_account_with_an_owner_wallet_exports_and_the_import_reports_it() {
 }
 
 #[test]
-fn the_last_computer_saves_the_kit_when_no_later_join_has_room() {
+fn the_last_computer_stays_when_no_later_join_has_room() {
     let kits = (MAX_ENTRIES - RECOVERY_ENTRIES) as u64;
     let (wallet_person, _, by_wallet) = wallet_account();
     let (email_person, by_email) = email_account(None);
     for (mut p, account, warned) in [
-        (wallet_person, by_wallet, SignOutGuard::WarnWalletBringsBack),
+        (wallet_person, by_wallet, SignOutGuard::KeepLastComputer),
         (email_person, by_email, SignOutGuard::WarnEmailBringsBack),
     ] {
         // The sign-out at the next position, the join at the one after.
@@ -158,7 +158,7 @@ fn the_last_computer_saves_the_kit_when_no_later_join_has_room() {
         let guard = |p: &Person, kit| account.sign_out_guard_checked(&p.log, kit);
         assert_eq!(guard(&p, false), Ok(warned));
         p.append(vec![]);
-        assert_eq!(guard(&p, false), Ok(SignOutGuard::SaveKitFirst));
+        assert_eq!(guard(&p, false), Ok(SignOutGuard::KeepLastComputer));
         assert_eq!(guard(&p, true), Ok(SignOutGuard::Proceed));
     }
 }
@@ -167,7 +167,7 @@ fn the_last_computer_saves_the_kit_when_no_later_join_has_room() {
 fn strict_sign_in_asks_for_the_kit_as_before() {
     let (p, state) = email_state();
     let guard = state.account.sign_out_guard_checked(&p.log, false);
-    assert_eq!(guard, Ok(SignOutGuard::SaveKitFirst));
+    assert_eq!(guard, Ok(SignOutGuard::KeepLastComputer));
 }
 
 #[test]

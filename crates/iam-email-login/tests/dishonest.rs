@@ -153,7 +153,6 @@ fn entry_at(
         ops,
         next,
         at,
-        vouch: None,
     };
     let payload = to_cbor(&body).expect("encode");
     Signed::seal(id_core::log::DOMAIN, payload, signer).expect("seal")

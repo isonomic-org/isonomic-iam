@@ -3,12 +3,7 @@
 
 //! The key logs of wallet accounts, given out by the wallet's address.
 //!
-//! A wallet account's key log is on its computers. Someone who lost their
-//! only one still has the wallet, whose signature lets a new computer in
-//! ([`iam_account::Account::join_by_wallet`]), but that computer needs the
-//! log first. Here the test program keeps it. A key log holds no secret,
-//! and every entry of it is signed, so neither request is.
-
+//! The test program keeps verified logs for lookup by owner address.
 use crate::folder::Saved;
 use iam_email_login::MAX_BYTES;
 use id_core::log::{Entry, Log, Op};
@@ -141,15 +136,6 @@ fn read(entries: Vec<Signed>, wallet: &Address) -> Result<Log, WalletLogError> {
     }
 }
 
-/// Whether every wallet signature that let a computer in is for the test
-/// chain.
-fn for_tests(entries: &[Signed]) -> bool {
-    entries.iter().all(|signed| {
-        let entry = from_cbor::<Entry>(signed.payload());
-        entry.is_ok_and(|e| e.vouch.is_none_or(|v| v.chain_id == TEST_CHAIN))
-    })
-}
-
 /// Every wallet a verified log ever bound, taken out since or not.
 fn wallets_of(log: &Log) -> BTreeSet<Address> {
     let entries = log.entries().iter();
@@ -212,9 +198,6 @@ impl Wallets {
 
     /// Whether `log` may take the place of what is kept.
     fn fits(&self, log: &Log, now: Timestamp) -> Result<(), WalletLogError> {
-        if !for_tests(log.entries()) {
-            return Err(WalletLogError::OtherChain);
-        }
         let mut latest = now.saturating_add(SKEW);
         let owner = owner_address(log.state());
         match self.logs.get(log.id()) {

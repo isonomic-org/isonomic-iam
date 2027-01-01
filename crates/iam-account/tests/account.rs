@@ -262,11 +262,11 @@ fn signing_out_the_last_computer_needs_a_way_back() {
     );
     assert_eq!(
         strict.sign_out_guard(1, false),
-        Ok(SignOutGuard::SaveKitFirst)
+        Ok(SignOutGuard::KeepLastComputer)
     );
     assert_eq!(
         wallet_account.sign_out_guard(1, false),
-        Ok(SignOutGuard::WarnWalletBringsBack)
+        Ok(SignOutGuard::KeepLastComputer)
     );
     assert!(!strict
         .with_strict_sign_in(false)
