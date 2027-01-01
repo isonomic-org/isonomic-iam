@@ -165,7 +165,7 @@ fn log_variant(e: &LogError) -> (&'static str, Option<u64>) {
     }
 }
 
-const LOG_VARIANTS: usize = 14;
+const LOG_VARIANTS: usize = 13;
 
 fn is_snake_case(code: &str) -> bool {
     let mut bytes = code.bytes();
