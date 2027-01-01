@@ -6,6 +6,8 @@
 //! a new file (new identities: the first entry carries a random nonce).
 
 mod common;
+#[path = "held/restart.rs"]
+mod restart;
 
 use common::Ed;
 use id_core::log::{Commitment, HeldLog, Kind, Log, OfferError, Op, Outcome, CONFIRM_AFTER_SECS};
