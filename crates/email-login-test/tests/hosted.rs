@@ -218,6 +218,13 @@ fn a_wallet_accounts_log_is_kept_and_read() {
 }
 
 #[test]
+fn one_test_mode_allows_other_fields_and_leading_whitespace() {
+    let (to, asked) = says(200, "", r#"  {"details":{"mode":"live"},"mode":"test"}"#);
+    HostedService::connect(&to, KEY).expect("one top-level test declaration");
+    assert_eq!(*asked.lock().expect("list"), ["GET /v1/attestation"]);
+}
+
+#[test]
 fn only_a_service_in_test_mode_is_taken() {
     use HostedError::{BadAddress, BadKey, NotInTestMode, Unreachable};
     for (status, head, body, why) in [
@@ -227,6 +234,16 @@ fn only_a_service_in_test_mode_is_taken() {
             r#"{"mode":"live","attestation":"AAAA"}"#,
             NotInTestMode,
         ),
+        (200, "", r#"{"mode":"live","mode":"test"}"#, NotInTestMode),
+        (200, "", r#"{"mode":"test","mode":"live"}"#, NotInTestMode),
+        (200, "", r#"{"mode":"test","mode":"test"}"#, NotInTestMode),
+        (
+            200,
+            "",
+            r#"{"mode":null,"mo\u0064e":"test"}"#,
+            NotInTestMode,
+        ),
+        (200, "", r#"["test"]"#, NotInTestMode),
         (200, "", r#"{"mode":["test"]}"#, NotInTestMode),
         (200, "", r#"{"attestation":null}"#, NotInTestMode),
         (200, "", "test", NotInTestMode),

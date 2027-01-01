@@ -180,6 +180,17 @@ fn path(request: &[u8]) -> Option<String> {
     })
 }
 
+// A generic JSON value keeps only the last occurrence of a field. Read
+// mode exactly once, and exclude the positional form of a struct.
+fn declares_test_mode(body: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Declaration {
+        mode: String,
+    }
+    body.trim_ascii_start().starts_with(b"{")
+        && serde_json::from_slice::<Declaration>(body).is_ok_and(|d| d.mode == "test")
+}
+
 impl HostedService {
     /// The test login at `base`, such as `https://login.example.com`, for
     /// those who have its test key. Asks it first whether it is for test
@@ -226,9 +237,10 @@ impl HostedService {
             403 => return Err(HostedError::BadKey),
             _ => return Err(HostedError::Unreachable),
         }
-        match serde_json::from_slice::<serde_json::Value>(&body) {
-            Ok(about) if about["mode"] == "test" => Ok(service),
-            _ => Err(HostedError::NotInTestMode),
+        if declares_test_mode(&body) {
+            Ok(service)
+        } else {
+            Err(HostedError::NotInTestMode)
         }
     }
 
