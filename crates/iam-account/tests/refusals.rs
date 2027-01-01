@@ -184,7 +184,7 @@ fn wallet_refusals_have_their_words() {
     p.bind(&EthKey::generate());
     assert_refusal(
         local.connect_wallet(p.log.state()),
-        "the wallet did not agree to let computers in",
+        "the wallet is not bound as the owner",
         "not_owner_wallet",
     );
     let by_email = by_email.link_wallet(p.log.state()).expect("link");

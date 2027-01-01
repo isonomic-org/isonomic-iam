@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! A wallet account adds an email address: a new computer then finds the
-//! account with a code, and the wallet lets it in. It can change the
+//! account with a code, without signing in. The account can change the
 //! address, and remove it.
 
 mod common;

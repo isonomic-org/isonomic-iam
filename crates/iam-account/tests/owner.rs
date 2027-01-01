@@ -164,7 +164,7 @@ fn the_last_computer_stays_when_no_later_join_has_room() {
 }
 
 #[test]
-fn strict_sign_in_asks_for_the_kit_as_before() {
+fn strict_sign_in_keeps_the_last_computer() {
     let (p, state) = email_state();
     let guard = state.account.sign_out_guard_checked(&p.log, false);
     assert_eq!(guard, Ok(SignOutGuard::KeepLastComputer));

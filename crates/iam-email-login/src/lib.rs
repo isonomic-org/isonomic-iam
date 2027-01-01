@@ -128,7 +128,7 @@ pub enum LoginError {
     /// to the wallet account whose key log this is. The log verifies and a
     /// wallet owns it; that it is this address's is the email login's word
     /// alone, so the person's wallet is to recognise it before anything
-    /// else. The code lets no computer in: the wallet does.
+    /// else. Neither the code nor the wallet admits a computer.
     WalletAccount(Vec<id_core::Signed>),
     /// The key log's newest entry is dated ahead of this computer's clock,
     /// so no computer could write after it until then. Nothing was sent.
@@ -161,7 +161,9 @@ impl fmt::Display for LoginError {
             LoginError::NotManaged => write!(f, "the key log does not commit the managed key"),
             LoginError::OwnerWallet => write!(f, "a wallet owns this identity"),
             LoginError::NotOwnedByWallet => write!(f, "no wallet owns this identity"),
-            LoginError::WalletAccount(_) => write!(f, "a wallet account: its wallet signs in"),
+            LoginError::WalletAccount(_) => {
+                write!(f, "wallet account: ask a signed-in computer for approval")
+            }
             LoginError::DatedAhead => write!(f, "the key log is dated ahead of the clock"),
             LoginError::BadAdmission => {
                 write!(f, "the entry does more or less than let this computer in")

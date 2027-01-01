@@ -4,7 +4,10 @@ Who can change an account, what outranks what, and what a lost computer can
 and can't do. `docs/accounts.md` describes the accounts themselves and
 `docs/spec.md` the exact rules. To report a problem, see `SECURITY.md`.
 
-## The keys of an account
+## The keys of a version 1 account
+
+New users need no recovery kit. References here to recovery keys describe
+legacy accounts that already have them.
 
 An account is an append-only list of signed changes, its key log. Anyone
 handed the log can check all of it offline. Two kinds of key matter:
@@ -23,8 +26,7 @@ Every rotation key has one of two roles:
 | The email login, for an email account | Device | A secure enclave run by the email login |
 | The recovery kit | Recovery | Nowhere: it is made again from the 24 words when they are typed |
 
-A wallet account's own wallet holds no rotation key. Its signature can let
-one computer in, counts as a device's for that, and does nothing else.
+An owner wallet holds no rotation key and cannot add a computer.
 
 ## Who can add a computer
 
@@ -33,7 +35,7 @@ one computer in, counts as a device's for that, and does nothing else.
 | The email login, after the email code | Yes | No | No |
 | The recovery kit | Yes | Yes | Yes |
 | A computer already in the account | Yes | Yes | Yes |
-| The account's own wallet | No | No | Yes |
+| The account's own wallet | No | No | No |
 
 Nobody else can. In particular:
 
@@ -46,8 +48,7 @@ Nobody else can. In particular:
 - **An email address on a wallet account adds nobody.** It only helps the
   person find the account.
 
-With Strict sign-in off, whoever can read the person's email, or unlock a
-device that holds their passkey, can add a computer. That is the price of
+With Strict sign-in off, anyone who can read the person's email may be able to add a computer. That is the price of
 signing in with a code alone, and the switch is there for people who do not
 want it. Strict sign-in is kept by the email login, which is trusted to
 follow it: the key log does not record the switch, so it cannot enforce it.
@@ -61,7 +62,7 @@ goes further, such as a wallet bound or another computer taken out.
 
 ## What the recovery kit can override
 
-The kit outranks the computers, the email login and the wallet.
+A legacy recovery key outranks device keys, including the email login’s key.
 
 - **It can undo what they do**: remove any computer, and take the email
   login's key out of the account.
@@ -69,8 +70,7 @@ The kit outranks the computers, the email login and the wallet.
   the email login is refused if it touches the recovery keys.
 - **It needs nothing from the computers.** The words are enough, together
   with a copy of the account's key log.
-- **It ends a wallet's say.** After any change the kit signs, no wallet adds
-  a computer until one is bound for it again.
+- **It clears prior owner bindings** unless the recovery entry renews them.
 - **It always has room.** A key log can hold 4096 changes, and only the kit
   signs the last 64. So nobody can fill the log to keep the kit out.
 
@@ -82,11 +82,11 @@ What the kit does not do:
 - **It is not protected by a second secret.** Whoever has the 24 words has
   the kit's full power, so they belong on paper or somewhere as safe.
 
-If the kit is lost, a computer in the account carries on as before but
-cannot make a new kit by itself. If every computer and the kit are lost, an
-email account with Strict sign-in off comes back with the email code, and a
-wallet account with its wallet, unless the wallet's say had ended. An email
-account with Strict sign-in on does not come back.
+If every computer is lost and no legacy recovery key is available, only
+an email account with Strict sign-in off may come back by code. That
+requires a working service and an active managed key. A wallet signature
+cannot restore a version 1 log. Keep the last computer signed in if there
+is no verified way back.
 
 ## A lost or stolen computer
 
@@ -115,13 +115,11 @@ to leave in the account only what is known to belong there:
   login's if there is one, and the kit's. Drop every other one, not only
   the one known to be the lost computer's: a rotation key left behind can
   still change the account.
-- **Bindings:** end a wallet that is not the account's. A wallet stays bound
-  after the computer that bound it is gone, and one bound to add computers
-  could let it back in.
+- **Bindings** can survive the removal of a computer. Check that any
+  owner binding belongs to the account.
 
-`Account::remove_computer` drops one computer's device key and ends a wallet
-that is not the account's and may add computers. A foreign wallet that is
-only linked cannot add one; it needs its own change (`Op::Unbind`). The
+`Account::remove_computer` drops one computer's device key and ends an
+unexpected owner binding. A linked wallet needs its own change (`Op::Unbind`). The
 rotation keys are the caller's to choose, since the log does not say which
 one is whose.
 

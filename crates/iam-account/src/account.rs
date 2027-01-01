@@ -192,8 +192,7 @@ pub enum SignOutGuard {
     Proceed,
     /// Keep this computer signed in until another way back is available.
     KeepLastComputer,
-    /// The last computer leaves with no kit saved, and signing in by email
-    /// brings the account back.
+    /// Check the email service and managed key before relying on email to return.
     WarnEmailBringsBack,
 }
 
@@ -353,8 +352,7 @@ impl Account {
     /// the wallet's address. `log` is this identity's verified key log; the
     /// wallet is the one it binds, so the proof that the address is the
     /// person's was checked offline when the log was read. It has to be
-    /// bound as the owner ([`id_eth::EthKey::bind_owner`]), since its
-    /// signature lets new computers in.
+    /// bound as the owner ([`id_eth::EthKey::bind_owner`]).
     ///
     /// # Errors
     ///

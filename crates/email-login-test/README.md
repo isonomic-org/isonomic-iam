@@ -70,8 +70,7 @@ What comes next depends on `found`:
 
 - `LoginError::WalletAccount` from `verify`, the address belongs to a
   wallet account: the code lets no computer in. The key log it carries
-  names the account; its wallet lets this computer in, as under
-  [Wallet accounts](#wallet-accounts).
+  names the account. Use an existing computer to approve the new one.
 
 A wallet account adds an address with a code to it: `begin`, `verify`
 (`NoAccount`), then `Client::add_email` with the account's key log, and
@@ -143,6 +142,10 @@ by default. These checks keep it out of a release:
   build.
 
 ## Wallet accounts
+
+The old test-only wallet entry is invalid in version 1. A folder containing
+one of those logs will fail to load. Preserve the folder unchanged and use
+a separate empty folder for new tests. Never edit signed entries.
 
 Use `LocalService::keep_wallet_log` to store a verified log and
 `LocalService::wallet_log` to read it by owner address. Version 1 requires

@@ -14,8 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 
-/// The chain a wallet's signature has to name for the test program to keep
-/// the log it is in: no public chain has this number.
+/// Historical test chain identifier, retained for compatibility.
 pub const TEST_CHAIN: u64 = 31_337;
 
 /// What a wallet request starts with. No request to the email login does.
@@ -35,7 +34,7 @@ pub enum WalletLogError {
     BadLog,
     /// No wallet owns the identity.
     NoWallet,
-    /// A wallet let a computer in for another chain than [`TEST_CHAIN`].
+    /// Historical refusal, retained for decoding older test replies.
     OtherChain,
     /// The wallet has an account already. Read its log and join that one.
     HasAccount,

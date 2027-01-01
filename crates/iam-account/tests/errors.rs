@@ -156,7 +156,7 @@ fn errors() -> Vec<(AccountError, &'static str, &'static str)> {
         ),
         (
             AccountError::NotOwnerWallet,
-            "the wallet did not agree to let computers in",
+            "the wallet is not bound as the owner",
             "not_owner_wallet",
         ),
         (

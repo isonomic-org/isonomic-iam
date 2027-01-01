@@ -116,14 +116,14 @@ waits while "Only this device" is on.
 Strict sign-in also changes what signing out of the last computer means;
 see "Signing out" below.
 
-## The recovery kit comes first
+## Legacy recovery keys
 
-Four kinds of holder can change an account (`KeyHolder`): the person's
-computers, the email login, a wallet account's own wallet, and the
-recovery kit the person saved. They are not equals.
+Three kinds of holder can change an account (`KeyHolder`). Computers and
+the email login use device-role keys. An existing recovery kit holds a
+recovery key.
 
-- **The recovery kit outranks the computers, the email login and the
-  wallet.** It can undo what any of them does: remove a computer, and take the email login's key
+- **A legacy recovery key outranks the computers and the email login.**
+  It can remove a computer and take the email login's key
   out of the account altogether (`managed::remove_managed_entry`). The
   email login cannot stop that.
 - **Nothing outranks the kit.** Only the kit can replace the kit. A stolen
@@ -134,7 +134,7 @@ recovery kit the person saved. They are not equals.
 - **The kit works under every rule.** It lets a new computer in whether
   Strict sign-in is on or off, and for a wallet account.
 
-The legacy recovery path applies only where the person already has a kit.
+The sign-out guard is advisory. It cannot verify service access or the managed key.
 
 One limit: when two histories of the same account are found, the person is
 shown the fork and decides. The kit does not win that automatically, since
@@ -174,7 +174,7 @@ in (`Account::sign_out_guard`):
 | --- | --- |
 | Another computer stays in the account, or the kit is saved | Signing out goes ahead. |
 | Last computer, no kit, wallet account | Keep this computer signed in. |
-| Last computer, no kit, email account with Strict sign-in off | A warning: signing in by email brings the account back. |
+| Last computer, no kit, email account with Strict sign-in off | Check service access and the managed key before relying on email sign-in. |
 | Last computer, no kit, email account with Strict sign-in on | Keep this computer signed in. |
 | Last computer, no kit, a log with no room left for another computer's entry | The same, for every account (`Account::sign_out_guard_checked`). |
 

@@ -149,8 +149,7 @@ pub enum AccountError {
     NoEmail,
     /// The key log binds no wallet, so no wallet is proved.
     NoWallet,
-    /// The key log binds the wallet, but not as the owner, so the wallet did
-    /// not agree to let computers in.
+    /// The key log binds the wallet without designating it as owner.
     NotOwnerWallet,
     /// The key log binds the wallet as the owner. An email account's linked wallet cannot be one.
     OwnerWallet,
@@ -236,7 +235,7 @@ impl fmt::Display for AccountError {
             AccountError::NoEmail => write!(f, "the account has no email address"),
             AccountError::NoWallet => write!(f, "the key log binds no wallet"),
             AccountError::NotOwnerWallet => {
-                write!(f, "the wallet did not agree to let computers in")
+                write!(f, "the wallet is not bound as the owner")
             }
             AccountError::OwnerWallet => {
                 write!(f, "the wallet is bound as an owner, not as one more key")

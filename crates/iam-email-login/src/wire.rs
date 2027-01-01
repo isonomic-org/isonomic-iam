@@ -291,7 +291,7 @@ pub enum Found {
     #[serde(rename = "account")]
     Account(AccountCopy),
     /// The address finds this wallet account's key log. The code lets no
-    /// computer in: the wallet does.
+    /// computer into the account.
     #[serde(rename = "wallet")]
     Wallet(Vec<Signed>),
 }
