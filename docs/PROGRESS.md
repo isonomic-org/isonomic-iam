@@ -188,17 +188,11 @@ owner checks and protects the last computer without asking for a kit.
 - This brings an HTTPS client into `Cargo.lock`, for that crate alone; a
   test keeps every other crate from reaching it.
 
-## 23 Dec 2026, a wallet brings a lost account back, in test builds
+## 23 Dec 2026, test wallet lookup
 
-- `email-login-test` keeps the key logs of wallet accounts and gives them
-  out by the wallet's address, so a new computer can add itself on the
-  wallet's signature when no other computer is left.
-- That entry's format is still a draft. A key log takes it only in a build
-  with the feature `wallet-join-draft` of `id-core`; a normal build refuses
-  it, and CI checks that. The program keeps a wallet account's log only
-  when its wallet signed for a test chain.
-- Signing out of the only computer and coming back is tested from beginning
-  to end, by email code and by wallet, without a recovery kit.
+The test service added lookup by wallet address. It also tested signing
+out and returning by email or wallet. The wallet path used a draft entry
+withdrawn on 1 Jan 2027.
 
 ## 23 Dec 2026, the email login's computer side, and a test program
 
@@ -283,23 +277,13 @@ owner checks and protects the last computer without asking for a kit.
   let the computer in.
 - No frozen format changes.
 
-## 23 Dec 2026, a new computer let in by the owner wallet
+## 23 Dec 2026, owner wallet checks
 
-- A wallet account's own wallet lets a new computer in on one signature,
-  checked offline (`Account::admit_by_wallet`), and the entry is written on
-  it alone (`Account::join_by_wallet`). `docs/wallet-join.md` has the
-  message, a draft and not frozen, and every refusal (`WalletRefusal`).
-- Key log rule 2 takes such an entry: signed by the device key it adds and
-  vouched for by an outside account the log binds (`Vouch`,
-  `BindingCheck::vouches`). It counts as a device's. A log without one
-  reads as before. `vectors/v1` gains the `joined` log, which
-  `crosscheck.py` reads too; the lines before it are unchanged. Approved
-  by the owner with no new version number, as rule 6 below.
-- Only a wallet that agreed to it when it was bound can do this
-  (`EthKey::bind_owner`), so a wallet linked to an email account cannot.
-  Only a person's log has one, and any entry the recovery kit signs ends it
-  until it is bound again. `sign_out_guard_checked` reads that from the log,
-  and whether the log has room for a way back.
+- Test builds briefly allowed the owner wallet to admit a computer. The
+  draft exception to rule 2 and its example log have since been removed.
+- Owner bindings distinguish the account wallet from linked wallets.
+  Recovery clears prior ownership unless renewed. The sign-out guard
+  checks the log for room to return.
 - An owner wallet that is not the account's is seen by every computer
   (`Account::wrong_owner`) and ends with the computer that is removed
   (`Account::remove_computer`). The account still exports and imports
