@@ -88,11 +88,6 @@ fn log_errors() -> Vec<(LogError, &'static str, &'static str)> {
             "log_not_committed",
         ),
         (
-            LogError::NotVouched(47),
-            "entry 47 carries an outside account's word that does not let its signer in",
-            "log_not_vouched",
-        ),
-        (
             LogError::Reused(57),
             "entry 57 commits again to the rotation key that signed it",
             "log_key_reused",
@@ -161,7 +156,6 @@ fn log_variant(e: &LogError) -> (&'static str, Option<u64>) {
         LogError::BrokenChain(n) => ("BrokenChain", Some(*n)),
         LogError::GenesisSigner => ("GenesisSigner", None),
         LogError::NotCommitted(n) => ("NotCommitted", Some(*n)),
-        LogError::NotVouched(n) => ("NotVouched", Some(*n)),
         LogError::Reused(n) => ("Reused", Some(*n)),
         LogError::RecoveryChanged(n) => ("RecoveryChanged", Some(*n)),
         LogError::KeptForRecovery(n) => ("KeptForRecovery", Some(*n)),
@@ -171,7 +165,7 @@ fn log_variant(e: &LogError) -> (&'static str, Option<u64>) {
     }
 }
 
-const LOG_VARIANTS: usize = 14;
+const LOG_VARIANTS: usize = 13;
 
 fn is_snake_case(code: &str) -> bool {
     let mut bytes = code.bytes();

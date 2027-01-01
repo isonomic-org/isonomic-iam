@@ -5,7 +5,7 @@
 
 use crate::{AccountError, AnchorStatus, ChainStatus, Network, Reach};
 use id_core::log::State;
-use id_core::{Digest, PrincipalId, WALLET_JOIN_DRAFT};
+use id_core::{Digest, PrincipalId};
 use id_eth::Address;
 use std::fmt;
 use std::str::FromStr;
@@ -190,16 +190,10 @@ impl SignInMethods {
 pub enum SignOutGuard {
     /// Another computer stays in the account, or the kit is saved.
     Proceed,
-    /// The last computer leaves with no kit saved, and the wallet brings
-    /// the account back, to this computer too: with new keys, since a
-    /// device key taken out of an account stays out.
-    WarnWalletBringsBack,
-    /// The last computer leaves with no kit saved, and signing in by email
-    /// brings the account back.
+    /// Keep this computer signed in until another way back is available.
+    KeepLastComputer,
+    /// Check the email service and managed key before relying on email to return.
     WarnEmailBringsBack,
-    /// The last computer would leave with no kit saved and no way back:
-    /// the kit is to be saved first.
-    SaveKitFirst,
 }
 
 /// The account this computer is in, or its local identity.
@@ -358,8 +352,7 @@ impl Account {
     /// the wallet's address. `log` is this identity's verified key log; the
     /// wallet is the one it binds, so the proof that the address is the
     /// person's was checked offline when the log was read. It has to be
-    /// bound as the owner ([`id_eth::EthKey::bind_owner`]), since its
-    /// signature lets new computers in.
+    /// bound as the owner ([`id_eth::EthKey::bind_owner`]).
     ///
     /// # Errors
     ///
@@ -389,8 +382,7 @@ impl Account {
 
     /// An email account links a wallet as one more key. The address of the
     /// account does not change. The wallet is the one `log` binds, and not
-    /// as the owner: the key log would let that wallet add a computer, which
-    /// an email account never takes.
+    /// as the owner, since an email account has no owner wallet.
     ///
     /// # Errors
     ///
@@ -524,11 +516,7 @@ impl Account {
     /// computers in the account, this one included, and `kit_saved` says
     /// whether the person saved the recovery kit.
     ///
-    /// With another computer in the account or the kit saved, signing out
-    /// goes ahead. Otherwise the last computer is leaving: a wallet account
-    /// and an email account with strict sign-in off are warned and told
-    /// what brings the account back, and an email account with strict
-    /// sign-in on is asked to save the kit first, since nothing else would.
+    /// Keep the last computer signed in if there is no verified way back.
     /// [`Account::sign_out_guard_checked`] also reads the key log.
     ///
     /// # Errors
@@ -546,9 +534,8 @@ impl Account {
             return Ok(SignOutGuard::Proceed);
         }
         Ok(match self.kind {
-            AccountKind::Wallet if WALLET_JOIN_DRAFT => SignOutGuard::WarnWalletBringsBack,
             AccountKind::Email if !self.strict => SignOutGuard::WarnEmailBringsBack,
-            _ => SignOutGuard::SaveKitFirst,
+            _ => SignOutGuard::KeepLastComputer,
         })
     }
 

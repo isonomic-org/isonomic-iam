@@ -28,7 +28,6 @@ serde_json = { version = "1", optional = true }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
 
 [dev-dependencies]
-id-core = { workspace = true, features = ["wallet-join-draft"] }
 
 [lints]
 workspace = true

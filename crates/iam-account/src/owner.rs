@@ -17,10 +17,10 @@ use id_eth::{Address, EthBinding};
 
 /// What every computer in the account shows while [`Account::wrong_owner`]
 /// gives a wallet.
-pub const WRONG_OWNER_NOTICE: &str = "A wallet that is not this account's can add computers";
+pub const WRONG_OWNER_NOTICE: &str = "An unexpected wallet is bound as the owner";
 
 impl Account {
-    /// The wallet that could add computers to this account and should not:
+    /// The unexpected owner, if any:
     /// the log's owner wallet, where it is not the wallet a wallet account
     /// lives at, or where this is an email account, a wallet linked or not.
     ///

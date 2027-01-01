@@ -21,8 +21,7 @@
 //! account, it needs the recovery kit or an approval from a computer
 //! already in the account: that computer shows a code, the new one sends a
 //! signed request with it, and the person approves or refuses ([`Offer`],
-//! [`JoinRequest`], [`approval_entry`]). A wallet account also takes its own
-//! wallet's signature, checked offline ([`Account::admit_by_wallet`]). The
+//! [`JoinRequest`], [`approval_entry`]). The
 //! email login's key is one of the account's device keys, held in a secure
 //! enclave, so the recovery kit outranks it ([`KeyHolder`], [`managed`]).
 //! "Only this device" pauses the chain checks and every call to the email
@@ -57,7 +56,6 @@
 //! | --- | --- |
 //! | The account, its kind and its sign-in methods | [`Account`], [`AccountKind`], [`SignInMethods`], [`Method`], [`Email`] |
 //! | Letting a new computer in | [`Account::admit`], [`JoinRule`], [`JoinWay`], [`Admission`] |
-//! | The owner wallet's signature | [`Account::join_by_wallet`], [`Account::admit_by_wallet`], [`WalletJoin`], [`WalletRefusal`] |
 //! | An owner wallet that is not the account's | [`Account::wrong_owner`], [`Account::remove_computer`], [`WRONG_OWNER_NOTICE`] |
 //! | Who outranks whom | [`KeyHolder`] |
 //! | The email login's key in the log | [`managed`] |
@@ -111,10 +109,10 @@ mod owner;
 mod reach;
 mod request;
 mod review;
+mod sign_out_guard;
 mod status;
 #[cfg(feature = "format-v2")]
 pub mod v2;
-mod wallet_join;
 
 pub use account::{Account, AccountKind, Email, Method, SignInMethods, SignOutGuard};
 pub use approve::{approval_entry, approval_next, JoinRefused, Offer, Pending, CODE_TRIES};
@@ -130,7 +128,6 @@ pub use request::{
 };
 pub use review::{review, Concern, CLOCK_SLACK, ROOM_WARNING};
 pub use status::{anchor_status, confirmed_len, Anchor, AnchorStatus, ChainStatus, Network};
-pub use wallet_join::{WalletJoin, WalletRefusal, WALLET_JOIN_HEADER};
 
 use std::fmt;
 
@@ -152,11 +149,9 @@ pub enum AccountError {
     NoEmail,
     /// The key log binds no wallet, so no wallet is proved.
     NoWallet,
-    /// The key log binds the wallet, but not as the owner, so the wallet did
-    /// not agree to let computers in.
+    /// The key log binds the wallet without designating it as owner.
     NotOwnerWallet,
-    /// The key log binds the wallet as the owner, whose signature could add
-    /// a computer; an email account's linked wallet cannot be one.
+    /// The key log binds the wallet as the owner. An email account's linked wallet cannot be one.
     OwnerWallet,
     /// The key log still binds the wallet being unlinked.
     StillBound,
@@ -186,8 +181,6 @@ pub enum AccountError {
     Join(JoinRefused),
     /// "Only this device" is on; it is to be turned off first.
     OnlyThisDevice,
-    /// The owner wallet's signature did not let a computer in.
-    WalletJoin(WalletRefusal),
     /// The key log refused the entry.
     Log(id_core::log::LogError),
 }
@@ -220,7 +213,6 @@ impl AccountError {
             AccountError::BadCode => "bad_join_code",
             AccountError::Join(why) => why.code(),
             AccountError::OnlyThisDevice => "only_this_device",
-            AccountError::WalletJoin(r) => r.code(),
             AccountError::Log(e) => e.code(),
         }
     }
@@ -243,7 +235,7 @@ impl fmt::Display for AccountError {
             AccountError::NoEmail => write!(f, "the account has no email address"),
             AccountError::NoWallet => write!(f, "the key log binds no wallet"),
             AccountError::NotOwnerWallet => {
-                write!(f, "the wallet did not agree to let computers in")
+                write!(f, "the wallet is not bound as the owner")
             }
             AccountError::OwnerWallet => {
                 write!(f, "the wallet is bound as an owner, not as one more key")
@@ -282,7 +274,6 @@ impl fmt::Display for AccountError {
                 }
             }
             AccountError::OnlyThisDevice => write!(f, "turn off \"Only this device\" first"),
-            AccountError::WalletJoin(r) => write!(f, "{r}"),
             AccountError::Log(e) => write!(f, "{e}"),
         }
     }

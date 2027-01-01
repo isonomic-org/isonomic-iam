@@ -7,9 +7,8 @@
 mod common;
 
 use common::*;
-use email_login_test::{LocalService, WalletLogError, TEST_CHAIN};
-use iam_account::notice::joins;
-use iam_account::{sign_out_entry, sign_out_next, Account, Email, Reach, SignOutGuard, WalletJoin};
+use email_login_test::{LocalService, WalletLogError};
+use iam_account::{sign_out_entry, sign_out_next, Account, Email, Reach, SignOutGuard};
 use iam_email_login::Client;
 use id_core::log::{Commitment, Kind, Log, Op, Role};
 use id_core::Signer;
@@ -46,30 +45,6 @@ fn wallet_account(service: &mut LocalService, wallet: &EthKey) -> (Computer, Acc
     (c, account.expect("wallet account"), log)
 }
 
-/// A new computer gets in with the wallet alone.
-fn wallet_join(service: &mut LocalService, wallet: &EthKey, chain: u64) -> (Computer, Log) {
-    let c = computer();
-    let found = service.wallet_log(&wallet.address()).expect("answered");
-    let mut log = found.expect("the wallet's account");
-    let account = Account::local(log.id().clone()).connect_wallet(log.state());
-    let join = WalletJoin {
-        account: wallet.address(),
-        wallet: wallet.address(),
-        identity: log.id().clone(),
-        device_key: c.device.public_key(),
-        rotation_key: c.rotation.public_key().fingerprint(),
-        seq: log.state().seq + 1,
-        deadline: now() + 600,
-        chain_id: chain,
-    };
-    let signature = wallet.sign_message(&join.message());
-    account
-        .expect("wallet account")
-        .join_by_wallet(&mut log, &join, &signature, chain, now(), &c.device)
-        .expect("joined");
-    (c, log)
-}
-
 fn sign_out(log: &mut Log, c: &Computer) {
     let own = c.rotation.public_key().fingerprint();
     let next = sign_out_next(log.state(), &own);
@@ -77,45 +52,19 @@ fn sign_out(log: &mut Log, c: &Computer) {
 }
 
 #[test]
-fn a_wallet_brings_back_an_account_whose_only_computer_is_lost() {
+fn a_wallet_lookup_cannot_replace_the_only_computer() {
     let dir = Dir::new();
     let wallet = EthKey::generate();
-    let (_, _, log) = wallet_account(&mut start(&dir.0), &wallet);
-
-    // Another computer, after the program was started again.
-    let mut service = start(&dir.0);
-    let (c, longer) = wallet_join(&mut service, &wallet, TEST_CHAIN);
-    service.keep_wallet_log(&longer).expect("kept");
-    service.keep_wallet_log(&longer).expect("kept again");
-    assert_eq!(longer.id(), log.id());
-    let kept = service.wallet_log(&wallet.address()).expect("answered");
-    let kept = kept.expect("the account");
-    assert_eq!(kept.entries(), longer.entries());
-    assert!(kept.state().keys.contains_key(&c.device.public_key()));
-    assert!(joins(&kept)[0].by_wallet);
-
-    // The older log does not come back.
-    let older = service.keep_wallet_log(&log);
-    assert_eq!(older, Err(WalletLogError::NotAContinuation));
-}
-
-#[test]
-fn an_only_computer_signs_out_of_a_wallet_account_and_the_wallet_brings_it_back() {
-    let dir = Dir::new();
-    let mut service = start(&dir.0);
-    let wallet = EthKey::generate();
-    let (c, account, mut log) = wallet_account(&mut service, &wallet);
-    let guard = account.sign_out_guard_checked(&log, false);
-    assert_eq!(guard, Ok(SignOutGuard::WarnWalletBringsBack));
-    sign_out(&mut log, &c);
-    assert!(log.state().keys.is_empty());
-    service.keep_wallet_log(&log).expect("kept");
-
-    let (back, log) = wallet_join(&mut service, &wallet, TEST_CHAIN);
-    service.keep_wallet_log(&log).expect("kept");
-    assert_eq!(log.state().keys.len(), 1);
-    assert!(log.state().keys.contains_key(&back.device.public_key()));
-    assert_eq!(log.id(), account.id());
+    let (_, account, log) = wallet_account(&mut start(&dir.0), &wallet);
+    assert_eq!(
+        account.sign_out_guard_checked(&log, false),
+        Ok(SignOutGuard::KeepLastComputer)
+    );
+    let kept = start(&dir.0)
+        .wallet_log(&wallet.address())
+        .expect("answered")
+        .expect("stored");
+    assert_eq!(kept.state(), log.state());
 }
 
 #[test]
@@ -258,9 +207,4 @@ fn what_is_not_a_wallet_accounts_log_is_not_kept() {
     let (_, _, second) = wallet_account(&mut start(&elsewhere.0), &wallet);
     let kept = service.keep_wallet_log(&second);
     assert_eq!(kept, Err(WalletLogError::HasAccount));
-
-    // The wallet signed for a public chain.
-    let (_, log) = wallet_join(&mut service, &wallet, 1);
-    let kept = service.keep_wallet_log(&log);
-    assert_eq!(kept, Err(WalletLogError::OtherChain));
 }
